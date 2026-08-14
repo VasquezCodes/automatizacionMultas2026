@@ -68,38 +68,124 @@ def cargar_fondos(directorio: Path, cuantos: int = 4000) -> list[np.ndarray]:
     return fondos
 
 
+SUPER = 4   # factor de supermuestreo para obtener bordes suaves al reducir
+
+
 def componer(silueta: np.ndarray, fondo: np.ndarray, rng: random.Random) -> np.ndarray:
-    """Quema un glifo sobre un fondo real, imitando cómo lo hace la cámara."""
-    alto_glifo = rng.randint(ALTO - 12, ALTO - 4)
+    """Quema un glifo sobre un fondo real, imitando cómo lo hace la cámara.
+
+    Tres detalles importan más de lo que parece, y son la diferencia entre un
+    sintético que se parece al render real y uno que no:
+
+    - **Bordes suaves.** El glifo se arma a 4x y se reduce con INTER_AREA, lo que
+      produce el antialiasing real en vez de un recorte duro. Después se compone
+      por mezcla alfa, no por asignación.
+    - **Contorno de grosor continuo.** Sale de una transformada de distancia, así
+      que puede medir 1.7 píxeles y no solo 1, 2 o 3.
+    - **Croma degradado.** El códec submuestrea color 4:2:0 y eso ensucia el
+      borde; se simula pasando por un submuestreo antes de volver a gris.
+    """
+    alto_glifo = rng.randint(ALTO - 13, ALTO - 3)
     h, w = silueta.shape
     ancho_glifo = max(int(round(w * alto_glifo / h)), 3)
-    s = cv2.resize(silueta, (ancho_glifo, alto_glifo), interpolation=cv2.INTER_NEAREST)
 
-    lienzo = np.zeros((ALTO, ANCHO), np.uint8)
-    y0 = rng.randint(0, ALTO - alto_glifo)
-    x0 = rng.randint(0, max(ANCHO - ancho_glifo, 0))
-    ancho_util = min(ancho_glifo, ANCHO - x0)
-    lienzo[y0 : y0 + alto_glifo, x0 : x0 + ancho_util] = s[:, :ancho_util]
+    grande = cv2.resize(
+        silueta, (ancho_glifo * SUPER, alto_glifo * SUPER), interpolation=cv2.INTER_NEAREST
+    )
+    lienzo_g = np.zeros((ALTO * SUPER, ANCHO * SUPER), np.uint8)
+    y0 = rng.randint(0, ALTO - alto_glifo) * SUPER
+    x0 = rng.randint(0, max(ANCHO - ancho_glifo, 0)) * SUPER
+    util = min(grande.shape[1], ANCHO * SUPER - x0)
+    lienzo_g[y0 : y0 + grande.shape[0], x0 : x0 + util] = grande[:, :util]
 
-    anillo = cv2.dilate(lienzo, np.ones((rng.choice([3, 5, 5, 7]),) * 2, np.uint8)) - lienzo
+    # Contorno: banda de grosor fraccionario alrededor del glifo.
+    grosor = rng.uniform(1.2, 3.4) * SUPER
+    fuera = cv2.distanceTransform((lienzo_g == 0).astype(np.uint8), cv2.DIST_L2, 3)
+    anillo_g = ((fuera > 0) & (fuera <= grosor)).astype(np.uint8) * 255
 
-    out = fondo.astype(np.int16).copy()
-    out[anillo > 0] = rng.randint(0, 70)            # contorno oscuro
-    out[lienzo > 0] = rng.randint(195, 255)         # relleno claro
-    out = out.astype(np.uint8)
+    alfa_relleno = cv2.resize(lienzo_g, (ANCHO, ALTO), interpolation=cv2.INTER_AREA) / 255.0
+    alfa_anillo = cv2.resize(anillo_g, (ANCHO, ALTO), interpolation=cv2.INTER_AREA) / 255.0
 
-    if rng.random() < 0.8:
-        out = cv2.GaussianBlur(out, (0, 0), rng.uniform(0.3, 1.3))
-    if rng.random() < 0.6:
-        calidad = rng.randint(35, 92)
-        _, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, calidad])
+    out = fondo.astype(np.float32)
+    out = out * (1 - alfa_anillo) + rng.uniform(0, 70) * alfa_anillo
+    out = out * (1 - alfa_relleno) + rng.uniform(190, 255) * alfa_relleno
+
+    if rng.random() < 0.7:                       # submuestreo de croma del códec
+        color = cv2.cvtColor(np.clip(out, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+        yuv = cv2.cvtColor(color, cv2.COLOR_BGR2YUV)
+        for canal in (1, 2):
+            chico = cv2.resize(yuv[:, :, canal], (ANCHO // 2, ALTO // 2),
+                               interpolation=cv2.INTER_AREA)
+            yuv[:, :, canal] = cv2.resize(chico, (ANCHO, ALTO), interpolation=cv2.INTER_LINEAR)
+        out = cv2.cvtColor(cv2.cvtColor(yuv, cv2.COLOR_YUV2BGR),
+                           cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+    out = np.clip(out, 0, 255).astype(np.uint8)
+    if rng.random() < 0.85:
+        out = cv2.GaussianBlur(out, (0, 0), rng.uniform(0.4, 1.6))
+    if rng.random() < 0.7:
+        _, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, rng.randint(30, 92)])
         out = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
     if rng.random() < 0.5:
         out = np.clip(
-            out.astype(np.int16) + np.random.normal(0, rng.uniform(2, 9), out.shape),
+            out.astype(np.int16) + np.random.normal(0, rng.uniform(2, 10), out.shape),
             0, 255,
         ).astype(np.uint8)
     return out
+
+
+def cosechar_reales(dir_imagenes: Path, dir_plantillas: Path) -> tuple[list, list]:
+    """Recorta glifos reales, etiquetados por el lector de correlación.
+
+    Ese lector cubre poco pero acierta mucho, así que sirve de maestro: lo que
+    reconoce con buen puntaje se guarda como ejemplo real y etiquetado. Es la
+    forma más directa de cerrar la brecha entre el sintético y la imagen de
+    cámara, porque estos ejemplos SON imagen de cámara.
+    """
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+    from triage.overlay.digitos import cargar_plantillas, preparar_para_correlacion
+    from triage.overlay.lector import ALTO_DIGITO, BANDA_Y, VENTANA_X, _picos
+
+    plantillas = cargar_plantillas(dir_plantillas)
+    X, y = [], []
+    for ruta in sorted(dir_imagenes.rglob("*.jpg")):
+        img = cv2.imread(str(ruta), cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            continue
+        alto, ancho = img.shape
+        by0, bx0 = int(alto * BANDA_Y[0]), int(ancho * VENTANA_X[0])
+        banda = img[by0 : int(alto * BANDA_Y[1]), bx0 : int(ancho * VENTANA_X[1])]
+        preparadas = preparar_para_correlacion(plantillas, max(int(round(alto * ALTO_DIGITO)), 8))
+        for puntaje, x, simbolo, w in _picos(banda, preparadas):
+            if puntaje > 0.28 or simbolo not in SIMBOLOS:
+                continue
+            cx, cy = bx0 + x + w // 2, by0 + banda.shape[0] // 2
+            y0, x0 = cy - ALTO // 2, cx - ANCHO // 2
+            if y0 < 0 or x0 < 0 or y0 + ALTO > alto or x0 + ANCHO > ancho:
+                continue
+            X.append(img[y0 : y0 + ALTO, x0 : x0 + ANCHO])
+            y.append(SIMBOLOS.index(simbolo))
+
+        # Negativos de la misma banda: las letras de "TIR:" y "seg.". Sin esto el
+        # modelo clasifica la `s` como un 5 y ensucia el final de cada lectura,
+        # porque nunca vio una letra y devuelve el dígito más parecido.
+        detectados = [x for _, x, s, _ in _picos(banda, preparadas) if s in SIMBOLOS]
+        negativos = 0
+        for x in range(0, banda.shape[1] - ANCHO, 6):
+            if any(abs(x - d) < 22 for d in detectados):
+                continue
+            cy = by0 + banda.shape[0] // 2
+            y0, x0 = cy - ALTO // 2, bx0 + x
+            if y0 < 0 or y0 + ALTO > alto or x0 + ANCHO > ancho:
+                continue
+            recorte = img[y0 : y0 + ALTO, x0 : x0 + ANCHO]
+            if recorte.std() > 12 and negativos < 4:   # acotados: si dominan, el modelo rechaza todo
+                X.append(recorte)
+                y.append(len(SIMBOLOS))
+                negativos += 1
+    return X, y
 
 
 def generar(siluetas, fondos, por_clase=3000, semilla=0):
@@ -157,6 +243,18 @@ def main() -> int:
     print(f"{len(siluetas)} siluetas, {len(fondos)} recortes de fondo")
 
     X, y = generar(siluetas, fondos, args.por_clase)
+
+    Xr, yr = cosechar_reales(Path(args.imagenes), Path(args.plantillas))
+    if Xr:
+        # Se repiten para que pesen frente al sintético, que es mucho más
+        # abundante: son pocos pero son los únicos ejemplos de cámara real.
+        repes = max(1, len(X) // (len(Xr) * 6))
+        Xr_t = torch.from_numpy(np.stack(Xr).astype(np.float32) / 255.0).unsqueeze(1)
+        yr_t = torch.tensor(yr)
+        X = torch.cat([X] + [Xr_t] * repes)
+        y = torch.cat([y] + [yr_t] * repes)
+        print(f"{len(Xr)} recortes reales auto-etiquetados, repetidos x{repes}")
+
     corte = int(len(X) * 0.9)
     perm = torch.randperm(len(X))
     X, y = X[perm], y[perm]
