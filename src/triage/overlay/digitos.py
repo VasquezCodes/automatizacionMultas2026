@@ -14,13 +14,45 @@ CONFIANZA_MINIMA = 0.6
 
 
 def cargar_plantillas(directorio: Path) -> dict[str, np.ndarray]:
-    """Carga `0.png`..`9.png` y `punto.png` desde el directorio de plantillas."""
+    """Carga `0.png`..`9.png` y `punto.png` como siluetas binarias en tamaño nativo.
+
+    Sin normalizar: el lector las escala al alto real de los dígitos en la imagen
+    que esté leyendo, que depende de la resolución de la cámara.
+    """
     plantillas: dict[str, np.ndarray] = {}
     for ruta in sorted(directorio.glob("*.png")):
         simbolo = "." if ruta.stem == "punto" else ruta.stem
         glifo = cv2.imread(str(ruta), cv2.IMREAD_GRAYSCALE)
-        plantillas[simbolo] = _normalizar(glifo)
+        if glifo is None:
+            continue
+        plantillas[simbolo] = ((glifo > 127) * 255).astype(np.uint8)
     return plantillas
+
+
+def preparar_para_correlacion(
+    plantillas: dict[str, np.ndarray], alto: int
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Arma, por símbolo, la imagen a correlacionar y la máscara que ignora el fondo.
+
+    La imagen lleva el relleno de la letra en blanco y su anillo de contorno en
+    negro. La máscara cubre solo esos dos, así que el fondo —cielo quemado o
+    asfalto— queda fuera del cálculo y no influye en el puntaje. Eso es lo que
+    hace la lectura independiente de la escena.
+    """
+    preparadas = {}
+    for simbolo, silueta in plantillas.items():
+        h, w = silueta.shape[:2]
+        if h == 0 or w == 0:
+            continue
+        escalada = cv2.resize(
+            silueta, (max(int(round(w * alto / h)), 3), alto),
+            interpolation=cv2.INTER_NEAREST,
+        )
+        escalada = cv2.copyMakeBorder(escalada, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=0)
+        anillo = cv2.dilate(escalada, np.ones((5, 5), np.uint8)) - escalada
+        mascara = ((escalada | anillo) > 0).astype(np.uint8) * 255
+        preparadas[simbolo] = (escalada, mascara)
+    return preparadas
 
 
 def _normalizar(glifo: np.ndarray) -> np.ndarray:
