@@ -113,7 +113,7 @@ def test_sin_fechas_legibles_la_guarda_calla():
 
     from triage.dominio import Frame
     import triage.veredicto as v
-    from triage.overlay.fecha import FechaIlegible
+    from triage.overlay.ocr import FechaIlegible
 
     frames = [Frame(indice=0, tir=2.0), Frame(indice=1, tir=2.5)]
     imagenes = {0: np.zeros((4, 4), np.uint8), 1: np.zeros((4, 4), np.uint8)}

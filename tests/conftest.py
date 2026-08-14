@@ -22,16 +22,6 @@ def manifest_rafaga():
 
 
 @pytest.fixture
-def plantillas():
-    from triage.overlay.digitos import cargar_plantillas
-
-    directorio = Path(__file__).parent.parent / "plantillas"
-    if not directorio.exists() or not any(directorio.glob("*.png")):
-        pytest.skip("faltan las plantillas de dígitos (Task 8, step 1)")
-    return cargar_plantillas(directorio)
-
-
-@pytest.fixture
 def frames_reales(manifest_rafaga):
     imagenes = []
     for entrada in manifest_rafaga["frames"]:

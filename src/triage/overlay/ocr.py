@@ -32,12 +32,34 @@ una equivocada puede convertir un cruce en amarillo en una multa.
 
 import re
 import threading
+from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from triage.overlay.fecha import FechaIlegible, Marca
-from triage.overlay.lector import TIRIlegible
+
+class TIRIlegible(Exception):
+    """No se pudo leer el TIR de este frame. El caso va a REVISION."""
+
+
+class FechaIlegible(Exception):
+    """No se pudo leer la linea de fecha. El caso va a REVISION."""
+
+
+@dataclass(frozen=True)
+class Marca:
+    """Un instante del overlay, con decimas."""
+
+    anio: int
+    mes: int
+    dia: int
+    hora: int
+    minuto: int
+    segundo: float
+
+    def segundos_del_dia(self) -> float:
+        return self.hora * 3600 + self.minuto * 60 + self.segundo
+
 
 # Bloque superior izquierdo: las cuatro lineas (ROJO / AMARILLO / VERDE / TIR).
 # En fracciones, medido sobre imagenes de 2560x1440 de dos localidades.

@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from triage.overlay import ocr
-from triage.overlay.lector import TIRIlegible
+from triage.overlay.ocr import TIRIlegible
 
 RAIZ = Path(__file__).parent.parent
 IMAGENES = RAIZ / "img"

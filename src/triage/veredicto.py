@@ -13,9 +13,7 @@ from triage.cruce import CruceMarginal, analizar_cruce
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.evidencia import seleccionar_evidencia
-from triage.overlay.fecha import FechaIlegible
-from triage.overlay.lector import TIRIlegible
-from triage.overlay.ocr import leer_fecha, leer_tir
+from triage.overlay.ocr import FechaIlegible, TIRIlegible, leer_fecha, leer_tir
 
 # Tolerancia de la guarda de coherencia, en segundos. El overlay tiene resolución
 # de décimas, así que una diferencia mayor no es redondeo: es una lectura mala.

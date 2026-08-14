@@ -17,9 +17,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from triage.overlay.fecha import FechaIlegible
-from triage.overlay.lector import TIRIlegible
-from triage.overlay.ocr import leer_fecha, leer_tir
+from triage.overlay.ocr import FechaIlegible, TIRIlegible, leer_fecha, leer_tir
 
 # El overlay tiene resolución de décimas: una dispersión mayor entre las
 # constantes calculadas no es redondeo, es una lectura equivocada.

@@ -2,8 +2,7 @@ import numpy as np
 import pytest
 
 import triage.overlay.serie as serie
-from triage.overlay.fecha import FechaIlegible
-from triage.overlay.lector import TIRIlegible
+from triage.overlay.ocr import FechaIlegible, TIRIlegible
 from triage.overlay.serie import RafagaIlegible, leer_rafaga, ordenar_temporalmente
 
 

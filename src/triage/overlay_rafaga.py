@@ -9,8 +9,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
-from triage.overlay.lector import TIRIlegible
-from triage.overlay.ocr import leer_tir
+from triage.overlay.ocr import TIRIlegible, leer_tir
 from triage.rafaga import es_multicarril, parsear_rafaga
 
 
