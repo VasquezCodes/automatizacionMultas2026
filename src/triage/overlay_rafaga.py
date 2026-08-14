@@ -9,7 +9,8 @@ import numpy as np
 from pydantic import BaseModel
 
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
-from triage.overlay.lector import TIRIlegible, leer_tir
+from triage.overlay.lector import TIRIlegible
+from triage.overlay.ocr import leer_tir
 from triage.rafaga import es_multicarril, parsear_rafaga
 
 
@@ -27,18 +28,13 @@ class LecturaRafaga(BaseModel):
     error: str | None = None
 
 
-def leer_overlay_rafaga(
-    urls: list[str], plantillas: dict[str, np.ndarray]
-) -> LecturaRafaga:
+def leer_overlay_rafaga(urls: list[str]) -> LecturaRafaga:
     frames_url = parsear_rafaga(urls)
     if not frames_url:
         return LecturaRafaga(error="la ráfaga no contiene frames reconocibles")
 
     if es_multicarril(frames_url):
         return LecturaRafaga(multicarril=True)
-
-    if not plantillas:
-        return LecturaRafaga(error="no hay plantillas de dígitos cargadas")
 
     try:
         crudos = descargar_rafaga(frames_url)
@@ -51,7 +47,7 @@ def leer_overlay_rafaga(
         if imagen is None:
             return LecturaRafaga(error=f"el frame {indice} no se pudo decodificar")
         try:
-            tir = leer_tir(imagen, plantillas)
+            tir = leer_tir(imagen)
         except TIRIlegible as e:
             return LecturaRafaga(error=f"TIR ilegible en el frame {indice}: {e}")
         lecturas.append(

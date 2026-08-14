@@ -9,10 +9,11 @@ justo lo que un correlador de plantillas maneja mal.
 
 Medido sobre las 113 imagenes de `tests/datos/tir_referencia.json`:
 
-    correlacion de plantillas     lee 33 (29%)   81 correctas -> 28    5 erroneas
-    easyocr, bloque               lee 50 (44%)                  48     2 erroneas
-    rapidocr, sin filtro de x     lee 81 (71%)                  77     4 erroneas
-    rapidocr, con filtro de x     lee 81 (71%)                  81     0 erroneas
+                                  cobertura      correctas    erroneas
+    correlacion de plantillas     33 (29%)          28            5
+    easyocr, bloque de 4 lineas   50 (44%)          48            2
+    rapidocr, sin filtro de x     81 (71%)          77            4
+    rapidocr, con filtro de x     81 (71%)          81            0
 
 Casi el triple de lecturas utiles que el correlador, ninguna equivocada, y 15 veces
 mas rapido (0.26 s por imagen contra 4.0).
@@ -35,6 +36,7 @@ import threading
 import cv2
 import numpy as np
 
+from triage.overlay.fecha import FechaIlegible, Marca
 from triage.overlay.lector import TIRIlegible
 
 # Bloque superior izquierdo: las cuatro lineas (ROJO / AMARILLO / VERDE / TIR).
@@ -45,6 +47,11 @@ CENTRO_TIR_Y = 192.5 / 1440     # centro vertical del cuarto renglon
 TOLERANCIA_Y = 24 / 1440        # media distancia entre renglones
 INICIO_NUMERO_X = 90 / 2560     # a la izquierda de esto vive la etiqueta `TIR:`
 ESCALA = 2                      # el modelo pierde el punto decimal a tamano nativo
+
+# Bloque inferior izquierdo: carril, direccion y fecha.
+BLOQUE_FECHA_Y = (1240 / 1440, 1410 / 1440)
+BLOQUE_FECHA_X = (0 / 2560, 1300 / 2560)
+CENTRO_FECHA_Y = 1367 / 1440
 
 # Simbolos que el modelo devuelve en lugar de una cifra. Solo se corrigen los que
 # NO pueden aparecer en la banda del numero: si donde va un digito aparece una `Q`,
@@ -79,11 +86,11 @@ def motor():
     return _motor
 
 
-def _cajas_del_renglon(imagen: np.ndarray) -> list[dict]:
-    """Corre el OCR sobre el bloque y devuelve las cajas del renglon del TIR."""
+def _renglon(imagen: np.ndarray, bloque_y, bloque_x, centro_y) -> list[dict]:
+    """Corre el OCR sobre un bloque y devuelve las cajas de uno de sus renglones."""
     alto, ancho = imagen.shape[:2]
-    y0, y1 = int(alto * BLOQUE_Y[0]), int(alto * BLOQUE_Y[1])
-    x0, x1 = int(ancho * BLOQUE_X[0]), int(ancho * BLOQUE_X[1])
+    y0, y1 = int(alto * bloque_y[0]), int(alto * bloque_y[1])
+    x0, x1 = int(ancho * bloque_x[0]), int(ancho * bloque_x[1])
     recorte = imagen[y0:y1, x0:x1]
     if recorte.size == 0:
         return []
@@ -97,14 +104,46 @@ def _cajas_del_renglon(imagen: np.ndarray) -> list[dict]:
                           interpolation=cv2.INTER_CUBIC)
 
     resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR))
-    centro, tolerancia = alto * CENTRO_TIR_Y, alto * TOLERANCIA_Y
+    centro, tolerancia = alto * centro_y, alto * TOLERANCIA_Y
     cajas = []
     for caja, texto, confianza in resultado or []:
         y = sum(p[1] for p in caja) / 4 / ESCALA + y0
         if abs(y - centro) < tolerancia:
             cajas.append({"x": min(p[0] for p in caja) / ESCALA + x0,
+                          "x1": max(p[0] for p in caja) / ESCALA + x0,
                           "texto": texto, "conf": float(confianza)})
     return sorted(cajas, key=lambda c: c["x"])
+
+
+def _cajas_del_renglon(imagen: np.ndarray) -> list[dict]:
+    """Cajas del cuarto renglon del bloque superior: el del TIR."""
+    return _renglon(imagen, BLOQUE_Y, BLOQUE_X, CENTRO_TIR_Y)
+
+
+def unir(cajas: list[dict]) -> str:
+    """Concatena las cajas de un renglon descartando lo que se pisa.
+
+    El detector devuelve cajas superpuestas que repiten caracteres en el borde:
+    `'... 00min 3'` seguido de `'33.6s'` da `333.6`, un valor plausible y
+    equivocado. Como la fuente del overlay es monoespaciada, el ancho de la caja
+    dividido por su cantidad de caracteres da los pixeles por caracter, y con eso
+    el solape en pixeles se traduce a cuantos caracteres sobran al final.
+
+    Medido sobre la linea de fecha de las 113 imagenes: 43 lecturas concatenando
+    a lo bruto, 67 descartando el solape.
+    """
+    partes = []
+    for actual, siguiente in zip(cajas, list(cajas[1:]) + [None]):
+        texto = actual["texto"]
+        if siguiente is not None and texto:
+            solape = actual["x1"] - siguiente["x"]
+            ancho_caracter = (actual["x1"] - actual["x"]) / len(texto)
+            if solape > 0 and ancho_caracter > 0:
+                sobran = int(round(solape / ancho_caracter))
+                if 0 < sobran < len(texto):
+                    texto = texto[:-sobran]
+        partes.append(texto)
+    return "".join(partes)
 
 
 def _numero(texto: str) -> float | None:
@@ -129,10 +168,10 @@ def leer_tir(imagen: np.ndarray) -> float:
     if not cajas:
         raise TIRIlegible("el OCR no encontro texto en el renglon del TIR")
 
-    valor = _numero("".join(c["texto"] for c in cajas
-                           if c["x"] >= imagen.shape[1] * INICIO_NUMERO_X))
+    valor = _numero(unir([c for c in cajas
+                          if c["x"] >= imagen.shape[1] * INICIO_NUMERO_X]))
     if valor is None:
-        entero = "".join(c["texto"] for c in cajas)
+        entero = unir(cajas)
         # Se corta en el PRIMER separador, no en el ultimo: el modelo suele cerrar
         # la linea con otro `:` (`'TIt:57.6sec:'`), y cortar por el ultimo dejaria
         # la cadena vacia.
@@ -143,3 +182,44 @@ def leer_tir(imagen: np.ndarray) -> float:
             f"{[c['texto'] for c in cajas]}"
         )
     return valor
+
+
+# `2025/08/24 18h 00min 30.6s`. Los separadores (`/`, `h`, `min`, `s`) se leen mal
+# a menudo, asi que se toleran algunos caracteres cualesquiera entre campos; lo que
+# valida la lectura es el rango de calendario y reloj, no la puntuacion.
+FECHA = re.compile(
+    r"(\d{4})\s*/\s*(\d{1,2})\s*/\s*(\d{1,2})"      # 2025/08/24
+    r"\D{0,3}(\d{1,2})\s*h"                          # 18h
+    r"\D{0,4}(\d{1,2})\s*m"                          # 00min
+    r"\D{0,4}(\d{1,2})\s*[.,]\s*(\d)"                # 30.6s
+)
+
+
+def leer_fecha(imagen: np.ndarray) -> Marca:
+    """Devuelve el instante del frame, con decimas, o levanta `FechaIlegible`.
+
+    Es la otra mitad del despeje. Dentro de una rafaga, `timestamp - TIR` vale lo
+    mismo en todos los frames, porque ambos miden el mismo reloj desde origenes
+    distintos y el rojo arranco una sola vez. Eso permite recuperar el TIR de los
+    frames donde no se leyo, y verifica de paso las dos lecturas sin necesidad de
+    etiquetas: si la resta deja de dar constante, alguna esta mal.
+
+    Medido sobre las 113 imagenes de referencia: 67 fechas leidas, y en 9 de 10
+    eventos la constante resulto unica —hasta 11 frames dando el mismo valor.
+    """
+    cajas = _renglon(imagen, BLOQUE_FECHA_Y, BLOQUE_FECHA_X, CENTRO_FECHA_Y)
+    if not cajas:
+        raise FechaIlegible("el OCR no encontro texto en el renglon de la fecha")
+
+    texto = unir(cajas)
+    m = FECHA.search(texto.split(":", 1)[-1] if ":" in texto else texto)
+    if m is None:
+        raise FechaIlegible(f"la linea de fecha no tiene el formato esperado: {texto!r}")
+
+    anio, mes, dia, hora, minuto, segundo, decima = (int(g) for g in m.groups())
+    if not (2000 <= anio <= 2100 and 1 <= mes <= 12 and 1 <= dia <= 31
+            and hora <= 23 and minuto <= 59 and segundo <= 59):
+        raise FechaIlegible(f"la lectura cae fuera de rango de calendario: {texto!r}")
+
+    return Marca(anio=anio, mes=mes, dia=dia, hora=hora, minuto=minuto,
+                 segundo=segundo + decima / 10)

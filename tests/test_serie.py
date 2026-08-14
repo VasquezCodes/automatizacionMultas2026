@@ -20,13 +20,13 @@ def montar(monkeypatch, tir: dict, fecha: dict):
     imagenes = {i: np.zeros((4, 4), np.uint8) for i in set(tir) | set(fecha)}
     orden = {id(img): i for i, img in imagenes.items()}
 
-    def falso_tir(img, pl):
+    def falso_tir(img):
         v = tir.get(orden[id(img)])
         if v is None:
             raise TIRIlegible("simulado")
         return v
 
-    def falsa_fecha(img, pl):
+    def falsa_fecha(img):
         v = fecha.get(orden[id(img)])
         if v is None:
             raise FechaIlegible("simulado")
@@ -42,7 +42,7 @@ def test_recupera_el_tir_desde_el_timestamp(monkeypatch):
     imagenes = montar(monkeypatch,
                       tir={0: 2.0, 1: None, 2: 3.0},
                       fecha={0: 105.0, 1: 105.5, 2: 106.0})
-    lecturas = leer_rafaga(imagenes, {"0": None})
+    lecturas = leer_rafaga(imagenes)
     por_indice = {l.indice: l for l in lecturas}
     assert por_indice[1].tir == pytest.approx(2.5)
     assert por_indice[1].recuperado is True
@@ -53,7 +53,7 @@ def test_la_union_cubre_mas_que_cualquiera_solo(monkeypatch):
     imagenes = montar(monkeypatch,
                       tir={0: 2.0, 1: None, 2: None},
                       fecha={0: 105.0, 1: 105.5, 2: None})
-    lecturas = leer_rafaga(imagenes, {"0": None})
+    lecturas = leer_rafaga(imagenes)
     assert [l.indice for l in lecturas] == [0, 1]
 
 
@@ -62,7 +62,7 @@ def test_sin_frames_con_ambas_lecturas_no_recupera(monkeypatch):
     imagenes = montar(monkeypatch,
                       tir={0: 2.0, 1: None},
                       fecha={0: None, 1: 105.5})
-    lecturas = leer_rafaga(imagenes, {"0": None})
+    lecturas = leer_rafaga(imagenes)
     assert [l.indice for l in lecturas] == [0]
 
 
@@ -71,14 +71,14 @@ def test_constantes_discrepantes_bloquean_la_recuperacion(monkeypatch):
     imagenes = montar(monkeypatch,
                       tir={0: 2.0, 1: 3.0, 2: None},
                       fecha={0: 105.0, 1: 107.0, 2: 108.0})
-    lecturas = leer_rafaga(imagenes, {"0": None})
+    lecturas = leer_rafaga(imagenes)
     assert [l.indice for l in lecturas] == [0, 1]
 
 
 def test_rafaga_sin_ninguna_lectura_levanta(monkeypatch):
     imagenes = montar(monkeypatch, tir={0: None, 1: None}, fecha={0: None, 1: None})
     with pytest.raises(RafagaIlegible):
-        leer_rafaga(imagenes, {"0": None})
+        leer_rafaga(imagenes)
 
 
 def test_el_tir_recuperado_nunca_es_negativo(monkeypatch):
@@ -86,7 +86,7 @@ def test_el_tir_recuperado_nunca_es_negativo(monkeypatch):
     imagenes = montar(monkeypatch,
                       tir={0: 0.0, 1: 1.0, 2: None},
                       fecha={0: 100.0, 1: 101.0, 2: 99.0})
-    lecturas = leer_rafaga(imagenes, {"0": None})
+    lecturas = leer_rafaga(imagenes)
     assert {l.indice: l.tir for l in lecturas}[2] == 0.0
 
 

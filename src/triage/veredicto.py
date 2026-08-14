@@ -13,8 +13,9 @@ from triage.cruce import CruceMarginal, analizar_cruce
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.evidencia import seleccionar_evidencia
-from triage.overlay.fecha import FechaIlegible, leer_fecha
-from triage.overlay.lector import TIRIlegible, leer_tir
+from triage.overlay.fecha import FechaIlegible
+from triage.overlay.lector import TIRIlegible
+from triage.overlay.ocr import leer_fecha, leer_tir
 
 # Tolerancia de la guarda de coherencia, en segundos. El overlay tiene resolución
 # de décimas, así que una diferencia mayor no es redondeo: es una lectura mala.
@@ -51,11 +52,7 @@ def _revision(motivo: str) -> Veredicto:
     return Veredicto(decision=Decision.REVISION, motivo=motivo)
 
 
-def _incoherencia(
-    frames: list[Frame],
-    imagenes: dict[int, np.ndarray],
-    plantillas: dict[str, np.ndarray],
-) -> str | None:
+def _incoherencia(frames: list[Frame], imagenes: dict[int, np.ndarray]) -> str | None:
     """Verifica que `timestamp - TIR` sea constante a lo largo de la ráfaga.
 
     Los dos valores miden el mismo reloj desde orígenes distintos, así que su
@@ -69,7 +66,7 @@ def _incoherencia(
     diferencias: dict[int, float] = {}
     for indice, imagen in imagenes.items():
         try:
-            marca = leer_fecha(imagen, plantillas)
+            marca = leer_fecha(imagen)
         except FechaIlegible:
             continue
         diferencias[indice] = marca.segundos_del_dia() - tir[indice]
@@ -89,7 +86,6 @@ def _incoherencia(
 def analizar_rafaga(
     urls: list[str],
     repo_camaras: RepositorioCamaras,
-    plantillas: dict[str, np.ndarray],
     api_key: str,
 ) -> Veredicto:
     frames_url = parsear_rafaga(urls)
@@ -121,13 +117,13 @@ def analizar_rafaga(
 
     try:
         frames = [
-            Frame(indice=i, tir=leer_tir(imagenes[i], plantillas))
+            Frame(indice=i, tir=leer_tir(imagenes[i]))
             for i in sorted(imagenes)
         ]
     except TIRIlegible as e:
         return _revision(f"TIR ilegible: {e}")
 
-    problema = _incoherencia(frames, imagenes, plantillas)
+    problema = _incoherencia(frames, imagenes)
     if problema is not None:
         return _revision(problema)
 

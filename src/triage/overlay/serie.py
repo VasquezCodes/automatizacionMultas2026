@@ -17,8 +17,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from triage.overlay.fecha import FechaIlegible, leer_fecha
-from triage.overlay.lector import TIRIlegible, leer_tir
+from triage.overlay.fecha import FechaIlegible
+from triage.overlay.lector import TIRIlegible
+from triage.overlay.ocr import leer_fecha, leer_tir
 
 # El overlay tiene resolución de décimas: una dispersión mayor entre las
 # constantes calculadas no es redondeo, es una lectura equivocada.
@@ -47,9 +48,7 @@ def _constante(directas: dict[int, tuple[float, float]]) -> float | None:
     return sum(valores) / len(valores)
 
 
-def leer_rafaga(
-    imagenes: dict[int, np.ndarray], plantillas: dict[str, np.ndarray]
-) -> list[LecturaFrame]:
+def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
     """Devuelve el TIR de cada frame que se haya podido determinar, ordenado.
 
     Los frames cuyo TIR no se pudo leer ni recuperar quedan fuera: el llamador
@@ -60,11 +59,11 @@ def leer_rafaga(
 
     for indice, imagen in sorted(imagenes.items()):
         try:
-            tir_directo[indice] = leer_tir(imagen, plantillas)
+            tir_directo[indice] = leer_tir(imagen)
         except TIRIlegible:
             pass
         try:
-            instantes[indice] = leer_fecha(imagen, plantillas).segundos_del_dia()
+            instantes[indice] = leer_fecha(imagen).segundos_del_dia()
         except FechaIlegible:
             pass
 

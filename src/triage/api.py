@@ -7,7 +7,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from triage.camaras import ConfigCamara, LineaDetencion, RepositorioCamaras
-from triage.overlay.digitos import cargar_plantillas
 from triage.overlay_rafaga import leer_overlay_rafaga
 from triage.registro import Registro, es_ciego
 from triage.veredicto import analizar_rafaga
@@ -34,11 +33,7 @@ class PedidoCalibracion(BaseModel):
     margen_video: int = 5
 
 
-def crear_app(
-    directorio_datos: Path,
-    api_key: str,
-    directorio_plantillas: Path | None = None,
-) -> FastAPI:
+def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
     app = FastAPI(title="Triage de multas — servicio local")
 
     # La extensión corre en el contexto del sitio, así que necesita CORS.
@@ -51,19 +46,23 @@ def crear_app(
 
     repo = RepositorioCamaras(Path(directorio_datos) / "camaras.json")
     registro = Registro(Path(directorio_datos) / "registro.db")
-    ruta_plantillas = Path(directorio_plantillas or "plantillas")
-    plantillas = cargar_plantillas(ruta_plantillas) if ruta_plantillas.exists() else {}
-
     @app.get("/salud")
     def salud() -> dict:
-        return {"estado": "ok", "plantillas": len(plantillas)}
+        """Estado del servicio, incluido el motor de ejecucion del OCR.
+
+        Interesa saber si `DmlExecutionProvider` esta disponible: sin el, ONNX
+        Runtime cae a CPU y la lectura del overlay pasa de 0.3 a 4 segundos por
+        frame. Se consulta sin construir el motor, que tarda varios segundos.
+        """
+        import onnxruntime
+
+        return {"estado": "ok", "proveedores_ocr": onnxruntime.get_available_providers()}
 
     @app.post("/analizar")
     def analizar(pedido: PedidoAnalisis) -> dict:
         veredicto = analizar_rafaga(
             urls=pedido.urls,
             repo_camaras=repo,
-            plantillas=plantillas,
             api_key=api_key,
         )
         ciego = es_ciego(pedido.evento_id)
@@ -77,7 +76,7 @@ def crear_app(
     @app.post("/rafaga")
     def rafaga(pedido: PedidoAnalisis) -> dict:
         """Escalón 1: tira de frames con TIR, sin detección de vehículos."""
-        return leer_overlay_rafaga(pedido.urls, plantillas).model_dump(mode="json")
+        return leer_overlay_rafaga(pedido.urls).model_dump(mode="json")
 
     @app.post("/decision")
     def decision(pedido: PedidoDecision) -> dict:
