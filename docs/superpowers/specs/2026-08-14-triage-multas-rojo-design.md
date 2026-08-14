@@ -344,12 +344,13 @@ hasta la fase 6. Se mitiga validando cada fase contra ráfagas guardadas.
 
 Marcados como tales porque el diseño se apoya en ellos y todavía no están verificados.
 
-1. ~~**TIR = segundos desde que arrancó la fase roja.**~~ **CONFIRMADO** (2026-08-14):
-   un técnico de la cámara confirmó que TIR significa *time in red*. La hipótesis
-   central del diseño se sostiene. Queda una verificación menor a hacer sobre las
-   fixtures: que el contador valga 0.0 durante el amarillo, que es lo que hace posible
-   distinguir el cruce en amarillo. Es lo que implica "time in red", pero se comprueba
-   igual porque de eso depende el balde de descarte.
+1. ~~**TIR = segundos desde que arrancó la fase roja.**~~ **CONFIRMADO Y CERRADO**
+   (2026-08-14): un técnico de la cámara confirmó que TIR significa *time in red*, y el
+   operador confirmó que **TIR 0 equivale a semáforo en cualquier color que no sea
+   rojo**. La hipótesis central del diseño queda validada por ambas puntas: el
+   significado del contador y su comportamiento fuera del rojo. La regla de descarte
+   —TIR 0 en el frame de cruce → cruzó en amarillo → no hay infracción— se apoya en
+   hecho confirmado, no en inferencia.
 2. **Las cámaras pueden no compartir resolución.** Mitigado por diseño: el lector de
    overlay busca el bloque de texto en vez de asumir coordenadas fijas.
 3. **Volumen de eventos por día.** No relevado. Afecta el costo de PlateRecognizer y el
