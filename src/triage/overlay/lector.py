@@ -28,6 +28,13 @@ BANDA_Y = (160 / 1440, 225 / 1440)
 VENTANA_X = (95 / 2560, 245 / 2560)   # solo el número: sin "TIR:" ni "seg."
 ALTO_DIGITO = 36 / 1440
 
+# Parámetro de SEGURIDAD, no de ajuste. Medido sobre 113 imágenes reales:
+#   0.35 -> lee el 43%, acierta 6 de 6 valores conocidos
+#   0.55 -> lee el 90%, acierta 1 de 6
+#   0.75 -> lee el 100%, acierta 0 de 6
+# Aflojarlo lee más y acierta menos. Lo que no se lee va a REVISION, que cuesta una
+# revisión manual; lo que se lee mal puede convertir un cruce en amarillo en una multa.
+# No subirlo sin volver a correr esa medición.
 UMBRAL_CORRELACION = 0.35
 SOLAPE_MAXIMO = 0.55
 FORMATO = re.compile(r"\d+\.?\d*")

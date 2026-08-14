@@ -401,6 +401,40 @@ como trabajo pendiente medido, con línea base conocida.
 de esa cámara. Con una sola ráfaga no alcanza para afirmar que el origen del reloj sea
 el inicio del amarillo.
 
+### El umbral de correlación es un parámetro de seguridad, no de ajuste
+
+Medido sobre las 113 imágenes, con seis valores verificados a mano como referencia:
+
+| Umbral | Imágenes leídas | Aciertos sobre los 6 conocidos |
+|---|---|---|
+| **0.35** | 43% | **6/6** |
+| 0.55 | 90% | 1/6 |
+| 0.75 | 100% | 0/6 |
+
+Aflojar el umbral **lee más y acierta menos**: a 0.75 lee las 113 y se equivoca en
+todas. No hay un punto intermedio que gane las dos cosas.
+
+Por eso queda en 0.35. El 43% de lectura no es una falla a corregir subiendo el
+umbral: es abstención, y cada imagen no leída va a `REVISION`, que es el
+comportamiento correcto. Un TIR mal leído puede convertir un cruce en amarillo en una
+multa; uno no leído solo cuesta una revisión manual.
+
+Subir este número sin volver a correr esta medición sería introducir errores
+silenciosos en el peor lugar posible.
+
+### Control cruzado sin etiquetas
+
+Dentro de un evento, `timestamp − TIR` tiene que ser constante: ambos miden el mismo
+reloj desde orígenes distintos. Eso permite verificar los dos lectores sin etiquetar
+nada a mano. Sobre las 113 imágenes, el evento `fv/000002` da diferencia constante en
+sus seis frames.
+
+Conviene incorporarlo al pipeline como guarda: si la diferencia no es constante a lo
+largo de la ráfaga, alguno de los dos lectores falló y el caso va a `REVISION`.
+
+Tasas de lectura actuales, como línea base: TIR 49/113 (43%), fecha 39/113 (35%). Las
+que fallan son las de fondo claro.
+
 ## 14. Riesgos conocidos
 
 - **Token de PlateRecognizer hardcodeado y commiteado** en `multas-copilot`
