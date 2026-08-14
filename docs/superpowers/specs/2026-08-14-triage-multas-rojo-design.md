@@ -435,6 +435,30 @@ largo de la ráfaga, alguno de los dos lectores falló y el caso va a `REVISION`
 Tasas de lectura actuales, como línea base: TIR 49/113 (43%), fecha 39/113 (35%). Las
 que fallan son las de fondo claro.
 
+### El paso entre capturas NO es constante entre cámaras
+
+Confirmado por el operador (2026-08-14). En Florencio Varela se midió 0.5 s entre
+capturas, pero el intervalo depende de la cámara. **Ningún diseño puede asumir un paso
+fijo.**
+
+La relación que sí se sostiene es `TIR = timestamp − constante_del_evento`, donde la
+constante es el instante en que arrancó el rojo. No depende del intervalo de captura ni
+de cuántos frames traiga la ráfaga.
+
+De ahí salen tres cosas, en orden de valor:
+
+1. **Recuperar el TIR desde el timestamp.** En los frames donde la fecha se lee pero el
+   TIR no, el TIR se obtiene por resta. No es una estimación: es exacto, y la guarda de
+   coherencia lo valida. Como los dos lectores no fallan en los mismos frames, esto sube
+   la disponibilidad del TIR sin agregar ninguna plantilla.
+2. **Ordenar los frames en amarillo.** Todos tienen TIR 0.0 y no se pueden ordenar entre
+   sí; el timestamp los separa. Importa porque `fotoVideoDesde` tiene que elegir el
+   primero de ese tramo.
+3. **Bootstrap de plantillas para fondo claro.** Con el TIR deducido se sabe qué dígito
+   hay en cada posición de una imagen ilegible, y se lo puede recortar como plantilla de
+   la modalidad que falta. Rompe la circularidad que bloqueaba el segundo juego de
+   plantillas.
+
 ## 14. Riesgos conocidos
 
 - **Token de PlateRecognizer hardcodeado y commiteado** en `multas-copilot`
