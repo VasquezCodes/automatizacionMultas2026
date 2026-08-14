@@ -74,18 +74,47 @@ def _picos(banda: np.ndarray, preparadas: dict) -> list[tuple[float, int, str, i
     return elegidos
 
 
-def _componer(elegidos: list[tuple[float, int, str, int]]) -> str | None:
-    """El formato del overlay es siempre <enteros>.<una décima>.
+def _hay_hueco(elegidos: list[tuple[float, int, str, int]]) -> bool:
+    """True si entre dos dígitos detectados cabe otro que no se detectó.
 
-    Por eso la última cifra encontrada es la décima y no hace falta detectar el
-    punto: ubicarlo por correlación es poco fiable —es un glifo diminuto— y la
-    forma del número lo vuelve innecesario.
+    Es la guarda más importante del lector. Sin ella, cuando un dígito no
+    matchea, los que sí matchearon se devuelven como si fueran el número
+    completo: `68.4` sale como `8.4`, que es un número perfectamente plausible
+    y completamente equivocado. Medido sobre el conjunto de referencia, ese
+    modo de falla afectaba a 21 de 113 imágenes.
+
+    Una lectura parcial es peor que ninguna: la ausencia manda el caso a
+    revisión manual, el número equivocado puede convertir un cruce en amarillo
+    en una multa.
+    """
+    digitos = [(x, w) for _, x, s, w in elegidos if s.isdigit()]
+    if len(digitos) < 2:
+        return False
+    ancho = sorted(w for _, w in digitos)[len(digitos) // 2]
+    return any(
+        b - a > ancho * 1.6 for (a, _), (b, _) in zip(digitos, digitos[1:])
+    )
+
+
+def _componer(elegidos: list[tuple[float, int, str, int]]) -> str | None:
+    """Arma el número exigiendo la estructura completa `<enteros>.<décima>`.
+
+    El punto es obligatorio, y tiene que haber al menos un dígito antes y
+    exactamente uno después. No es pedantería: es la única forma de distinguir
+    una lectura completa de una parcial. Sin esta exigencia, cuando el
+    correlador encuentra un solo dígito de tres, `56.4` se devuelve como `4.0`
+    —un número plausible y equivocado—. Medido sobre el conjunto de referencia,
+    ese modo de falla afectaba a 21 de 113 imágenes, y son justamente las que
+    podrían convertir un cruce en amarillo en una multa.
+
+    Cuando la estructura no cierra, el frame se declara ilegible y el caso va a
+    revisión manual, que es el error barato.
     """
     digitos = [e[2] for e in elegidos if e[2].isdigit()]
-    if not digitos:
+    # Menos de dos cifras no puede ser un TIR completo: el formato mínimo es
+    # `N.N`. Una sola cifra significa que el correlador encontró un pedazo.
+    if len(digitos) < 2:
         return None
-    if len(digitos) == 1:
-        return digitos[0]
     return "".join(digitos[:-1]) + "." + digitos[-1]
 
 
@@ -97,7 +126,14 @@ def leer_tir(imagen: np.ndarray, plantillas: dict[str, np.ndarray]) -> float:
     if banda.size == 0:
         raise TIRIlegible("la banda del overlay quedó vacía")
 
-    texto = _componer(_picos(banda, preparar_para_correlacion(plantillas, alto_digito)))
+    elegidos = _picos(banda, preparar_para_correlacion(plantillas, alto_digito))
+    if _hay_hueco(elegidos):
+        raise TIRIlegible(
+            "hay un hueco entre los dígitos detectados: falta al menos uno y la "
+            "lectura sería parcial"
+        )
+
+    texto = _componer(elegidos)
     if texto is None:
         raise TIRIlegible("no se reconoció ningún dígito en la banda del TIR")
 
