@@ -69,7 +69,9 @@ class RepositorioCamaras:
     def obtener(self, clave: str) -> ConfigCamara:
         datos = self._leer().get(clave)
         if datos is None:
-            raise CamaraNoCalibrada(f"la cámara '{clave}' no tiene línea de detención")
+            raise CamaraNoCalibrada(
+                f"la cámara '{clave}' no está calibrada: falta la línea de detención"
+            )
         return ConfigCamara(
             clave=clave,
             linea=LineaDetencion(**datos["linea"]),
