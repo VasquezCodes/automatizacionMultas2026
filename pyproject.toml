@@ -11,11 +11,25 @@ dependencies = [
     "uvicorn>=0.29",
     "ultralytics>=8.3",
     "supervision>=0.22",
+    "rapidocr-onnxruntime>=1.4.4",
+    # Build de ONNX Runtime con el proveedor DirectML, que corre sobre cualquier
+    # GPU DirectX 12 —AMD incluida— y no solo sobre NVIDIA como CUDA. Reemplaza al
+    # build de CPU: los dos proveen el modulo `onnxruntime` y no pueden convivir.
+    "onnxruntime-directml>=1.24; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "pytest-cov>=5.0"]
 
+[tool.uv]
+# rapidocr-onnxruntime pide `onnxruntime` (CPU). Instalarlo pisa el build de
+# DirectML y el lector vuelve a correr en CPU, 15 veces mas lento. Este override
+# lo saca de la resolucion en Windows para que quede solo el de DirectML.
+override-dependencies = ["onnxruntime; sys_platform != 'win32'"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "lento: corre el modelo de OCR sobre las 113 imagenes de referencia (~30 s)",
+]
