@@ -24,14 +24,26 @@ def cargar_plantillas(directorio: Path) -> dict[str, np.ndarray]:
 
 
 def _normalizar(glifo: np.ndarray) -> np.ndarray:
-    """Lleva el glifo a alto fijo conservando la relación de aspecto."""
+    """Lleva el glifo a un lienzo cuadrado fijo conservando la proporción.
+
+    El relleno importa: si se estirara cada glifo al ancho del otro antes de
+    comparar, un `1` angosto y un `0` ancho terminarían con la misma silueta y
+    el clasificador confundiría dígitos que a ojo no se parecen en nada.
+    """
     alto, ancho = glifo.shape[:2]
     if alto == 0 or ancho == 0:
-        return np.zeros((ALTO_NORMALIZADO, 1), dtype=np.uint8)
-    nuevo_ancho = max(int(ancho * ALTO_NORMALIZADO / alto), 1)
-    return cv2.resize(
-        glifo, (nuevo_ancho, ALTO_NORMALIZADO), interpolation=cv2.INTER_NEAREST
+        return np.zeros((ALTO_NORMALIZADO, ALTO_NORMALIZADO), dtype=np.uint8)
+
+    escala = ALTO_NORMALIZADO / alto
+    nuevo_ancho = min(max(int(round(ancho * escala)), 1), ALTO_NORMALIZADO)
+    escalado = cv2.resize(
+        glifo, (nuevo_ancho, ALTO_NORMALIZADO), interpolation=cv2.INTER_AREA
     )
+
+    lienzo = np.zeros((ALTO_NORMALIZADO, ALTO_NORMALIZADO), dtype=np.uint8)
+    izq = (ALTO_NORMALIZADO - nuevo_ancho) // 2
+    lienzo[:, izq : izq + nuevo_ancho] = escalado
+    return lienzo
 
 
 def segmentar_caracteres(binaria: np.ndarray) -> list[np.ndarray]:
@@ -59,14 +71,7 @@ def clasificar(
     candidato = _normalizar(glifo)
     mejor, mejor_score = "", 0.0
     for simbolo, plantilla in plantillas.items():
-        ancho = max(candidato.shape[1], plantilla.shape[1])
-        a = cv2.resize(
-            candidato, (ancho, ALTO_NORMALIZADO), interpolation=cv2.INTER_NEAREST
-        )
-        b = cv2.resize(
-            plantilla, (ancho, ALTO_NORMALIZADO), interpolation=cv2.INTER_NEAREST
-        )
-        score = float(cv2.matchTemplate(a, b, cv2.TM_CCOEFF_NORMED).max())
+        score = float(cv2.matchTemplate(candidato, plantilla, cv2.TM_CCOEFF_NORMED).max())
         if score > mejor_score:
             mejor, mejor_score = simbolo, score
     return mejor, mejor_score
