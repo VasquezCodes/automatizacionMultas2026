@@ -7,3 +7,4 @@ registro.db
 *.egg-info/
 img/
 plantillas/_sin_clasificar/
+modelos/
