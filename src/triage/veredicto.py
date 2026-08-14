@@ -13,7 +13,12 @@ from triage.cruce import CruceMarginal, analizar_cruce
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.evidencia import seleccionar_evidencia
+from triage.overlay.fecha import FechaIlegible, leer_fecha
 from triage.overlay.lector import TIRIlegible, leer_tir
+
+# Tolerancia de la guarda de coherencia, en segundos. El overlay tiene resolución
+# de décimas, así que una diferencia mayor no es redondeo: es una lectura mala.
+TOLERANCIA_COHERENCIA = 0.05
 from triage.patente import leer_patente
 from triage.rafaga import es_multicarril, parsear_rafaga
 from triage.vehiculos import detectar_trazas
@@ -44,6 +49,41 @@ class Veredicto(BaseModel):
 
 def _revision(motivo: str) -> Veredicto:
     return Veredicto(decision=Decision.REVISION, motivo=motivo)
+
+
+def _incoherencia(
+    frames: list[Frame],
+    imagenes: dict[int, np.ndarray],
+    plantillas: dict[str, np.ndarray],
+) -> str | None:
+    """Verifica que `timestamp - TIR` sea constante a lo largo de la ráfaga.
+
+    Los dos valores miden el mismo reloj desde orígenes distintos, así que su
+    diferencia es una constante del evento. Si varía, alguno de los dos lectores
+    se equivocó y el caso no es confiable.
+
+    Es una guarda, no un requisito: si la línea de fecha no se puede leer en al
+    menos dos frames, no se concluye nada. Solo habla cuando tiene evidencia.
+    """
+    tir = {f.indice: f.tir for f in frames}
+    diferencias: dict[int, float] = {}
+    for indice, imagen in imagenes.items():
+        try:
+            marca = leer_fecha(imagen, plantillas)
+        except FechaIlegible:
+            continue
+        diferencias[indice] = marca.segundos_del_dia() - tir[indice]
+
+    if len(diferencias) < 2:
+        return None
+
+    spread = max(diferencias.values()) - min(diferencias.values())
+    if spread <= TOLERANCIA_COHERENCIA:
+        return None
+    return (
+        f"el desfasaje entre el timestamp y el TIR varía {spread:.1f}s a lo largo de "
+        f"la ráfaga cuando debería ser constante: alguna lectura del overlay es incorrecta"
+    )
 
 
 def analizar_rafaga(
@@ -86,6 +126,10 @@ def analizar_rafaga(
         ]
     except TIRIlegible as e:
         return _revision(f"TIR ilegible: {e}")
+
+    problema = _incoherencia(frames, imagenes, plantillas)
+    if problema is not None:
+        return _revision(problema)
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
     try:
