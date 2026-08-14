@@ -5,3 +5,5 @@ fixtures/**/*.jpg
 registro.db
 *.pt
 *.egg-info/
+img/
+plantillas/_sin_clasificar/
