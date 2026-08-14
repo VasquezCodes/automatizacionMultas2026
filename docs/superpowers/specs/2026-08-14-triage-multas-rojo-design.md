@@ -360,6 +360,47 @@ Marcados como tales porque el diseño se apoya en ellos y todavía no están ver
 5. **Estructura de las URLs de ráfaga.** Si identifican la cámara, se evita el OCR de la
    dirección para el lookup.
 
+## 13.bis Hallazgos sobre imágenes reales (2026-08-14)
+
+Medido sobre 113 imágenes de Berazategui y Florencio Varela.
+
+**Confirmado — el TIR es exacto y por frame.** Sobre el evento 000002 de Florencio
+Varela, la diferencia entre el timestamp del overlay inferior y el TIR es **3.0 s
+constante en los ocho frames medidos**, sin error de décimas. El rojo arrancó a las
+19:44:03.0 y el TIR cuenta desde ahí. La hipótesis central queda probada
+aritméticamente.
+
+**Corrección grave — `fNN` NO es el orden temporal.** En ese mismo evento, el orden
+real por reloj es `f03 → f01 → f04 → f02 → f06 → f13 → f00 → f07`, a 0.5 s por
+captura. El archivo llamado `f00` es el séptimo de la ráfaga.
+
+Consecuencias:
+
+- **El orden de la ráfaga sale del timestamp del overlay inferior**, no del nombre de
+  archivo ni de la URL. La línea `Fecha:` pasa de metadato opcional a pieza obligatoria
+  del pipeline.
+- No alcanza con ordenar por TIR: todos los frames en amarillo valen 0.0 y quedarían
+  empatados justo en el tramo donde `fotoVideoDesde` debe elegir el primero.
+- `fNN` se conserva solo como identificador para escribir en los `<select>` del sitio.
+- `parsear_rafaga` ordena hoy por el índice del nombre. Queda marcado como defecto: la
+  selección de evidencia razona sobre ese orden y produciría `foto1` y `foto2`
+  equivocadas.
+
+**Resolución y posición del overlay son globales.** Las dos localidades son 2560x1440,
+con la misma fuente y las mismas coordenadas. La línea del TIR cae en `y=172..215`,
+`x≈9..430`. Cae el riesgo de resoluciones distintas por cámara, y las plantillas de
+dígitos sirven para todo el sistema.
+
+**El texto es blanco con contorno negro, y ninguna de las dos capas es fiable sola.**
+Sobre cielo quemado solo se ve el contorno; sobre fondo oscuro solo el relleno. Cuatro
+estrategias de binarización probadas contra las 113 imágenes rinden entre 22 y 64
+aciertos. La lectura de overlay necesita una máscara que combine ambas capas; queda
+como trabajo pendiente medido, con línea base conocida.
+
+**Observación sin confirmar:** el desfasaje de 3.0 s coincide con el `AMARILLO: 3 seg.`
+de esa cámara. Con una sola ráfaga no alcanza para afirmar que el origen del reloj sea
+el inicio del amarillo.
+
 ## 14. Riesgos conocidos
 
 - **Token de PlateRecognizer hardcodeado y commiteado** en `multas-copilot`
