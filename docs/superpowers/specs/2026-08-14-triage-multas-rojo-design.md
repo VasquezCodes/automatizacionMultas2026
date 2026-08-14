@@ -422,6 +422,39 @@ multa; uno no leído solo cuesta una revisión manual.
 Subir este número sin volver a correr esta medición sería introducir errores
 silenciosos en el peor lugar posible.
 
+### La lectura del overlay es un problema de visión, no un ajuste
+
+Confirmado con el operador (2026-08-14): el TIR y el timestamp **no están disponibles
+como dato** en ningún lado fuera del píxel. Hay que leerlos de la imagen.
+
+Dos enfoques independientes medidos sobre los mismos valores de referencia:
+
+| Enfoque | Devuelve lectura | Acierta de las que lee |
+|---|---|---|
+| Correlación con plantillas propias | 42% | **8/10** |
+| RapidOCR genérico, sin ajustar | ~100% | **4/10** |
+
+Ninguno alcanza. El genérico siempre contesta pero se equivoca la mitad de las veces
+—lee `64.0` como `61.0`, `6.5` como `1.5`—; el propio es preciso pero se calla en más
+de la mitad de los casos.
+
+**Causa común:** el overlay es difícil para una máquina. Fuente delgada, contorno de
+dos píxeles, quemado sobre escenas de contraste extremo, y con dos apariencias muy
+distintas según el fondo — relleno blanco visible sobre fondo oscuro, solo contorno
+sobre cielo quemado. Que sea trivial de leer a ojo no lo hace fácil de automatizar.
+
+**Enfoque recomendado: clasificador propio entrenado con datos sintéticos.** Son once
+símbolos de una fuente fija; un modelo chico alcanza. Los datos de entrenamiento se
+generan componiendo las siluetas ya extraídas sobre recortes de fondo reales tomados de
+las propias imágenes, variando contraste, desenfoque y artefactos de compresión hasta
+cubrir las dos apariencias. Eso ataca la causa —la variabilidad del fondo— en vez de
+esquivarla.
+
+Activos ya disponibles para eso: las once plantillas verificadas, 113 imágenes reales de
+dos localidades, y valores de referencia validados contra los timestamps.
+
+No es trabajo de una tarde. Presupuestarlo como proyecto.
+
 ### Control cruzado sin etiquetas
 
 Dentro de un evento, `timestamp − TIR` tiene que ser constante: ambos miden el mismo
