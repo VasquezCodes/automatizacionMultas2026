@@ -83,3 +83,63 @@
 .triage-amarillo .triage-fase {
   color: #fbbf24;
 }
+
+#triage-boton-calibrar {
+  position: fixed;
+  right: 130px;
+  bottom: 16px;
+  z-index: 2147483646;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #0e7490;
+  color: #fff;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+}
+
+#triage-boton-calibrar:hover {
+  background: #155e75;
+}
+
+#triage-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 85%);
+}
+
+#triage-modal canvas {
+  cursor: crosshair;
+  border-radius: 4px;
+}
+
+.triage-ayuda {
+  color: #e5e7eb;
+  font: 15px/1.3 system-ui, sans-serif;
+}
+
+.triage-acciones {
+  display: flex;
+  gap: 10px;
+}
+
+.triage-acciones button {
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 6px;
+  background: #0e7490;
+  color: #fff;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+}
+
+.triage-acciones button:last-child {
+  background: #4b5563;
+}

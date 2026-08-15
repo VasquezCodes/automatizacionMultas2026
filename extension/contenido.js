@@ -119,3 +119,147 @@ function boton() {
 }
 
 boton()
+
+/* ---------------------------------------------------------------------------
+ * Calibración de la línea de detención
+ *
+ * Dos clics por cámara, una sola vez. Sin esto el escalón 2 no puede decidir
+ * dónde cruzó el vehículo y todo va a revisión.
+ *
+ * Los clics NO se toman sobre la imagen del sitio: ahí está Jcrop encima y se
+ * los queda. Se abre una copia propia sobre un canvas, que además deja dibujar
+ * la línea mientras se marca — en algo que termina en una multa, conviene ver
+ * qué se está definiendo antes de guardarlo.
+ * ------------------------------------------------------------------------- */
+
+function cargarImagen(url) {
+  return new Promise((ok, falla) => {
+    const img = new Image()
+    // Sin `crossOrigin`: sólo se dibuja, nunca se leen los píxeles, así que el
+    // lienzo contaminado no molesta y se evita pedir CORS al blob storage.
+    img.onload = () => ok(img)
+    img.onerror = () => falla(new Error("no se pudo cargar la imagen"))
+    img.src = url
+  })
+}
+
+async function calibrar(url) {
+  let img
+  try {
+    img = await cargarImagen(url)
+  } catch (e) {
+    mostrar(`<div class="triage-aviso triage-error">${e.message}</div>`)
+    return
+  }
+
+  const fondo = document.createElement("div")
+  fondo.id = "triage-modal"
+  const lienzo = document.createElement("canvas")
+  const ayuda = document.createElement("div")
+  ayuda.className = "triage-ayuda"
+  const acciones = document.createElement("div")
+  acciones.className = "triage-acciones"
+
+  // La imagen se escala para entrar en pantalla, así que los clics están en
+  // píxeles de pantalla y el servicio espera píxeles de la imagen original.
+  // Guardar la escala equivocada calibraría la línea en el lugar equivocado.
+  const escala = Math.min(
+    (window.innerWidth * 0.9) / img.naturalWidth,
+    (window.innerHeight * 0.8) / img.naturalHeight,
+    1
+  )
+  lienzo.width = Math.round(img.naturalWidth * escala)
+  lienzo.height = Math.round(img.naturalHeight * escala)
+  const ctx = lienzo.getContext("2d")
+
+  const puntos = []
+
+  function repintar() {
+    ctx.drawImage(img, 0, 0, lienzo.width, lienzo.height)
+    ctx.lineWidth = 2
+    for (const p of puntos) {
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
+      ctx.fillStyle = "#22d3ee"
+      ctx.fill()
+    }
+    if (puntos.length === 2) {
+      ctx.beginPath()
+      ctx.moveTo(puntos[0].x, puntos[0].y)
+      ctx.lineTo(puntos[1].x, puntos[1].y)
+      ctx.strokeStyle = "#22d3ee"
+      ctx.stroke()
+    }
+    ayuda.textContent =
+      puntos.length === 0
+        ? "Marcá el primer extremo de la línea de detención"
+        : puntos.length === 1
+          ? "Marcá el otro extremo"
+          : "Línea marcada. Guardá, o volvé a marcar desde cero."
+  }
+
+  lienzo.addEventListener("click", (ev) => {
+    const caja = lienzo.getBoundingClientRect()
+    if (puntos.length === 2) puntos.length = 0
+    puntos.push({ x: ev.clientX - caja.left, y: ev.clientY - caja.top })
+    repintar()
+  })
+
+  const guardar = document.createElement("button")
+  guardar.textContent = "Guardar línea"
+  guardar.addEventListener("click", async () => {
+    if (puntos.length !== 2) {
+      ayuda.textContent = "Faltan los dos extremos"
+      return
+    }
+    const aOriginal = (v) => Math.round(v / escala)
+    try {
+      const r = await fetch(`${SERVICIO}/calibrar`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          url,
+          x1: aOriginal(puntos[0].x),
+          y1: aOriginal(puntos[0].y),
+          x2: aOriginal(puntos[1].x),
+          y2: aOriginal(puntos[1].y)
+        })
+      })
+      if (!r.ok) throw new Error(`el servicio respondió ${r.status}`)
+      const datos = await r.json()
+      fondo.remove()
+      mostrar(`<div class="triage-aviso">Cámara <b>${datos.clave}</b> calibrada.</div>`)
+    } catch (e) {
+      ayuda.textContent = `No se pudo guardar: ${e.message}`
+    }
+  })
+
+  const cancelar = document.createElement("button")
+  cancelar.textContent = "Cancelar"
+  cancelar.addEventListener("click", () => fondo.remove())
+
+  acciones.append(guardar, cancelar)
+  fondo.append(lienzo, ayuda, acciones)
+  document.body.appendChild(fondo)
+  repintar()
+}
+
+async function calibrarActual() {
+  const marcos = miniaturas()
+  if (!marcos.length) {
+    mostrar(`<div class="triage-aviso">No encontré miniaturas en esta página.</div>`)
+    return
+  }
+  await calibrar(marcos[0].url)
+}
+
+function botonCalibrar() {
+  const b = document.createElement("button")
+  b.id = "triage-boton-calibrar"
+  b.textContent = "Calibrar línea"
+  b.title = "Marca la línea de detención de esta cámara. Se hace una sola vez."
+  b.addEventListener("click", calibrarActual)
+  document.body.appendChild(b)
+}
+
+botonCalibrar()

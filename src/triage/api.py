@@ -2,11 +2,17 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from triage.camaras import ConfigCamara, LineaDetencion, RepositorioCamaras
+from triage.camaras import (
+    CamaraNoCalibrada,
+    ConfigCamara,
+    LineaDetencion,
+    RepositorioCamaras,
+    clave_camara,
+)
 from triage.overlay_rafaga import leer_overlay_rafaga
 from triage.registro import Registro, es_ciego
 from triage.veredicto import analizar_rafaga
@@ -23,7 +29,17 @@ class PedidoDecision(BaseModel):
 
 
 class PedidoCalibracion(BaseModel):
-    clave: str
+    """Los dos puntos de la línea de detención de una cámara.
+
+    Se identifica la cámara por `clave` o por `url` de cualquiera de sus frames.
+    La segunda existe para que la extensión no tenga que reimplementar en
+    JavaScript las reglas de `clave_camara`: mantener la misma lógica en dos
+    lenguajes es la clase de duplicación que se desincroniza en silencio, y acá el
+    resultado sería calibrar una cámara y aplicarle la línea a otra.
+    """
+
+    clave: str | None = None
+    url: str | None = None
     x1: int
     y1: int
     x2: int
@@ -83,18 +99,35 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
         registro.registrar_decision(pedido.fila_id, pedido.decision_humana)
         return {"estado": "ok"}
 
+    @app.get("/camara")
+    def camara(url: str) -> dict:
+        """Identidad de la cámara de esa URL y si ya tiene línea de detención.
+
+        Es lo que habilita la calibración perezosa: la extensión pregunta antes de
+        analizar y, si falta, pide los dos clics en el momento.
+        """
+        clave = clave_camara(url)
+        try:
+            repo.obtener(clave)
+            return {"clave": clave, "calibrada": True}
+        except CamaraNoCalibrada:
+            return {"clave": clave, "calibrada": False}
+
     @app.post("/calibrar")
     def calibrar(pedido: PedidoCalibracion) -> dict:
+        clave = pedido.clave or (clave_camara(pedido.url) if pedido.url else None)
+        if not clave:
+            raise HTTPException(422, "hay que indicar `clave` o `url` de la cámara")
         repo.guardar(
             ConfigCamara(
-                clave=pedido.clave,
+                clave=clave,
                 linea=LineaDetencion(pedido.x1, pedido.y1, pedido.x2, pedido.y2),
                 tolerancia_px=pedido.tolerancia_px,
                 margen_acta=pedido.margen_acta,
                 margen_video=pedido.margen_video,
             )
         )
-        return {"estado": "ok", "clave": pedido.clave}
+        return {"estado": "ok", "clave": clave}
 
     @app.get("/metricas")
     def metricas() -> dict:

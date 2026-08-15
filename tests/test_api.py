@@ -84,3 +84,34 @@ def test_el_servicio_arranca_sin_token_de_patentes(tmp_path, monkeypatch):
 
     cliente = TestClient(modulo.app)
     assert cliente.get("/salud").json()["estado"] == "ok"
+
+
+URL_FRAME = "https://s.example.net/media/DATA/rawson/11/202606/W15_001A.jpg?sig=x"
+
+
+def test_camara_desconocida_se_reporta_sin_calibrar(tmp_path):
+    r = cliente(tmp_path).get("/camara", params={"url": URL_FRAME}).json()
+    assert r["calibrada"] is False
+    assert r["clave"]
+
+
+def test_calibrar_por_url_deriva_la_clave(tmp_path):
+    """La extension manda la URL y el servicio deriva la clave.
+
+    Asi las reglas de identidad de camara viven en un solo lugar: tenerlas
+    tambien en JavaScript se desincronizaria en silencio, y el sintoma seria
+    calibrar una camara y aplicarle la linea a otra.
+    """
+    c = cliente(tmp_path)
+    r = c.post("/calibrar", json={"url": URL_FRAME, "x1": 10, "y1": 20,
+                                        "x2": 30, "y2": 40})
+    assert r.status_code == 200
+    clave = r.json()["clave"]
+    assert c.get("/camara", params={"url": URL_FRAME}).json() == {
+        "clave": clave, "calibrada": True
+    }
+
+
+def test_calibrar_sin_clave_ni_url_es_error(tmp_path):
+    r = cliente(tmp_path).post("/calibrar", json={"x1": 1, "y1": 2, "x2": 3, "y2": 4})
+    assert r.status_code == 422
