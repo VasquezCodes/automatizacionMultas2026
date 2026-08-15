@@ -9,6 +9,11 @@ Es el equivalente local de `POST /analizar`. Existe para poder probar el pipelin
 entero sin el portal: las rafagas guardadas traen sus URLs en `metadata.json`,
 pero sus tokens de acceso vencen y las imagenes ya no se pueden bajar.
 
+Con `--salida CARPETA` guarda cada frame anotado: las dos lineas de la senda,
+todas las trazas con su identificador, el vehiculo infractor resaltado y el TIR
+del frame. Sirve para auditar una decision mirandola, que es la unica forma de
+saber si el sistema entendio la escena o acerto de casualidad.
+
 NO lee la patente. Eso consume cuota de la API de PlateRecognizer y no aporta a
 verificar la parte que todavia no se probo nunca, que es la geometria del cruce.
 """
@@ -28,7 +33,7 @@ from triage.camaras import (  # noqa: E402
     RepositorioCamaras,
     clave_camara,
 )
-from triage.cruce import CruceMarginal, analizar_cruce  # noqa: E402
+from triage.cruce import analizar_cruces  # noqa: E402
 from triage.dominio import Decision, Frame, Visibilidad  # noqa: E402
 from triage.evidencia import seleccionar_evidencia  # noqa: E402
 from triage.overlay.serie import (  # noqa: E402
@@ -50,6 +55,7 @@ def main() -> int:
     ap.add_argument("rafaga")
     ap.add_argument("--datos", default="datos")
     ap.add_argument("--clave", help="por defecto sale de metadata.json")
+    ap.add_argument("--salida", help="carpeta donde guardar los frames anotados")
     args = ap.parse_args()
 
     carpeta = Path(args.rafaga)
@@ -104,39 +110,89 @@ def main() -> int:
     print(f"  {len(trazas)} trazas")
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
-    try:
-        resultado = analizar_cruce(trazas=trazas, linea=config.linea,
-                                   tolerancia_px=config.tolerancia_px,
-                                   tamano=(ancho, alto))
-    except CruceMarginal as e:
-        print(f"\nREVISION: {e}")
-        return 0
-
-    if resultado is None:
+    infractores, dudosos = analizar_cruces(
+        trazas=trazas, linea=config.linea, tolerancia_px=config.tolerancia_px,
+        tamano=(ancho, alto), linea_hasta=config.linea_hasta,
+    )
+    for d in dudosos:
+        print(f"  REVISION del vehiculo #{d.traza.track_id}: {d.motivo}")
+    if not infractores:
         print("\nNO_INFRACCION: ningun vehiculo cruzo la linea de detencion")
         return 0
 
-    cruce, visibilidad = resultado
-    print(f"  cruce: el frente pasa la linea en el frame {cruce.c_inicio}, "
-          f"termina de cruzar en el {cruce.c_fin}")
-    print(f"  visibilidad: completo desde {visibilidad.v_completo}, "
-          f"parcial desde {visibilidad.v_parcial}\n")
+    tir = {f.indice: f.tir for f in frames}
+    print(f"\n{len(infractores)} vehiculo(s) cruzaron la linea:\n")
+    resumen: dict[int, str] = {}
+    for inf in infractores:
+        c = inf.cruce
+        print(f"vehiculo #{inf.traza.track_id}: entra a la senda en el frame "
+              f"{c.c_inicio} (TIR {tir.get(c.c_inicio)}), la despeja en el {c.c_fin}")
+        ev = seleccionar_evidencia(
+            frames=frames, cruce=c,
+            visibilidad=inf.visibilidad
+            or Visibilidad(v_completo=None, v_parcial=None),
+            margen_acta=config.margen_acta, margen_video=config.margen_video,
+        )
+        print(f"  {ev.decision.value}: {ev.motivo}")
+        resumen[inf.traza.track_id] = ev.decision.value
+        if ev.decision is Decision.INFRACCION and ev.evidencia is not None:
+            e = ev.evidencia
+            print(f"    foto1={e.foto1} (TIR {tir.get(e.foto1)})   "
+                  f"foto2={e.foto2} (TIR {tir.get(e.foto2)})   "
+                  f"video={e.video_desde}..{e.video_hasta}   {e.calidad_foto1.value}")
+        print()
 
-    ev = seleccionar_evidencia(
-        frames=frames, cruce=cruce,
-        visibilidad=visibilidad or Visibilidad(v_completo=None, v_parcial=None),
-        margen_acta=config.margen_acta, margen_video=config.margen_video,
-    )
-    print(f"{ev.decision.value}: {ev.motivo}")
-    if ev.decision is Decision.INFRACCION and ev.evidencia is not None:
-        tir = {f.indice: f.tir for f in frames}
-        e = ev.evidencia
-        print(f"\n  foto1           = frame {e.foto1:>3}  (TIR {tir.get(e.foto1)})")
-        print(f"  foto2           = frame {e.foto2:>3}  (TIR {tir.get(e.foto2)})")
-        print(f"  fotoVideoDesde  = frame {e.video_desde:>3}  (TIR {tir.get(e.video_desde)})")
-        print(f"  fotoVideoHasta  = frame {e.video_hasta:>3}  (TIR {tir.get(e.video_hasta)})")
-        print(f"  calidad de foto1: {e.calidad_foto1.value}")
+    if args.salida:
+        n = dibujar(Path(args.salida), imagenes, trazas, config, tir,
+                    {i.traza.track_id: i for i in infractores},
+                    {d.traza.track_id: d for d in dudosos}, resumen)
+        print(f"{n} frames anotados en {args.salida}")
     return 0
+
+
+def dibujar(salida, imagenes, trazas, config, tir, infractores, dudosos, resumen):
+    """Guarda cada frame con lo que el sistema vio y lo que decidio."""
+    salida.mkdir(parents=True, exist_ok=True)
+    verde, gris, rojo, amarillo = (90, 220, 90), (150, 150, 150), (60, 60, 235), (0, 200, 235)
+
+    for indice in sorted(imagenes):
+        img = imagenes[indice].copy()
+        for linea, etiqueta in ((config.linea, "DESDE"), (config.linea_hasta, "HASTA")):
+            if linea is None:
+                continue
+            cv2.line(img, (linea.x1, linea.y1), (linea.x2, linea.y2), amarillo, 5)
+            cv2.putText(img, etiqueta, (linea.x1 + 10, linea.y1 - 14),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.2, amarillo, 3)
+
+        for traza in trazas:
+            d = traza.en_frame(indice)
+            if d is None:
+                continue
+            # Verde = infractor, rojo = a revision, gris = cruzo por ahi sin mas.
+            estado = resumen.get(traza.track_id)
+            color = (rojo if traza.track_id in dudosos or estado == "REVISION"
+                     else verde if traza.track_id in infractores else gris)
+            grosor = 6 if color is not gris else 2
+            cv2.rectangle(img, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)),
+                          color, grosor)
+            # El punto es lo que decide el cruce: las ruedas, sobre el asfalto.
+            cx, cy = d.centro_inferior()
+            cv2.circle(img, (int(cx), int(cy)), 12, color, -1)
+            texto = f"#{traza.track_id}"
+            if traza.track_id in infractores:
+                texto += f" {estado or ''}"
+            cv2.putText(img, texto, (int(d.x1), max(44, int(d.y1) - 14)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 1.4, color, 4)
+
+        valor = tir.get(indice)
+        cabecera = (f"frame {indice}   TIR "
+                    + (f"{valor:.1f}s  {'ROJO' if valor > 0 else 'amarillo'}"
+                       if valor is not None else "sin determinar"))
+        cv2.rectangle(img, (0, 0), (1100, 90), (0, 0, 0), -1)
+        cv2.putText(img, cabecera, (20, 62), cv2.FONT_HERSHEY_SIMPLEX, 1.6,
+                    (255, 255, 255), 4)
+        cv2.imwrite(str(salida / f"{indice:03d}.jpg"), img)
+    return len(imagenes)
 
 
 if __name__ == "__main__":

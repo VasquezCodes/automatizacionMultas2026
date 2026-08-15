@@ -6,6 +6,7 @@ inferior. Usar el ancla por defecto de las librerías (centro-inferior) mediría
 cola y correría el veredicto sistemáticamente hacia "hay infracción".
 """
 
+import os
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -72,11 +73,28 @@ class Traza:
         return next((d for d in self.detecciones if d.frame == indice), None)
 
 
+# Modelo de deteccion. `n` (nano) es el mas chico de la familia y NO alcanza:
+# medido sobre un camion cruzando la linea, lo detectaba con 0.39-0.40 de
+# confianza justo en los frames del cruce —por debajo de CONFIANZA_MINIMA— y
+# ademas lo partia en dos objetos, la cabina como `car` y el conjunto como
+# `truck`. El vehiculo entraba a la traza recien cuando ya habia cruzado.
+#
+#     modelo     confianza del camion al cruzar    velocidad
+#     yolo11n              0.39 - 0.40              52 ms/frame
+#     yolo11s              0.78 - 0.84              88 ms/frame
+#     yolo11m              0.87 - 0.91             214 ms/frame
+#
+# Sobre una rafaga de 30 frames la diferencia es 1.6s contra 6.4s, irrelevante al
+# lado de una revision humana. Perder un vehiculo, en cambio, significa atribuirle
+# la infraccion a otro.
+MODELO = os.environ.get("TRIAGE_MODELO_YOLO", "yolo11m.pt")
+
+
 @cache
 def _modelo():
     from ultralytics import YOLO
 
-    return YOLO("yolo11n.pt")
+    return YOLO(MODELO)
 
 
 def detectar_trazas(imagenes: dict[int, np.ndarray]) -> list[Traza]:

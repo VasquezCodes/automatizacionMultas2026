@@ -69,8 +69,26 @@ class LineaDetencion:
 
 @dataclass(frozen=True)
 class ConfigCamara:
+    """Calibración de una cámara.
+
+    La senda peatonal tiene DOS líneas pintadas y se marcan las dos: `linea` es el
+    borde por donde el vehículo entra a la senda —cruzarla en rojo es la
+    infracción— y `linea_hasta` es el borde lejano, donde termina de despejarla.
+
+    Dos líneas en vez de una porque de una caja 2D no se puede sacar dónde está el
+    vehículo sobre el asfalto: su borde superior es el techo proyectado, y se
+    adelanta tanto más cuanto más grande y más cerca de la cámara esté. Con dos
+    líneas la pregunta deja de ser "¿dónde está el frente?" y pasa a ser "¿ya
+    atravesó la franja?", que se responde con las ruedas, que sí están sobre el
+    asfalto.
+
+    `linea_hasta` es opcional para no invalidar calibraciones viejas; sin ella se
+    usa `linea` para las dos cosas, que es menos preciso.
+    """
+
     clave: str
     linea: LineaDetencion
+    linea_hasta: LineaDetencion | None = None
     tolerancia_px: int = 15
     margen_acta: int = 3
     margen_video: int = 5
@@ -91,9 +109,11 @@ class RepositorioCamaras:
             raise CamaraNoCalibrada(
                 f"la cámara '{clave}' no está calibrada: falta la línea de detención"
             )
+        hasta = datos.get("linea_hasta")
         return ConfigCamara(
             clave=clave,
             linea=LineaDetencion(**datos["linea"]),
+            linea_hasta=LineaDetencion(**hasta) if hasta else None,
             tolerancia_px=datos["tolerancia_px"],
             margen_acta=datos["margen_acta"],
             margen_video=datos["margen_video"],

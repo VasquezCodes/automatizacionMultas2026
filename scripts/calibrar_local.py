@@ -61,12 +61,18 @@ PAGINA = """<!doctype html>
   <button onclick="cambiar(1)">frame &gt;</button>
   <button onclick="puntos=[];pintar()">Volver a marcar</button>
   <button id="guardar" disabled onclick="guardar()">Guardar y salir</button>
-  <span class="ayuda" id="estado">dos clics en los extremos de la linea</span>
+  <span class="ayuda" id="estado">4 clics: primero la linea DESDE, despues la HASTA</span>
 </div>
 <canvas id="lienzo"></canvas>
 <script>
 const TOTAL = {total};
 let i = Math.floor(TOTAL / 2), puntos = [], img = new Image(), escala = 1;
+const COLOR = ["#22d3ee", "#22d3ee", "#fb923c", "#fb923c"];
+const AYUDA = ["marca un extremo de la linea DESDE (donde entra a la senda)",
+               "marca el otro extremo de la DESDE",
+               "ahora la linea HASTA (borde lejano de la senda)",
+               "marca el otro extremo de la HASTA",
+               "listas las dos lineas"];
 const lienzo = document.getElementById("lienzo"), ctx = lienzo.getContext("2d");
 
 function cargar() {{
@@ -86,20 +92,25 @@ function cargar() {{
 
 function pintar() {{
   ctx.drawImage(img, 0, 0, lienzo.width, lienzo.height);
-  ctx.lineWidth = 2; ctx.strokeStyle = "#22d3ee"; ctx.fillStyle = "#22d3ee";
-  for (const p of puntos) {{ ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill(); }}
-  if (puntos.length === 2) {{
-    ctx.beginPath(); ctx.moveTo(puntos[0].x, puntos[0].y);
-    ctx.lineTo(puntos[1].x, puntos[1].y); ctx.stroke();
+  ctx.lineWidth = 3;
+  puntos.forEach((p, k) => {{
+    ctx.fillStyle = COLOR[k];
+    ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill();
+  }});
+  for (const [a, b] of [[0, 1], [2, 3]]) {{
+    if (puntos.length > b) {{
+      ctx.strokeStyle = COLOR[a];
+      ctx.beginPath(); ctx.moveTo(puntos[a].x, puntos[a].y);
+      ctx.lineTo(puntos[b].x, puntos[b].y); ctx.stroke();
+    }}
   }}
-  document.getElementById("guardar").disabled = puntos.length !== 2;
-  document.getElementById("estado").textContent = puntos.length === 2
-    ? "listo para guardar" : `faltan ${{2 - puntos.length}} punto(s)`;
+  document.getElementById("guardar").disabled = puntos.length !== 4;
+  document.getElementById("estado").textContent = AYUDA[puntos.length];
 }}
 
 lienzo.addEventListener("click", (ev) => {{
   const caja = lienzo.getBoundingClientRect();
-  if (puntos.length === 2) puntos = [];
+  if (puntos.length === 4) puntos = [];
   // El canvas puede mostrarse a otro tamano que su resolucion interna
   // (max-width), asi que hay que corregir tambien por esa relacion.
   puntos.push({{
@@ -112,11 +123,11 @@ lienzo.addEventListener("click", (ev) => {{
 function cambiar(d) {{ i = (i + d + TOTAL) % TOTAL; cargar(); }}
 
 async function guardar() {{
-  const orig = puntos.map(p => [Math.round(p.x / escala), Math.round(p.y / escala)]);
+  const o = puntos.map(p => [Math.round(p.x / escala), Math.round(p.y / escala)]);
   const r = await fetch("/guardar", {{
     method: "POST", headers: {{"content-type": "application/json"}},
-    body: JSON.stringify({{x1: orig[0][0], y1: orig[0][1],
-                          x2: orig[1][0], y2: orig[1][1]}})
+    body: JSON.stringify({{desde: [o[0][0], o[0][1], o[1][0], o[1][1]],
+                          hasta: [o[2][0], o[2][1], o[3][0], o[3][1]]}})
   }});
   const d = await r.json();
   document.body.innerHTML =
@@ -142,8 +153,8 @@ def clave_de(rafaga: Path, explicita: str | None) -> str | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("rafaga", help="carpeta con los frames de una rafaga")
-    ap.add_argument("--puntos", nargs=4, type=int, metavar=("X1", "Y1", "X2", "Y2"),
-                    help="guarda sin abrir el navegador")
+    ap.add_argument("--puntos", nargs="+", type=int,
+                    help="guarda sin navegador: 4 numeros (una linea) u 8 (las dos)")
     ap.add_argument("--clave", help="clave de camara; por defecto sale de metadata.json")
     ap.add_argument("--datos", default="datos")
     ap.add_argument("--tolerancia-px", type=int, default=15)
@@ -163,21 +174,22 @@ def main() -> int:
         return 1
     print(f"camara: {clave}")
 
-    def guardar(x1, y1, x2, y2) -> str:
+    def guardar(desde, hasta=None) -> str:
         RepositorioCamaras(Path(args.datos) / "camaras.json").guardar(
             ConfigCamara(
                 clave=clave,
-                linea=LineaDetencion(x1, y1, x2, y2),
+                linea=LineaDetencion(*desde),
+                linea_hasta=LineaDetencion(*hasta) if hasta else None,
                 tolerancia_px=args.tolerancia_px,
                 margen_acta=args.margen_acta,
                 margen_video=args.margen_video,
             )
         )
-        return (f"Linea ({x1},{y1})-({x2},{y2}) guardada para {clave} "
-                f"en {args.datos}/camaras.json")
+        cual = "dos lineas guardadas" if hasta else "una linea guardada"
+        return f"{cual} para {clave} en {args.datos}/camaras.json"
 
     if args.puntos:
-        print(guardar(*args.puntos))
+        print(guardar(args.puntos[:4], args.puntos[4:] or None))
         return 0
 
     paso = max(1, len(rutas) // FRAMES_A_MOSTRAR)
@@ -206,7 +218,7 @@ def main() -> int:
         def do_POST(self):
             largo = int(self.headers.get("content-length", 0))
             p = json.loads(self.rfile.read(largo))
-            mensaje = guardar(p["x1"], p["y1"], p["x2"], p["y2"])
+            mensaje = guardar(p["desde"], p.get("hasta"))
             self._responder("application/json",
                             json.dumps({"mensaje": mensaje}).encode("utf-8"))
             print(mensaje)

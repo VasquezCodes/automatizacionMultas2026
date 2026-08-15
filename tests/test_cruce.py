@@ -19,19 +19,38 @@ def traza_avanzando(posiciones: list[tuple[int, float, float]], track_id=1) -> T
     )
 
 
-def test_detecta_los_dos_umbrales_del_cruce():
-    # y1 es el frente. Cruza 800 en el frame 2; la cola (y2) cruza en el 4.
+def test_las_dos_lineas_dan_entrada_y_salida_de_la_senda():
+    """`linea` es donde entra a la senda y `linea_hasta` donde la despeja.
+
+    Las dos se miden con las RUEDAS —el punto inferior de la caja—, que es la
+    unica parte del vehiculo que esta sobre el asfalto, igual que las lineas.
+    """
+    from triage.cruce import analizar_cruces
+
+    hasta = LineaDetencion(x1=0, y1=650, x2=2560, y2=650)
     t = traza_avanzando([
         (0, 1000.0, 1200.0),
         (1, 900.0, 1100.0),
         (2, 700.0, 900.0),
-        (3, 600.0, 820.0),
+        (3, 600.0, 780.0),    # ruedas cruzan la DESDE (800)
         (4, 500.0, 700.0),
-        (5, 400.0, 600.0),
+        (5, 400.0, 600.0),    # ruedas cruzan la HASTA (650)
     ])
-    cruce, _ = analizar_cruce([t], LINEA, tolerancia_px=5, tamano=TAMANO)
-    assert cruce.c_inicio == 2
-    assert cruce.c_fin == 4
+    infractores, _ = analizar_cruces([t], LINEA, tolerancia_px=5, tamano=TAMANO,
+                                     linea_hasta=hasta)
+    assert [(i.cruce.c_inicio, i.cruce.c_fin) for i in infractores] == [(3, 5)]
+
+
+def test_se_devuelven_todos_los_que_cruzan_no_solo_el_primero():
+    """Si dos vehiculos cruzan en rojo, se multa a los dos."""
+    from triage.cruce import analizar_cruces
+
+    primero = traza_avanzando([(0, 900.0, 1000.0), (1, 700.0, 700.0)], track_id=1)
+    segundo = traza_avanzando([(0, 1100.0, 1300.0), (1, 1000.0, 1200.0),
+                               (2, 800.0, 900.0), (3, 600.0, 700.0)], track_id=2)
+    infractores, _ = analizar_cruces([primero, segundo], LINEA, tolerancia_px=5,
+                                     tamano=TAMANO)
+    assert [i.traza.track_id for i in infractores] == [1, 2]
 
 
 def test_visibilidad_distingue_completo_de_parcial():
@@ -69,15 +88,16 @@ def test_cruce_dentro_de_la_tolerancia_es_marginal():
         analizar_cruce([t], LINEA, tolerancia_px=50, tamano=TAMANO)
 
 
-def test_elige_la_traza_que_efectivamente_cruza():
+def test_ignora_al_que_no_cruza():
+    """Un vehiculo quieto del lado de aca no es candidato, cruce quien cruce."""
     quieta = traza_avanzando([(0, 1000.0, 1200.0), (1, 1000.0, 1200.0)], track_id=2)
     cruzando = traza_avanzando([
         (0, 1000.0, 1200.0),
-        (1, 700.0, 900.0),
-        (2, 500.0, 700.0),
+        (1, 900.0, 1000.0),
+        (2, 500.0, 700.0),    # las ruedas (y2) cruzan 800 aca
     ], track_id=1)
     cruce, _ = analizar_cruce([quieta, cruzando], LINEA, tolerancia_px=5, tamano=TAMANO)
-    assert cruce.c_inicio == 1
+    assert cruce.c_inicio == 2
 
 
 def test_sin_trazas_devuelve_none():
