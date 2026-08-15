@@ -15,7 +15,14 @@ import numpy as np
 
 # COCO: 2=car, 3=motorcycle, 5=bus, 7=truck
 CLASES_VEHICULO = (2, 3, 5, 7)
-CONFIANZA_MINIMA = 0.4
+# Umbral de deteccion. Bajo a proposito: las motos se detectan con 0.3-0.5 —el
+# conductor tapa la mayor parte y YOLO ve a la PERSONA con mas confianza que a la
+# moto— y en la provincia son una parte grande del transito. Con 0.4 se perdian.
+#
+# Bajarlo es seguro porque el filtro fuerte esta despues: para ser candidato hay
+# que cruzar las DOS lineas de la senda. Medido sobre tres rafagas, bajar de 0.40
+# a 0.25 sumo trazas (17->19, 14->17, 21->24) y NO sumo ni un infractor falso.
+CONFIANZA_MINIMA = 0.30
 
 # Configuracion del tracker. Los dos valores que importan y por que estan asi,
 # medidos sobre rafagas reales, estan documentados dentro del archivo.
@@ -79,15 +86,18 @@ class Traza:
 # ademas lo partia en dos objetos, la cabina como `car` y el conjunto como
 # `truck`. El vehiculo entraba a la traza recien cuando ya habia cruzado.
 #
-#     modelo     confianza del camion al cruzar    velocidad
-#     yolo11n              0.39 - 0.40              52 ms/frame
-#     yolo11s              0.78 - 0.84              88 ms/frame
-#     yolo11m              0.87 - 0.91             214 ms/frame
+#     modelo    camion al cruzar    moto cruzando      velocidad
+#     yolo11n      0.39 - 0.40              -            52 ms/frame
+#     yolo11s      0.78 - 0.84              -            88 ms/frame
+#     yolo11m      0.87 - 0.91        0.34 - 0.60       214 ms/frame
+#     yolo11l           -             0.47 - 0.66       271 ms/frame
+#     yolo11x           -             0.41 - 0.68       511 ms/frame
 #
-# Sobre una rafaga de 30 frames la diferencia es 1.6s contra 6.4s, irrelevante al
-# lado de una revision humana. Perder un vehiculo, en cambio, significa atribuirle
-# la infraccion a otro.
-MODELO = os.environ.get("TRIAGE_MODELO_YOLO", "yolo11m.pt")
+# `l` es el punto justo: con `m` la moto caia por debajo del umbral en la mitad de
+# los frames en que aparece, y `x` no mejora y cuesta el doble. Sobre una rafaga de
+# 30 frames son 8 segundos, irrelevante al lado de una revision humana. Perder un
+# vehiculo, en cambio, significa atribuirle la infraccion a otro.
+MODELO = os.environ.get("TRIAGE_MODELO_YOLO", "yolo11l.pt")
 
 
 @cache
