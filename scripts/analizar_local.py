@@ -114,13 +114,25 @@ def main() -> int:
         trazas=trazas, entrada=config.linea,
         salida=config.linea_hasta or config.linea, tamano=(ancho, alto),
     )
+    tir = {f.indice: f.tir for f in frames}
+    resumen: dict[int, str] = {}
+
+    def guardar_frames():
+        # Se dibuja SIEMPRE, tambien cuando no se detecto nada: esos son
+        # justamente los casos que hay que mirar para entender por que el sistema
+        # no vio lo que la camara si vio.
+        if not args.salida:
+            return
+        n = dibujar(Path(args.salida), imagenes, trazas, config, tir,
+                    {i.traza.track_id: i for i in infractores}, resumen)
+        print(f"{n} frames anotados en {args.salida}")
+
     if not infractores:
-        print("\nNO_INFRACCION: ningun vehiculo cruzo la linea de detencion")
+        print("\nNO_INFRACCION: ningun vehiculo atraveso la senda")
+        guardar_frames()
         return 0
 
-    tir = {f.indice: f.tir for f in frames}
-    print(f"\n{len(infractores)} vehiculo(s) cruzaron la linea:\n")
-    resumen: dict[int, str] = {}
+    print(f"\n{len(infractores)} vehiculo(s) atravesaron la senda:\n")
     for inf in infractores:
         c = inf.cruce
         print(f"vehiculo #{inf.traza.track_id}: entra a la senda en el frame "
@@ -140,10 +152,7 @@ def main() -> int:
                   f"video={e.video_desde}..{e.video_hasta}   {e.calidad_foto1.value}")
         print()
 
-    if args.salida:
-        n = dibujar(Path(args.salida), imagenes, trazas, config, tir,
-                    {i.traza.track_id: i for i in infractores}, resumen)
-        print(f"{n} frames anotados en {args.salida}")
+    guardar_frames()
     return 0
 
 

@@ -26,7 +26,7 @@ CONFIANZA_MINIMA = 0.30
 
 # Configuracion del tracker. Los dos valores que importan y por que estan asi,
 # medidos sobre rafagas reales, estan documentados dentro del archivo.
-RUTA_TRACKER = Path(__file__).parent / "trackers" / "deepocsort.yaml"
+RUTA_TRACKER = Path(__file__).parent / "trackers" / "botsort.yaml"
 MARGEN_BORDE_PX = 4
 
 
@@ -116,7 +116,7 @@ def detectar_trazas(imagenes: dict[int, np.ndarray]) -> list[Traza]:
 
     El detector es YOLO11n preentrenado en COCO, que ya trae `car`, `motorcycle`,
     `bus` y `truck`: no hay nada que entrenar y se descarga solo la primera vez.
-    El seguimiento usa DeepOCSORT con la configuración de `RUTA_TRACKER`, elegida
+    El seguimiento usa BoT-SORT con la configuración de `RUTA_TRACKER`, elegida
     midiendo sobre ráfagas reales — ver los comentarios de ese archivo.
     """
     modelo = _modelo()

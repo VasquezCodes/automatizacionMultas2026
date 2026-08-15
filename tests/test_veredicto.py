@@ -179,3 +179,19 @@ def test_consenso_de_fases_acepta_lo_unanime(monkeypatch):
     monkeypatch.setattr(v, "leer_fases", lambda img: {"rojo": 75, "verde": 27})
     imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(4)}
     assert v.fases_consensuadas(imagenes) == {"rojo": 75, "verde": 27}
+
+
+def test_una_duracion_de_rojo_absurda_no_dispara_la_guarda():
+    """Leer `ROJO: 0 seg.` es un error de lectura, no una esquina rarisima.
+
+    La `O` de `ROJO` se lee como cero bastante seguido. Sin este piso, un rojo de
+    0 segundos hacia que TODO frame lo superara y la rafaga entera se fuera a
+    revision: paso en tres rafagas reales de la misma camara.
+    """
+    from triage.veredicto import _tir_imposible
+
+    lecturas = [_lectura(0, 19.0, 100.0), _lectura(1, 19.2, 100.2)]
+    assert _tir_imposible(lecturas, {"rojo": 0}) is None
+    assert _tir_imposible(lecturas, {"rojo": 75}) is None
+    # Con un rojo plausible y un TIR que si lo supera, la guarda habla.
+    assert _tir_imposible([_lectura(0, 91.0, 100.0)], {"rojo": 75}) is not None

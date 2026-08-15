@@ -33,6 +33,10 @@ TOLERANCIA_COHERENCIA = 0.05
 # Cuanto tiene que juntar el valor ganador para que la duracion de una fase se
 # de por buena, y sobre cuantos frames se vota. Ver `fases_consensuadas`.
 UMBRAL_CONSENSO_FASES = 0.6
+
+# Piso de plausibilidad para la duracion del rojo, en segundos. Las medidas
+# reales van de 75 a 88; por debajo de esto es una lectura equivocada.
+DURACION_MINIMA_DE_ROJO = 20
 FRAMES_PARA_FASES = 6
 
 
@@ -167,7 +171,10 @@ def _tir_imposible(lecturas: list[LecturaFrame], fases: dict[str, int]) -> str |
     acordó una duración de rojo; si no la acordó, no se concluye nada.
     """
     rojo = fases.get("rojo")
-    if rojo is None:
+    # Una fase roja de pocos segundos no existe: las medidas van de 75 a 88. Un
+    # valor asi es una lectura mala, y creerle haria que TODO frame la supere y
+    # que la rafaga entera se vaya a revision.
+    if rojo is None or rojo < DURACION_MINIMA_DE_ROJO:
         return None
     excedidos = [f"frame {l.indice} (TIR {l.tir})" for l in lecturas if l.tir > rojo]
     if not excedidos:

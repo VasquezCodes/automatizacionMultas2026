@@ -365,7 +365,13 @@ def leer_fases(imagen: np.ndarray) -> dict[str, int]:
     alto = imagen.shape[0]
     fases: dict[str, int] = {}
     for fase, centro in CENTROS_FASE.items():
-        m = DURACION.search(unir(_del_renglon(cajas, alto, centro)))
+        texto = unir(_del_renglon(cajas, alto, centro))
+        # Se corta por los dos puntos para saltear la etiqueta. La `O` de `ROJO`
+        # se lee como un cero bastante seguido, y sin este corte el numero que
+        # sale es ese: medido sobre una camara con `ROJO: 75 seg.`, la mitad de
+        # los frames devolvia 0. Un rojo de 0 segundos despues hacia saltar la
+        # guarda del TIR en rafagas enteras.
+        m = DURACION.search(texto.split(":", 1)[-1] if ":" in texto else texto)
         if m is not None:
             fases[fase] = int(m.group(1))
     return fases

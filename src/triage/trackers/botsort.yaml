@@ -1,0 +1,37 @@
+# Tracker de la rafaga. BoT-SORT con la asociacion aflojada y apariencia.
+#
+# `match_thresh` tiene un nombre que engana: la asociacion mide `1 - IoU`, asi que
+# un valor MAS ALTO es MAS permisivo. El default 0.8 exige 20% de solape entre
+# frames consecutivos, razonable en video de 30 fps. Nuestras rafagas van a 1-5
+# fps: medido sobre un evento real, el solape entre detecciones consecutivas del
+# auto que cruza baja a 0.20 y a veces a 0.15.
+#
+# La eleccion del algoritmo esta medida, no supuesta. Sobre una rafaga donde un
+# vehiculo grande y cercano cruza rapido —detectado con 0.83 a 0.94 de confianza—
+# solo BoT-SORT le arma traza:
+#
+#     bytetrack    ninguna traza
+#     ocsort       ninguna traza
+#     deepocsort   ninguna traza
+#     botsort      frames 17..20   <- este
+#
+# La diferencia es la compensacion de movimiento global (`gmc_method`), que estima
+# el desplazamiento de la escena entre frames antes de asociar.
+#
+# `with_reid` agrega apariencia. Importa porque en estas camaras casi siempre hay
+# mas de un vehiculo: el riesgo no es perder la traza sino INTERCAMBIARLA, y eso
+# atribuiria la infraccion al auto equivocado. `auto` reutiliza las
+# caracteristicas del detector, sin modelo extra.
+
+tracker_type: botsort
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.25
+track_buffer: 30
+match_thresh: 0.9
+fuse_score: true
+gmc_method: sparseOptFlow
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: true
+model: auto

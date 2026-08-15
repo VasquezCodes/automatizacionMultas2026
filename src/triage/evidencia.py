@@ -110,17 +110,21 @@ def seleccionar_evidencia(
     # que corresponda, en vez de rechazar el caso por un hueco.
     determinados = sorted(tir_por_indice)
 
-    # `foto2` tiene que mostrar al vehículo ya despejado, así que si el frame
-    # buscado no está se toma el siguiente que sí: más tarde sigue sirviendo.
-    objetivo = cruce.c_fin + margen_acta
-    posteriores = [i for i in determinados if i >= objetivo]
-    if not posteriores:
+    # `foto2` tiene que mostrar al vehículo ya despejado. El margen es una
+    # PREFERENCIA, no un requisito: da una foto más holgada, pero si la ráfaga no
+    # llega hasta ahí igual sirve el último frame que muestre al vehículo fuera de
+    # la senda. Exigirlo mandaba a revisión casos perfectamente resueltos: un
+    # vehículo que despejaba en el frame 22 de una ráfaga de 24 se rechazaba
+    # porque el frame 24 no existe.
+    holgados = [i for i in determinados if i >= cruce.c_fin + margen_acta]
+    despejado = [i for i in determinados if i >= cruce.c_fin]
+    if not despejado:
         return ResultadoEvidencia(
             Decision.REVISION,
-            f"la ráfaga no llega a mostrar al vehículo habiendo despejado la "
-            f"intersección (haría falta el frame {objetivo} o alguno posterior)",
+            f"la ráfaga termina antes de mostrar al vehículo habiendo despejado la "
+            f"intersección (la despeja en el frame {cruce.c_fin})",
         )
-    foto2 = posteriores[0]
+    foto2 = holgados[0] if holgados else despejado[-1]
 
     video_desde = r
     # El video, al revés: se corta en el último frame determinado que no pase del

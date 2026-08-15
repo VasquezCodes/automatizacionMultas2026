@@ -110,11 +110,16 @@ def test_vehiculo_que_no_cruza_no_es_infraccion():
     assert r.decision is Decision.NO_INFRACCION
 
 
-def test_foto2_fuera_de_la_rafaga_va_a_revision():
-    """La ráfaga termina antes de mostrar al vehículo despejando la intersección."""
+def test_si_la_rafaga_termina_antes_de_que_despeje_va_a_revision():
+    """Sin un frame que lo muestre fuera de la senda no hay acta posible.
+
+    Distinto del margen: el margen es una preferencia y se puede recortar, pero
+    que el vehiculo aparezca ya despejado es un requisito del acta.
+    """
+    ultimo = max(f.indice for f in AMARILLO_LUEGO_ROJO)
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=10, c_fin=11),
+        cruce=Cruce(c_inicio=10, c_fin=ultimo + 3),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=3,
         margen_video=1,
@@ -157,3 +162,22 @@ def test_sin_visibilidad_alguna_va_a_revision():
         margen_video=1,
     )
     assert r.decision is Decision.REVISION
+
+
+def test_el_margen_del_acta_no_puede_rechazar_un_caso_resuelto():
+    """Si la rafaga no llega hasta `c_fin + margen`, sirve el ultimo frame util.
+
+    El margen da una foto mas holgada, pero exigirlo mandaba a revision casos
+    perfectamente resueltos: un vehiculo que despejaba la senda en el frame 22 de
+    una rafaga de 24 se rechazaba porque el frame 24 no existe.
+    """
+    frames = [Frame(indice=i, tir=0.2 * i) for i in range(1, 24)]
+    r = seleccionar_evidencia(
+        frames=frames,
+        cruce=Cruce(c_inicio=17, c_fin=22),
+        visibilidad=Visibilidad(v_completo=5, v_parcial=5),
+        margen_acta=2,      # pediria el frame 24, que no existe
+        margen_video=5,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto2 == 23

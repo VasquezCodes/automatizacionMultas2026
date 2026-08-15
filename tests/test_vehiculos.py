@@ -53,6 +53,6 @@ def test_la_configuracion_del_tracker_conserva_lo_medido():
     from triage.vehiculos import RUTA_TRACKER
 
     cfg = yaml.safe_load(RUTA_TRACKER.read_text(encoding="utf-8"))
-    assert cfg["tracker_type"] == "deepocsort"
+    assert cfg["tracker_type"] == "botsort"
     assert cfg["match_thresh"] == 0.9, "el default 0.8 perdia al vehiculo que cruza"
     assert cfg["with_reid"] is True, "sin apariencia se confunden vehiculos distintos"
