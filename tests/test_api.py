@@ -52,6 +52,22 @@ def test_calibrar_guarda_la_linea(tmp_path):
     assert (tmp_path / "camaras.json").exists()
 
 
+def test_calibrar_guarda_la_polilinea_de_salida(tmp_path):
+    """La extension manda DESDE con dos puntos y la salida como polilinea."""
+    c = cliente(tmp_path)
+    r = c.post(
+        "/calibrar",
+        json={"clave": "rawson/11/A", "x1": 0, "y1": 800, "x2": 2560, "y2": 800,
+              "salida": [[0, 650], [1400, 650], [1600, 1100]]},
+    )
+    assert r.status_code == 200
+
+    from triage.camaras import RepositorioCamaras
+
+    config = RepositorioCamaras(tmp_path / "camaras.json").obtener("rawson/11/A")
+    assert config.salida == ((0, 650), (1400, 650), (1600, 1100))
+
+
 def test_metricas_responde(tmp_path):
     r = cliente(tmp_path).get("/metricas")
     assert r.status_code == 200

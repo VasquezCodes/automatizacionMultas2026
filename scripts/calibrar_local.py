@@ -2,9 +2,14 @@
 
     uv run python scripts/calibrar_local.py img/rafagas_completas/000001
 
-Abre el navegador, se marcan DOS CLICS en los extremos de la linea y se aprieta
-Guardar. El script guarda en el mismo repositorio de camaras que usa el servicio
-—asi que lo calibrado aca sirve en produccion— y termina solo.
+Abre el navegador. Los dos primeros clics marcan la linea DESDE, por donde el
+vehiculo entra a la senda. Del tercero en adelante se arma la POLILINEA de salida:
+cada clic la continua desde el anterior. Con dos puntos alcanza para el borde
+lejano; agregar uno mas bajando por el cordon cubre al que cruza y dobla, que con
+un solo borde se escapaba. Despues se aprieta Guardar.
+
+El script guarda en el mismo repositorio de camaras que usa el servicio —asi que
+lo calibrado aca sirve en produccion— y termina solo.
 
 Levanta un servidor propio en vez de escribir un HTML suelto por dos razones: una
 pagina abierta con `file://` no puede mandar nada de vuelta, y embeber los frames
@@ -61,19 +66,28 @@ PAGINA = """<!doctype html>
   <button onclick="cambiar(1)">frame &gt;</button>
   <button onclick="puntos=[];pintar()">Volver a marcar</button>
   <button id="guardar" disabled onclick="guardar()">Guardar y salir</button>
-  <span class="ayuda" id="estado">4 clics: primero la linea DESDE, despues la HASTA</span>
+  <span class="ayuda" id="estado">2 clics para la DESDE, despues la SALIDA</span>
 </div>
 <canvas id="lienzo"></canvas>
 <script>
+// Los dos primeros clics son la linea DESDE. Del tercero en adelante se va
+// armando la POLILINEA de salida: cada clic continua desde el anterior. Va
+// encadenada y no en tramos sueltos para que no quede una cuña entre dos por
+// donde un vehiculo salga de la bocacalle sin cruzar ninguno.
 const TOTAL = {total};
 let i = Math.floor(TOTAL / 2), puntos = [], img = new Image(), escala = 1;
-const COLOR = ["#22d3ee", "#22d3ee", "#fb923c", "#fb923c"];
-const AYUDA = ["marca un extremo de la linea DESDE (donde entra a la senda)",
-               "marca el otro extremo de la DESDE",
-               "ahora la linea HASTA (borde lejano de la senda)",
-               "marca el otro extremo de la HASTA",
-               "listas las dos lineas"];
+const CYAN = "#22d3ee", NARANJA = "#fb923c";
 const lienzo = document.getElementById("lienzo"), ctx = lienzo.getContext("2d");
+
+function ayuda() {{
+  const n = puntos.length;
+  if (n === 0) return "marca un extremo de la linea DESDE (donde entra a la senda)";
+  if (n === 1) return "marca el otro extremo de la DESDE";
+  if (n === 2) return "ahora la SALIDA: donde arranca el borde lejano de la bocacalle";
+  if (n === 3) return "marca el otro extremo del borde lejano";
+  return `salida con ${{n - 3}} tramo(s): segui clickeando para agregar mas ` +
+         `(por ejemplo bajando por el cordon, para el que dobla) o Guardar`;
+}}
 
 function cargar() {{
   img = new Image();
@@ -90,27 +104,27 @@ function cargar() {{
   document.getElementById("cual").textContent = `frame ${{i + 1}} / ${{TOTAL}}`;
 }}
 
+function tramo(a, b, color) {{
+  ctx.strokeStyle = color;
+  ctx.beginPath(); ctx.moveTo(puntos[a].x, puntos[a].y);
+  ctx.lineTo(puntos[b].x, puntos[b].y); ctx.stroke();
+}}
+
 function pintar() {{
   ctx.drawImage(img, 0, 0, lienzo.width, lienzo.height);
   ctx.lineWidth = 3;
+  if (puntos.length > 1) tramo(0, 1, CYAN);
+  for (let k = 3; k < puntos.length; k++) tramo(k - 1, k, NARANJA);
   puntos.forEach((p, k) => {{
-    ctx.fillStyle = COLOR[k];
+    ctx.fillStyle = k < 2 ? CYAN : NARANJA;
     ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, 7); ctx.fill();
   }});
-  for (const [a, b] of [[0, 1], [2, 3]]) {{
-    if (puntos.length > b) {{
-      ctx.strokeStyle = COLOR[a];
-      ctx.beginPath(); ctx.moveTo(puntos[a].x, puntos[a].y);
-      ctx.lineTo(puntos[b].x, puntos[b].y); ctx.stroke();
-    }}
-  }}
-  document.getElementById("guardar").disabled = puntos.length !== 4;
-  document.getElementById("estado").textContent = AYUDA[puntos.length];
+  document.getElementById("guardar").disabled = puntos.length < 4;
+  document.getElementById("estado").textContent = ayuda();
 }}
 
 lienzo.addEventListener("click", (ev) => {{
   const caja = lienzo.getBoundingClientRect();
-  if (puntos.length === 4) puntos = [];
   // El canvas puede mostrarse a otro tamano que su resolucion interna
   // (max-width), asi que hay que corregir tambien por esa relacion.
   puntos.push({{
@@ -127,7 +141,7 @@ async function guardar() {{
   const r = await fetch("/guardar", {{
     method: "POST", headers: {{"content-type": "application/json"}},
     body: JSON.stringify({{desde: [o[0][0], o[0][1], o[1][0], o[1][1]],
-                          hasta: [o[2][0], o[2][1], o[3][0], o[3][1]]}})
+                          salida: o.slice(2)}})
   }});
   const d = await r.json();
   document.body.innerHTML =
@@ -173,21 +187,25 @@ def main() -> int:
         return 1
     print(f"camara: {clave}")
 
-    def guardar(desde, hasta=None) -> str:
+    def guardar(desde, salida=()) -> str:
+        salida = tuple((int(x), int(y)) for x, y in salida)
         RepositorioCamaras(Path(args.datos) / "camaras.json").guardar(
             ConfigCamara(
                 clave=clave,
                 linea=LineaDetencion(*desde),
-                linea_hasta=LineaDetencion(*hasta) if hasta else None,
+                salida=salida,
                 margen_acta=args.margen_acta,
                 margen_video=args.margen_video,
             )
         )
-        cual = "dos lineas guardadas" if hasta else "una linea guardada"
-        return f"{cual} para {clave} en {args.datos}/camaras.json"
+        return (f"linea DESDE y {max(len(salida) - 1, 0)} tramo(s) de salida "
+                f"guardados para {clave} en {args.datos}/camaras.json")
 
     if args.puntos:
-        print(guardar(args.puntos[:4], args.puntos[4:] or None))
+        # Los 4 primeros son la DESDE; el resto, pares (x, y) de la polilinea de
+        # salida. Con 8 numeros da un tramo, que es lo que valia la vieja HASTA.
+        resto = args.puntos[4:]
+        print(guardar(args.puntos[:4], list(zip(resto[::2], resto[1::2], strict=True))))
         return 0
 
     paso = max(1, len(rutas) // FRAMES_A_MOSTRAR)
@@ -216,7 +234,7 @@ def main() -> int:
         def do_POST(self):
             largo = int(self.headers.get("content-length", 0))
             p = json.loads(self.rfile.read(largo))
-            mensaje = guardar(p["desde"], p.get("hasta"))
+            mensaje = guardar(p["desde"], p.get("salida") or ())
             self._responder("application/json",
                             json.dumps({"mensaje": mensaje}).encode("utf-8"))
             print(mensaje)

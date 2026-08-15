@@ -89,30 +89,60 @@ class LineaDetencion:
 class ConfigCamara:
     """Calibración de una cámara.
 
-    La senda peatonal tiene DOS líneas pintadas y se marcan las dos: `linea` es el
-    borde por donde el vehículo entra a la senda —cruzarla en rojo es la
-    infracción— y `linea_hasta` es el borde lejano, donde termina de despejarla.
+    Se marcan dos cosas: `linea` es el borde por donde el vehículo ENTRA a la
+    senda —cruzarla en rojo es la infracción— y `salida` es por dónde termina de
+    despejar la bocacalle.
 
-    Dos líneas en vez de una porque de una caja 2D no se puede sacar dónde está el
+    Dos marcas en vez de una porque de una caja 2D no se puede sacar dónde está el
     vehículo sobre el asfalto: su borde superior es el techo proyectado, y se
     adelanta tanto más cuanto más grande y más cerca de la cámara esté. Con dos
-    líneas la pregunta deja de ser "¿dónde está el frente?" y pasa a ser "¿ya
+    marcas la pregunta deja de ser "¿dónde está el frente?" y pasa a ser "¿ya
     atravesó la franja?", que se responde con las ruedas, que sí están sobre el
     asfalto.
 
-    `linea_hasta` es opcional para no invalidar calibraciones viejas; sin ella se
-    usa `linea` para las dos cosas, que es menos preciso.
+    La salida es una POLILÍNEA —una lista de puntos, N puntos dan N−1 tramos— y no
+    un solo tramo, porque de una bocacalle se sale por más de un lado. Con un único
+    borde lejano, el que cruza en rojo y dobla nunca lo atraviesa y queda como si
+    no hubiera cruzado: pasó en la ráfaga 000005 de Florencio Varela, donde una
+    camioneta cruzó con 29 s de rojo, dobló a la derecha y el caso entero se
+    reportó como "ningún vehículo atravesó la senda".
 
-    No hay tolerancia en pixeles: exigir que el vehiculo cruce las DOS lineas ya
-    distingue un cruce real de un roce, de uno que se detuvo sobre la senda o de
-    un error de calibracion, y no necesita un umbral elegido a ojo.
+    Los tramos van encadenados —cada uno arranca donde terminó el anterior— para
+    que no quede una cuña entre dos por donde un vehículo salga sin cruzar ninguno.
+
+    No hay tolerancia en pixeles: exigir que el vehiculo cruce la entrada Y algun
+    tramo de salida ya distingue un cruce real de un roce, de uno que se detuvo
+    sobre la senda o de un error de calibracion, sin un umbral elegido a ojo.
     """
 
     clave: str
     linea: LineaDetencion
-    linea_hasta: LineaDetencion | None = None
+    salida: tuple[tuple[int, int], ...] = ()
     margen_acta: int = 2
     margen_video: int = 5
+
+    @property
+    def tramos_salida(self) -> list[LineaDetencion]:
+        return [
+            LineaDetencion(ax, ay, bx, by)
+            for (ax, ay), (bx, by) in zip(self.salida, self.salida[1:], strict=False)
+        ]
+
+
+def _salida_de(datos: dict) -> tuple[tuple[int, int], ...]:
+    """La polilínea de salida, leyendo también las calibraciones viejas.
+
+    Antes se guardaba un solo tramo bajo `linea_hasta`. Es exactamente una
+    polilínea de dos puntos, así que las cámaras ya calibradas siguen valiendo sin
+    tocarlas; ganan los tramos de más cuando alguien las vuelva a marcar.
+    """
+    puntos = datos.get("salida")
+    if puntos is None:
+        hasta = datos.get("linea_hasta")
+        if not hasta:
+            return ()
+        puntos = [[hasta["x1"], hasta["y1"]], [hasta["x2"], hasta["y2"]]]
+    return tuple((int(x), int(y)) for x, y in puntos)
 
 
 class RepositorioCamaras:
@@ -130,11 +160,10 @@ class RepositorioCamaras:
             raise CamaraNoCalibrada(
                 f"la cámara '{clave}' no está calibrada: falta la línea de detención"
             )
-        hasta = datos.get("linea_hasta")
         return ConfigCamara(
             clave=clave,
             linea=LineaDetencion(**datos["linea"]),
-            linea_hasta=LineaDetencion(**hasta) if hasta else None,
+            salida=_salida_de(datos),
             margen_acta=datos["margen_acta"],
             margen_video=datos["margen_video"],
         )

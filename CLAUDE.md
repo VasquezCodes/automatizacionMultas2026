@@ -203,7 +203,12 @@ Ráfaga de imágenes
 mismos píxeles.*
 
 **Por cámara (una vez cada una):**
-- Línea de detención: dos puntos
+- Línea de detención: dos puntos, por donde el vehículo **entra** a la senda
+- Polilínea de salida: dos puntos o más, por donde **despeja** la bocacalle. Va
+  encadenada, y con más de un tramo porque de una bocacalle se sale por más de un
+  lado. Con un solo borde lejano, el que cruza en rojo y **dobla** nunca lo
+  atraviesa y el caso se reporta como "ningún vehículo atravesó la senda" — pasó
+  en la ráfaga 000005 de Florencio Varela con 29 s de rojo.
 - Opcional: ROI del gabinete del semáforo para verificación cruzada
 
 Con 20-100 cámaras esto es media hora de trabajo total. Estrategia recomendada:

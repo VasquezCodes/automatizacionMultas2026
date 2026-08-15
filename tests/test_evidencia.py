@@ -181,3 +181,42 @@ def test_el_margen_del_acta_no_puede_rechazar_un_caso_resuelto():
     )
     assert r.decision is Decision.INFRACCION
     assert r.evidencia.foto2 == 23
+
+
+def test_salida_sin_confirmar_con_el_rojo_puesto_va_a_revision():
+    """Cruzo en rojo y se perdio la traza antes de verlo despejar: lo mira alguien.
+
+    El modo de falla que reemplaza es el peor de todos: el caso salia
+    NO_INFRACCION, o sea un falso negativo silencioso en el balde de descarte.
+    Una revision de mas cuesta un minuto; una infraccion tragada no se entera
+    nadie.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=6, c_fin=8),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=2,
+        margen_video=2,
+        salida_confirmada=False,
+    )
+    assert r.decision is Decision.REVISION
+    assert r.evidencia is None
+    assert "seguimiento" in r.motivo.lower()
+
+
+def test_salida_sin_confirmar_en_amarillo_sigue_sin_ser_infraccion():
+    """Si cruzo en amarillo no hay multa, se haya confirmado la salida o no.
+
+    Por donde salio de la bocacalle es irrelevante cuando la linea se cruzo antes
+    de que arrancara el rojo. Mandarlo a revision seria trabajo humano al pedo.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=2, c_fin=3),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=2,
+        margen_video=2,
+        salida_confirmada=False,
+    )
+    assert r.decision is Decision.NO_INFRACCION
+    assert "amarillo" in r.motivo.lower()

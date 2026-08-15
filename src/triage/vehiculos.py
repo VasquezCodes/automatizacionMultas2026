@@ -1,4 +1,4 @@
-"""Detección y seguimiento de vehículos con YOLO11 + DeepOCSORT.
+"""Detección de vehículos con YOLO11. La asociación entre frames vive en `asociacion`.
 
 Geometría de vista trasera: el vehículo entra cerca de la cámara y se aleja al
 cruzar. Por eso el FRENTE del vehículo es el borde SUPERIOR de la caja, no el
@@ -7,11 +7,18 @@ cola y correría el veredicto sistemáticamente hacia "hay infracción".
 """
 
 import os
-from dataclasses import dataclass, field
 from functools import cache
-from pathlib import Path
 
 import numpy as np
+
+# `Deteccion` y `Traza` viven con la asociacion, que es quien las construye. Se
+# reexportan porque el resto del pipeline las importa desde aca.
+from triage.asociacion import (  # noqa: F401
+    MARGEN_BORDE_PX,
+    Deteccion,
+    Traza,
+    asociar,
+)
 
 # COCO: 2=car, 3=motorcycle, 5=bus, 7=truck
 CLASES_VEHICULO = (2, 3, 5, 7)
@@ -23,62 +30,6 @@ CLASES_VEHICULO = (2, 3, 5, 7)
 # que cruzar las DOS lineas de la senda. Medido sobre tres rafagas, bajar de 0.40
 # a 0.25 sumo trazas (17->19, 14->17, 21->24) y NO sumo ni un infractor falso.
 CONFIANZA_MINIMA = 0.30
-
-# Configuracion del tracker. Los dos valores que importan y por que estan asi,
-# medidos sobre rafagas reales, estan documentados dentro del archivo.
-RUTA_TRACKER = Path(__file__).parent / "trackers" / "botsort.yaml"
-MARGEN_BORDE_PX = 4
-
-
-@dataclass(frozen=True)
-class Deteccion:
-    frame: int
-    track_id: int
-    x1: float
-    y1: float
-    x2: float
-    y2: float
-    confianza: float
-
-    def frente(self) -> tuple[float, float]:
-        """Punto que cruza primero la línea, en vista trasera: borde superior."""
-        return ((self.x1 + self.x2) / 2, self.y1)
-
-    def centro_inferior(self) -> tuple[float, float]:
-        """La cola del vehículo: el último punto en cruzar."""
-        return ((self.x1 + self.x2) / 2, self.y2)
-
-    def toca_borde(self, ancho: int, alto: int) -> bool:
-        return (
-            self.x1 <= MARGEN_BORDE_PX
-            or self.y1 <= MARGEN_BORDE_PX
-            or self.x2 >= ancho - MARGEN_BORDE_PX
-            or self.y2 >= alto - MARGEN_BORDE_PX
-        )
-
-    def area(self) -> float:
-        return (self.x2 - self.x1) * (self.y2 - self.y1)
-
-
-@dataclass
-class Traza:
-    track_id: int
-    detecciones: list[Deteccion] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.detecciones.sort(key=lambda d: d.frame)
-
-    @property
-    def primer_frame(self) -> int:
-        return self.detecciones[0].frame
-
-    @property
-    def ultimo_frame(self) -> int:
-        return self.detecciones[-1].frame
-
-    def en_frame(self, indice: int) -> Deteccion | None:
-        return next((d for d in self.detecciones if d.frame == indice), None)
-
 
 # Modelo de deteccion. `n` (nano) es el mas chico de la familia y NO alcanza:
 # medido sobre un camion cruzando la linea, lo detectaba con 0.39-0.40 de
@@ -107,51 +58,48 @@ def _modelo():
     return YOLO(MODELO)
 
 
-def detectar_trazas(imagenes: dict[int, np.ndarray]) -> list[Traza]:
+def detectar_trazas(
+    imagenes: dict[int, np.ndarray],
+    instantes: dict[int, float] | None = None,
+) -> list[Traza]:
     """Sigue a cada vehículo a lo largo de la ráfaga y agrupa sus detecciones.
 
     El orden importa: la asociación mira frames consecutivos, así que recibir la
     ráfaga desordenada le hace perder la traza. Las claves de `imagenes` son los
     índices de ráfaga de la URL, que son temporales.
 
-    El detector es YOLO11n preentrenado en COCO, que ya trae `car`, `motorcycle`,
+    El detector es YOLO11 preentrenado en COCO, que ya trae `car`, `motorcycle`,
     `bus` y `truck`: no hay nada que entrenar y se descarga solo la primera vez.
-    El seguimiento usa BoT-SORT con la configuración de `RUTA_TRACKER`, elegida
-    midiendo sobre ráfagas reales — ver los comentarios de ese archivo.
+
+    Se detecta y se asocia en dos pasos separados, en vez de usar `model.track()`.
+    Los trackers de la librería asocian por solape de cajas, premisa que no vale a
+    1-5 fps con el vehículo cerca de la cámara — ver `asociacion.py`, que explica
+    la medición—. Además `track()` devuelve la caja filtrada por Kalman, que va
+    atrás del vehículo real; acá se conservan las cajas crudas, que son las que
+    corresponden para decidir en qué frame las ruedas cruzaron la línea.
+
+    Sin estado entre llamadas: cada ráfaga se asocia sola, así que no hay nada que
+    reiniciar ni forma de que las trazas de un evento se arrastren al siguiente.
+
+    `instantes` da el segundo de cada frame según el overlay. Conviene pasarlo: los
+    frames de una ráfaga no están igualmente espaciados —hay intervalos de 0.2 s y
+    de 1.0 s en la misma ráfaga— y sin el dato la extrapolación asume que sí.
     """
     modelo = _modelo()
-    # Reinicia el estado del tracker. `persist=True` mantiene las trazas entre
-    # llamadas, que es lo que se quiere DENTRO de una ráfaga; sin este reinicio,
-    # las trazas de un evento se arrastrarían al siguiente y podrían atribuirle el
-    # cruce a un vehículo de otro caso.
-    modelo.predictor = None
-
-    por_track: dict[int, list[Deteccion]] = {}
+    cajas_por_frame: dict[int, list[tuple[float, ...]]] = {}
     for indice in sorted(imagenes):
-        resultado = modelo.track(
+        resultado = modelo.predict(
             imagenes[indice],
-            persist=True,
-            tracker=str(RUTA_TRACKER),
             classes=list(CLASES_VEHICULO),
             conf=CONFIANZA_MINIMA,
             verbose=False,
         )[0]
         cajas = resultado.boxes
-        if cajas is None or cajas.id is None:
-            continue
-        for track_id, (x1, y1, x2, y2), confianza in zip(
-            cajas.id.tolist(), cajas.xyxy.tolist(), cajas.conf.tolist(), strict=True
-        ):
-            por_track.setdefault(int(track_id), []).append(
-                Deteccion(
-                    frame=indice,
-                    track_id=int(track_id),
-                    x1=float(x1),
-                    y1=float(y1),
-                    x2=float(x2),
-                    y2=float(y2),
-                    confianza=float(confianza),
-                )
+        cajas_por_frame[indice] = [] if cajas is None else [
+            (float(x1), float(y1), float(x2), float(y2), float(confianza))
+            for (x1, y1, x2, y2), confianza in zip(
+                cajas.xyxy.tolist(), cajas.conf.tolist(), strict=True
             )
+        ]
 
-    return [Traza(track_id=tid, detecciones=dets) for tid, dets in por_track.items()]
+    return asociar(cajas_por_frame, instantes)

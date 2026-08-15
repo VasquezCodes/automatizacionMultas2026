@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from triage.camaras import (
@@ -61,6 +63,58 @@ def test_repositorio_devuelve_lo_guardado(tmp_path):
     )
     repo.guardar(config)
     assert RepositorioCamaras(tmp_path / "camaras.json").obtener("rawson/11/B") == config
+
+
+def test_la_salida_es_una_polilinea_de_tramos_encadenados():
+    """N puntos dan N-1 tramos, y cada uno arranca donde termino el anterior.
+
+    Encadenados y no sueltos para que no quede una cuña entre dos tramos por
+    donde un vehiculo salga de la bocacalle sin cruzar ninguno.
+    """
+    config = ConfigCamara(
+        clave="fv/1F1/A",
+        linea=LineaDetencion(0, 800, 2560, 800),
+        salida=((547, 468), (1314, 460), (1500, 900)),
+    )
+    assert config.tramos_salida == [
+        LineaDetencion(547, 468, 1314, 460),
+        LineaDetencion(1314, 460, 1500, 900),
+    ]
+
+
+def test_una_camara_sin_salida_marcada_no_tiene_tramos():
+    config = ConfigCamara(clave="fv/1F1/A", linea=LineaDetencion(0, 800, 2560, 800))
+    assert config.tramos_salida == []
+
+
+def test_repositorio_devuelve_la_polilinea_guardada(tmp_path):
+    ruta = tmp_path / "camaras.json"
+    config = ConfigCamara(
+        clave="fv/1F1/A",
+        linea=LineaDetencion(0, 800, 2560, 800),
+        salida=((547, 468), (1314, 460), (1500, 900)),
+        margen_acta=2,
+        margen_video=5,
+    )
+    RepositorioCamaras(ruta).guardar(config)
+    assert RepositorioCamaras(ruta).obtener("fv/1F1/A") == config
+
+
+def test_una_calibracion_vieja_de_una_sola_hasta_se_sigue_leyendo(tmp_path):
+    """Las camaras ya calibradas no se pierden: su `linea_hasta` es una polilinea
+    de dos puntos, o sea un tramo, que es exactamente lo que valia antes."""
+    ruta = tmp_path / "camaras.json"
+    ruta.write_text(json.dumps({
+        "fv/182/B": {
+            "linea": {"x1": 345, "y1": 828, "x2": 1852, "y2": 736},
+            "linea_hasta": {"x1": 329, "y1": 394, "x2": 739, "y2": 406},
+            "margen_acta": 2,
+            "margen_video": 5,
+        }
+    }), encoding="utf-8")
+    config = RepositorioCamaras(ruta).obtener("fv/182/B")
+    assert config.salida == ((329, 394), (739, 406))
+    assert config.tramos_salida == [LineaDetencion(329, 394, 739, 406)]
 
 
 def test_camara_desconocida_levanta_excepcion(tmp_path):

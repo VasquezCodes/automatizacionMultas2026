@@ -37,22 +37,35 @@ def test_traza_expone_primer_y_ultimo_frame():
     assert t.ultimo_frame == 5
 
 
-def test_la_configuracion_del_tracker_conserva_lo_medido():
-    """Fija los dos valores que se eligieron midiendo, no por gusto.
+def test_la_deteccion_incluye_las_motos():
+    """En la provincia son una parte grande del transito y se pierden facil.
 
-    Con el `match_thresh` por defecto de la libreria (0.8), NINGUNA traza seguia
-    al vehiculo que cruza: exige 20% de solape entre frames consecutivos y las
-    rafagas van a ~2 fps, con solapes reales de 0.20 a 0.42.
-
-    Esto no prueba que el seguimiento funcione —eso necesita rafagas completas y
-    se mide con `scripts/comparar_trackers.py`—; solo evita que alguien vuelva al
-    default creyendo que el archivo era decorativo.
+    YOLO ve a la PERSONA con mas confianza que a la moto, porque el conductor tapa
+    la mayor parte del vehiculo, asi que la moto sale con 0.3-0.5. Con el umbral en
+    0.4 se perdian. Bajarlo es seguro porque el filtro fuerte esta despues: para
+    ser candidato hay que cruzar las dos lineas.
     """
-    import yaml
+    from triage.vehiculos import CLASES_VEHICULO, CONFIANZA_MINIMA
 
-    from triage.vehiculos import RUTA_TRACKER
+    assert 3 in CLASES_VEHICULO, "la clase 3 de COCO es `motorcycle`"
+    assert CONFIANZA_MINIMA <= 0.3, "con 0.4 se perdian las motos al cruzar"
 
-    cfg = yaml.safe_load(RUTA_TRACKER.read_text(encoding="utf-8"))
-    assert cfg["tracker_type"] == "botsort"
-    assert cfg["match_thresh"] == 0.9, "el default 0.8 perdia al vehiculo que cruza"
-    assert cfg["with_reid"] is True, "sin apariencia se confunden vehiculos distintos"
+
+def test_las_constantes_de_asociacion_conservan_lo_medido():
+    """Fija los valores que se eligieron midiendo sobre rafagas reales.
+
+    No prueba que el seguimiento funcione —eso necesita rafagas completas—; evita
+    que alguien los mueva creyendo que salieron de la nada. El umbral esta puesto
+    contra dos numeros medidos en la rafaga 000005: el paso mas exigente de la
+    camioneta que cruza cuesta 0.72, y el par mas cercano entre dos vehiculos
+    DISTINTOS cuesta 2.8. Cualquier valor entre esos dos separa los dos casos.
+    """
+    from triage.asociacion import (
+        FRAMES_DE_GRACIA,
+        RAZON_MAXIMA_DE_TAMANO,
+        UMBRAL_ASOCIACION,
+    )
+
+    assert 0.72 < UMBRAL_ASOCIACION < 2.8
+    assert FRAMES_DE_GRACIA >= 1, "sin gracia, un frame ocluido parte el cruce en dos"
+    assert RAZON_MAXIMA_DE_TAMANO >= 2.0, "un vehiculo que se acerca crece rapido"

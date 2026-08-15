@@ -172,35 +172,50 @@ async function calibrar(url) {
   lienzo.height = Math.round(img.naturalHeight * escala)
   const ctx = lienzo.getContext("2d")
 
+  // Los dos primeros clics son la línea DESDE, por donde el vehículo entra a la
+  // senda. Del tercero en adelante se arma la POLILÍNEA de salida: cada clic la
+  // continúa desde el anterior. Va encadenada y no en tramos sueltos para que no
+  // quede una cuña entre dos por donde un vehículo salga sin cruzar ninguno.
+  const CYAN = "#22d3ee"
+  const NARANJA = "#fb923c"
   const puntos = []
+
+  function tramo(a, b, color) {
+    ctx.beginPath()
+    ctx.moveTo(puntos[a].x, puntos[a].y)
+    ctx.lineTo(puntos[b].x, puntos[b].y)
+    ctx.strokeStyle = color
+    ctx.stroke()
+  }
+
+  function textoAyuda() {
+    const n = puntos.length
+    if (n === 0) return "Marcá el primer extremo de la línea de detención"
+    if (n === 1) return "Marcá el otro extremo"
+    if (n === 2) return "Ahora la SALIDA: dónde arranca el borde lejano de la bocacalle"
+    if (n === 3) return "Marcá el otro extremo del borde lejano"
+    return (
+      `Salida con ${n - 3} tramo(s). Seguí clickeando para agregar más ` +
+      `(por ejemplo bajando por el cordón, para el que dobla) o guardá.`
+    )
+  }
 
   function repintar() {
     ctx.drawImage(img, 0, 0, lienzo.width, lienzo.height)
     ctx.lineWidth = 2
-    for (const p of puntos) {
+    if (puntos.length > 1) tramo(0, 1, CYAN)
+    for (let k = 3; k < puntos.length; k++) tramo(k - 1, k, NARANJA)
+    puntos.forEach((p, k) => {
       ctx.beginPath()
       ctx.arc(p.x, p.y, 5, 0, Math.PI * 2)
-      ctx.fillStyle = "#22d3ee"
+      ctx.fillStyle = k < 2 ? CYAN : NARANJA
       ctx.fill()
-    }
-    if (puntos.length === 2) {
-      ctx.beginPath()
-      ctx.moveTo(puntos[0].x, puntos[0].y)
-      ctx.lineTo(puntos[1].x, puntos[1].y)
-      ctx.strokeStyle = "#22d3ee"
-      ctx.stroke()
-    }
-    ayuda.textContent =
-      puntos.length === 0
-        ? "Marcá el primer extremo de la línea de detención"
-        : puntos.length === 1
-          ? "Marcá el otro extremo"
-          : "Línea marcada. Guardá, o volvé a marcar desde cero."
+    })
+    ayuda.textContent = textoAyuda()
   }
 
   lienzo.addEventListener("click", (ev) => {
     const caja = lienzo.getBoundingClientRect()
-    if (puntos.length === 2) puntos.length = 0
     puntos.push({ x: ev.clientX - caja.left, y: ev.clientY - caja.top })
     repintar()
   })
@@ -208,8 +223,9 @@ async function calibrar(url) {
   const guardar = document.createElement("button")
   guardar.textContent = "Guardar línea"
   guardar.addEventListener("click", async () => {
-    if (puntos.length !== 2) {
-      ayuda.textContent = "Faltan los dos extremos"
+    if (puntos.length < 4) {
+      ayuda.textContent =
+        "Faltan marcas: dos clics para la DESDE y al menos dos para la salida"
       return
     }
     const aOriginal = (v) => Math.round(v / escala)
@@ -222,7 +238,8 @@ async function calibrar(url) {
           x1: aOriginal(puntos[0].x),
           y1: aOriginal(puntos[0].y),
           x2: aOriginal(puntos[1].x),
-          y2: aOriginal(puntos[1].y)
+          y2: aOriginal(puntos[1].y),
+          salida: puntos.slice(2).map((p) => [aOriginal(p.x), aOriginal(p.y)])
         })
       })
       if (!r.ok) throw new Error(`el servicio respondió ${r.status}`)
@@ -234,11 +251,20 @@ async function calibrar(url) {
     }
   })
 
+  // Los clics ya no se reinician solos al completar una línea, porque la salida
+  // no tiene una cantidad fija de puntos. Hace falta una forma de empezar de nuevo.
+  const rehacer = document.createElement("button")
+  rehacer.textContent = "Volver a marcar"
+  rehacer.addEventListener("click", () => {
+    puntos.length = 0
+    repintar()
+  })
+
   const cancelar = document.createElement("button")
   cancelar.textContent = "Cancelar"
   cancelar.addEventListener("click", () => fondo.remove())
 
-  acciones.append(guardar, cancelar)
+  acciones.append(guardar, rehacer, cancelar)
   fondo.append(lienzo, ayuda, acciones)
   document.body.appendChild(fondo)
   repintar()

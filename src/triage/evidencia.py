@@ -68,6 +68,7 @@ def seleccionar_evidencia(
     visibilidad: Visibilidad,
     margen_acta: int,
     margen_video: int,
+    salida_confirmada: bool = True,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")
@@ -92,6 +93,17 @@ def seleccionar_evidencia(
             Decision.NO_INFRACCION,
             f"cruzó en amarillo: el frente pasó la línea en el frame {cruce.c_inicio}, "
             f"antes de que arrancara el rojo (frame {r})",
+        )
+
+    # Después del amarillo a propósito: si cruzó antes del rojo no hay multa, y por
+    # dónde salió de la bocacalle es irrelevante. Mandar eso a revisión sería
+    # trabajo humano al pedo.
+    if not salida_confirmada:
+        return ResultadoEvidencia(
+            Decision.REVISION,
+            f"cruzó la línea de detención en el frame {cruce.c_inicio} con el rojo "
+            f"iniciado, pero se perdió el seguimiento en el frame {cruce.c_fin} sin "
+            f"llegar a verlo despejar la bocacalle",
         )
 
     piso = _piso_acta(r, visibilidad, cruce.c_fin)

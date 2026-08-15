@@ -14,6 +14,11 @@ from triage.camaras import CamaraNoCalibrada, RepositorioCamaras, clave_camara
 from triage.cruce import analizar_cruces
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
+from triage.emergencia import (
+    cargar_vocabulario,
+    detectar as detectar_emergencia,
+    motivo as motivo_emergencia,
+)
 from triage.evidencia import seleccionar_evidencia
 from triage.overlay.ocr import leer_fases
 from triage.overlay.serie import (
@@ -239,11 +244,15 @@ def analizar_rafaga(
     frames = [Frame(indice=l.indice, tir=l.tir) for l in lecturas]
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
+    # Los instantes vienen del overlay: los frames no estan igualmente espaciados y
+    # la asociacion entre frames extrapola por tiempo, no por indice de rafaga.
+    instantes = {l.indice: l.instante for l in lecturas if l.instante is not None}
     infractores = analizar_cruces(
-        trazas=detectar_trazas(imagenes),
+        trazas=detectar_trazas(imagenes, instantes),
         entrada=config.linea,
-        salida=config.linea_hasta or config.linea,
+        salidas=config.tramos_salida or [config.linea],
         tamano=(ancho, alto),
+        ultimo_frame=max(imagenes),
     )
     if len(infractores) > 1:
         # Cada uno tendria su propia acta y su propia patente. El servicio todavia
@@ -255,9 +264,10 @@ def analizar_rafaga(
             f"cada uno necesita su propia acta"
         )
 
-    cruce, visibilidad = (
-        (infractores[0].cruce, infractores[0].visibilidad) if infractores
-        else (None, None)
+    cruce, visibilidad, salida_confirmada = (
+        (infractores[0].cruce, infractores[0].visibilidad,
+         infractores[0].salida_confirmada) if infractores
+        else (None, None, True)
     )
     resultado = seleccionar_evidencia(
         frames=frames,
@@ -265,6 +275,7 @@ def analizar_rafaga(
         visibilidad=visibilidad or Visibilidad(v_completo=None, v_parcial=None),
         margen_acta=config.margen_acta,
         margen_video=config.margen_video,
+        salida_confirmada=salida_confirmada,
     )
 
     veredicto = Veredicto(decision=resultado.decision, motivo=resultado.motivo)
@@ -280,6 +291,18 @@ def analizar_rafaga(
             f"línea (frame {cruce.c_inicio})"
         )
     ev = resultado.evidencia
+
+    # Antes de la patente, que gasta cuota de PlateRecognizer: una ambulancia no se
+    # multa nunca, vaya o no a un llamado, y leerle el dominio no aporta nada. El
+    # vocabulario sale del directorio de datos para poder sumar una fuerza sin
+    # tocar codigo.
+    marca = detectar_emergencia(
+        imagenes,
+        infractores[0].traza,
+        cargar_vocabulario(repo_camaras.ruta.parent / "vocabulario_emergencia.json"),
+    )
+    if marca:
+        return _revision(motivo_emergencia(marca))
 
     if not api_key:
         return _revision(

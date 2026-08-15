@@ -4,10 +4,13 @@ La regla, en tres puntos:
 
 1. El semáforo tiene que estar en rojo.
 2. Tiene que aparecer algún vehículo.
-3. Un vehículo es candidato si cruza la línea de entrada de la senda Y la de
-   salida. Cruzar las dos es lo que distingue un cruce real de un roce, de un
-   vehículo que se detuvo sobre la senda, o de un error de calibración — sin
-   necesidad de una tolerancia en píxeles.
+3. Un vehículo es candidato si cruza la línea de entrada de la senda Y algún
+   tramo de la polilínea de salida. Cruzar las dos cosas es lo que distingue un
+   cruce real de un roce, de un vehículo que se detuvo sobre la senda, o de un
+   error de calibración — sin necesidad de una tolerancia en píxeles.
+
+   La salida es una polilínea y no un solo tramo porque de una bocacalle se sale
+   por más de un lado: el que cruza en rojo y dobla no atraviesa el borde lejano.
 
 Las líneas son TRAMOS, no rectas infinitas: el cruce solo cuenta si ocurre entre
 los dos puntos que se marcaron. Sin eso, un vehículo que anda a cien metros
@@ -34,11 +37,18 @@ from triage.vehiculos import Traza
 
 @dataclass(frozen=True)
 class Infractor:
-    """Un vehículo que atravesó la senda, con su cruce y su visibilidad."""
+    """Un vehículo que cruzó la línea de detención, con su cruce y su visibilidad.
+
+    `salida_confirmada` dice si además se lo vio despejar la bocacalle. Cuando es
+    False, el vehículo cruzó la entrada y el seguimiento se cortó antes de poder
+    confirmar la salida: el caso no se puede descartar ni multar solo, va a
+    revisión humana.
+    """
 
     traza: Traza
     cruce: Cruce
     visibilidad: Visibilidad
+    salida_confirmada: bool = True
 
 
 def _cruzo(linea: LineaDetencion, punto: tuple[float, float], referencia: float) -> bool:
@@ -61,23 +71,62 @@ def _primer_frame_cruzando(traza: Traza, linea: LineaDetencion) -> int | None:
     return None
 
 
+def _primer_frame_saliendo(
+    traza: Traza, salidas: list[LineaDetencion], entra: int
+) -> int | None:
+    """Frame en que el vehículo despeja la bocacalle por cualquiera de las salidas.
+
+    Alcanza con cruzar UN tramo: de una bocacalle se sale de frente o doblando, y
+    cada tramo de la polilínea es una de esas bocas.
+
+    Solo cuentan las cruzadas ocurridas en o después de `entra`. El tramo que baja
+    por el cordón llega más abajo que la senda, así que un vehículo que se corre de
+    carril al acercarse lo cruza sin haber entrado todavía; tomar esa cruzada
+    dejaría la salida antes que la entrada y descartaría una infracción real.
+    """
+    frames = [
+        f
+        for salida in salidas
+        if (f := _primer_frame_cruzando(traza, salida)) is not None and f >= entra
+    ]
+    return min(frames, default=None)
+
+
 def analizar_cruces(
     trazas: list[Traza],
     entrada: LineaDetencion,
-    salida: LineaDetencion,
+    salidas: list[LineaDetencion],
     tamano: tuple[int, int],
+    ultimo_frame: int | None = None,
 ) -> list[Infractor]:
-    """Los vehículos que atravesaron la senda, en orden de llegada.
+    """Los vehículos que cruzaron la línea de detención, en orden de llegada.
 
     Devuelve TODOS y no el primero: si dos cruzan en rojo, se multa a los dos.
+
+    Devuelve también a los que cruzaron la entrada y cuya salida NO se pudo
+    confirmar, marcados con `salida_confirmada=False`, siempre que la traza se
+    haya cortado antes de que terminara la ráfaga. Una traza que se corta a mitad
+    de camino es una falla de seguimiento, no un vehículo que no cruzó, y
+    descartarla en silencio produce el peor error posible acá: una infracción real
+    que cae en el balde de descarte sin que nadie se entere.
+
+    `ultimo_frame` es el último frame de la ráfaga y es lo que separa los dos
+    casos. Un vehículo cuya traza llega hasta el final SIN salir es un vehículo
+    que se quedó sobre la senda: ese sí no atravesó, y sigue descartándose. Sin el
+    dato no se pueden distinguir, así que se mantiene el comportamiento viejo.
     """
     ancho, alto = tamano
     infractores = []
     for traza in trazas:
         entra = _primer_frame_cruzando(traza, entrada)
-        sale = _primer_frame_cruzando(traza, salida)
-        if entra is None or sale is None or sale < entra:
-            continue    # no atravesó la senda
+        if entra is None:
+            continue    # no llegó a entrar a la senda
+        sale = _primer_frame_saliendo(traza, salidas, entra)
+        confirmada = sale is not None
+        if not confirmada:
+            if ultimo_frame is None or traza.ultimo_frame >= ultimo_frame:
+                continue    # sigue sobre la senda al terminar la ráfaga: no atravesó
+            sale = traza.ultimo_frame   # hasta acá se lo vio
 
         visibles = [d for d in traza.detecciones if d.frame <= sale]
         completos = [d for d in visibles if not d.toca_borde(ancho, alto)]
@@ -88,6 +137,7 @@ def analizar_cruces(
                 v_completo=min((d.frame for d in completos), default=None),
                 v_parcial=min((d.frame for d in visibles), default=None),
             ),
+            salida_confirmada=confirmada,
         ))
 
     infractores.sort(key=lambda i: i.cruce.c_inicio)

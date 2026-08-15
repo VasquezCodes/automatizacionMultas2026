@@ -35,6 +35,11 @@ from triage.camaras import (  # noqa: E402
 )
 from triage.cruce import analizar_cruces  # noqa: E402
 from triage.dominio import Decision, Frame, Visibilidad  # noqa: E402
+from triage.emergencia import (  # noqa: E402
+    cargar_vocabulario,
+    detectar as detectar_emergencia,
+    motivo as motivo_emergencia,
+)
 from triage.evidencia import seleccionar_evidencia  # noqa: E402
 from triage.overlay.serie import (  # noqa: E402
     RafagaIlegible,
@@ -83,7 +88,9 @@ def main() -> int:
 
     print(f"camara: {clave}")
     print(f"linea de detencion: ({config.linea.x1},{config.linea.y1}) -> "
-          f"({config.linea.x2},{config.linea.y2})\n")
+          f"({config.linea.x2},{config.linea.y2})")
+    print(f"salida: {len(config.tramos_salida)} tramo(s) "
+          f"{[list(p) for p in config.salida]}\n")
 
     imagenes = {i: cv2.imread(r) for i, r in enumerate(rutas)}
     print(f"leyendo el overlay de {len(imagenes)} frames...")
@@ -106,13 +113,17 @@ def main() -> int:
           f"primero en rojo: {min(rojos) if rojos else 'ninguno'}\n")
 
     print("detectando vehiculos...")
-    trazas = detectar_trazas(imagenes)
+    # Los instantes vienen del overlay y hacen falta porque los frames no estan
+    # igualmente espaciados: la asociacion extrapola por tiempo, no por indice.
+    instantes = {l.indice: l.instante for l in lecturas if l.instante is not None}
+    trazas = detectar_trazas(imagenes, instantes)
     print(f"  {len(trazas)} trazas")
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
     infractores = analizar_cruces(
         trazas=trazas, entrada=config.linea,
-        salida=config.linea_hasta or config.linea, tamano=(ancho, alto),
+        salidas=config.tramos_salida or [config.linea], tamano=(ancho, alto),
+        ultimo_frame=max(imagenes),
     )
     tir = {f.indice: f.tir for f in frames}
     resumen: dict[int, str] = {}
@@ -132,17 +143,31 @@ def main() -> int:
         guardar_frames()
         return 0
 
-    print(f"\n{len(infractores)} vehiculo(s) atravesaron la senda:\n")
+    vocabulario = cargar_vocabulario(
+        Path(args.datos) / "vocabulario_emergencia.json"
+    )
+    print(f"\n{len(infractores)} vehiculo(s) cruzaron la linea de detencion:\n")
     for inf in infractores:
         c = inf.cruce
+        desenlace = (f"la despeja en el {c.c_fin}" if inf.salida_confirmada
+                     else f"se pierde la traza en el {c.c_fin} sin verlo despejar")
         print(f"vehiculo #{inf.traza.track_id}: entra a la senda en el frame "
-              f"{c.c_inicio} (TIR {tir.get(c.c_inicio)}), la despeja en el {c.c_fin}")
+              f"{c.c_inicio} (TIR {tir.get(c.c_inicio)}), {desenlace}")
         ev = seleccionar_evidencia(
             frames=frames, cruce=c,
             visibilidad=inf.visibilidad
             or Visibilidad(v_completo=None, v_parcial=None),
             margen_acta=config.margen_acta, margen_video=config.margen_video,
+            salida_confirmada=inf.salida_confirmada,
         )
+        marca = (detectar_emergencia(imagenes, inf.traza, vocabulario)
+                 if ev.decision is Decision.INFRACCION else None)
+        if marca:
+            print(f"  REVISION: {motivo_emergencia(marca)}")
+            resumen[inf.traza.track_id] = "REVISION"
+            print()
+            continue
+
         print(f"  {ev.decision.value}: {ev.motivo}")
         resumen[inf.traza.track_id] = ev.decision.value
         if ev.decision is Decision.INFRACCION and ev.evidencia is not None:
@@ -163,12 +188,16 @@ def dibujar(salida, imagenes, trazas, config, tir, infractores, resumen):
 
     for indice in sorted(imagenes):
         img = imagenes[indice].copy()
-        for linea, etiqueta in ((config.linea, "DESDE"), (config.linea_hasta, "HASTA")):
-            if linea is None:
-                continue
+        # La salida se dibuja entera: sus tramos encadenados son por donde el
+        # vehiculo puede despejar la bocacalle, de frente o doblando.
+        tramos = [(config.linea, "DESDE")]
+        tramos += [(t, "HASTA" if i == 0 else "")
+                   for i, t in enumerate(config.tramos_salida)]
+        for linea, etiqueta in tramos:
             cv2.line(img, (linea.x1, linea.y1), (linea.x2, linea.y2), amarillo, 5)
-            cv2.putText(img, etiqueta, (linea.x1 + 10, linea.y1 - 14),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.2, amarillo, 3)
+            if etiqueta:
+                cv2.putText(img, etiqueta, (linea.x1 + 10, linea.y1 - 14),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.2, amarillo, 3)
 
         for traza in trazas:
             d = traza.en_frame(indice)
