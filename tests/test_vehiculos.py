@@ -37,39 +37,22 @@ def test_traza_expone_primer_y_ultimo_frame():
     assert t.ultimo_frame == 5
 
 
-def test_el_tracker_sigue_al_vehiculo_entre_frames_muy_separados():
-    """Con el default de supervision, el vehiculo que cruza desaparece del tracker.
+def test_la_configuracion_del_tracker_conserva_lo_medido():
+    """Fija los dos valores que se eligieron midiendo, no por gusto.
 
-    ByteTrack viene calibrado para video de 30 fps, donde entre frames el vehiculo
-    casi no se mueve. Nuestras rafagas van a ~2 fps y el solapamiento entre
-    detecciones consecutivas del auto que cruza baja a 0.20, con el default
-    exigiendo justo eso. Sobre imagenes reales, NINGUNA traza seguia al vehiculo.
+    Con el `match_thresh` por defecto de la libreria (0.8), NINGUNA traza seguia
+    al vehiculo que cruza: exige 20% de solape entre frames consecutivos y las
+    rafagas van a ~2 fps, con solapes reales de 0.20 a 0.42.
 
-    Lo que se verifica es que el vehiculo tenga traza en TODOS los frames, no que
-    haya una sola traza: con el default el tracker no crea trazas nuevas, devuelve
-    vacio, asi que contar identificadores distintos daria uno y pareceria correcto.
+    Esto no prueba que el seguimiento funcione —eso necesita rafagas completas y
+    se mide con `scripts/comparar_trackers.py`—; solo evita que alguien vuelva al
+    default creyendo que el archivo era decorativo.
     """
-    import numpy as np
-    import supervision as sv
+    import yaml
 
-    from triage.vehiculos import DISTANCIA_MAXIMA_ASOCIACION
+    from triage.vehiculos import RUTA_TRACKER
 
-    def seguir(umbral: float) -> list[int]:
-        tracker = sv.ByteTrack(minimum_matching_threshold=umbral)
-        seguidos = []
-        # Cajas de 100x100 corridas 78 px por paso: IoU ~ 0.12, del orden del peor
-        # caso medido sobre imagenes reales.
-        for paso in range(4):
-            x = 100 + paso * 78
-            detecciones = sv.Detections(
-                xyxy=np.array([[x, 100, x + 100, 200]], dtype=np.float32),
-                confidence=np.array([0.9], dtype=np.float32),
-                class_id=np.array([2]),
-            )
-            seguidos.append(len(tracker.update_with_detections(detecciones)))
-        return seguidos
-
-    assert seguir(DISTANCIA_MAXIMA_ASOCIACION) == [1, 1, 1, 1]
-    # El default pierde el vehiculo desde el segundo frame. Si esto dejara de ser
-    # cierto, el ajuste ya no hace falta y conviene volver al default.
-    assert seguir(0.8) == [1, 0, 0, 0]
+    cfg = yaml.safe_load(RUTA_TRACKER.read_text(encoding="utf-8"))
+    assert cfg["tracker_type"] == "deepocsort"
+    assert cfg["match_thresh"] == 0.9, "el default 0.8 perdia al vehiculo que cruza"
+    assert cfg["with_reid"] is True, "sin apariencia se confunden vehiculos distintos"

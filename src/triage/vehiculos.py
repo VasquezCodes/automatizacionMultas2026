@@ -1,13 +1,14 @@
-"""Detección y seguimiento de vehículos con YOLO + ByteTrack.
+"""Detección y seguimiento de vehículos con YOLO11 + DeepOCSORT.
 
 Geometría de vista trasera: el vehículo entra cerca de la cámara y se aleja al
 cruzar. Por eso el FRENTE del vehículo es el borde SUPERIOR de la caja, no el
-inferior. Usar el ancla por defecto de supervision (centro-inferior) mediría la
+inferior. Usar el ancla por defecto de las librerías (centro-inferior) mediría la
 cola y correría el veredicto sistemáticamente hacia "hay infracción".
 """
 
 from dataclasses import dataclass, field
 from functools import cache
+from pathlib import Path
 
 import numpy as np
 
@@ -15,22 +16,9 @@ import numpy as np
 CLASES_VEHICULO = (2, 3, 5, 7)
 CONFIANZA_MINIMA = 0.4
 
-# Cuanta distancia IoU tolera el tracker para asociar una deteccion con una traza.
-# El nombre engana: `iou_distance = 1 - IoU`, asi que un umbral MAS ALTO es MAS
-# permisivo. El default de supervision es 0.8, o sea que solo asocia si las cajas
-# se solapan un 20% o mas — un valor pensado para video de 30 fps, donde entre
-# frames consecutivos el vehiculo casi no se mueve.
-#
-# Nuestras rafagas van a ~2 fps. Medido sobre un evento real, el solapamiento
-# entre detecciones consecutivas del vehiculo que cruza es 0.20 / 0.29 / 0.42 /
-# 0.25: justo en el borde del default, que ademas se achica porque el auto se
-# aleja (de 504 px de ancho a 321). Con el default, NINGUNA traza seguia al
-# vehiculo: sus cinco detecciones quedaban sueltas. Con 0.9 lo sigue entero.
-#
-# 0.9 exige 10% de solape, el doble de margen sobre el minimo medido. Aflojar mas
-# (0.95 da el mismo resultado) solo agregaria riesgo de asociar vehiculos
-# distintos en trafico denso, sin ganancia medida.
-DISTANCIA_MAXIMA_ASOCIACION = 0.9
+# Configuracion del tracker. Los dos valores que importan y por que estan asi,
+# medidos sobre rafagas reales, estan documentados dentro del archivo.
+RUTA_TRACKER = Path(__file__).parent / "trackers" / "deepocsort.yaml"
 MARGEN_BORDE_PX = 4
 
 
@@ -92,33 +80,39 @@ def _modelo():
 
 
 def detectar_trazas(imagenes: dict[int, np.ndarray]) -> list[Traza]:
-    """Corre YOLO+ByteTrack sobre la ráfaga ordenada y agrupa por track_id.
+    """Sigue a cada vehículo a lo largo de la ráfaga y agrupa sus detecciones.
 
-    El orden importa: el tracker asocia por solapamiento entre frames
-    consecutivos, así que recibir la ráfaga desordenada le hace perder la traza
-    del vehículo. Las claves de `imagenes` son los índices de ráfaga de la URL,
-    que son temporales.
+    El orden importa: la asociación mira frames consecutivos, así que recibir la
+    ráfaga desordenada le hace perder la traza. Las claves de `imagenes` son los
+    índices de ráfaga de la URL, que son temporales.
 
-    El modelo es YOLO11n preentrenado en COCO, que ya trae `car`, `motorcycle`,
-    `bus` y `truck`. No hay nada que entrenar; se descarga solo la primera vez.
+    El detector es YOLO11n preentrenado en COCO, que ya trae `car`, `motorcycle`,
+    `bus` y `truck`: no hay nada que entrenar y se descarga solo la primera vez.
+    El seguimiento usa DeepOCSORT con la configuración de `RUTA_TRACKER`, elegida
+    midiendo sobre ráfagas reales — ver los comentarios de ese archivo.
     """
-    import supervision as sv
+    modelo = _modelo()
+    # Reinicia el estado del tracker. `persist=True` mantiene las trazas entre
+    # llamadas, que es lo que se quiere DENTRO de una ráfaga; sin este reinicio,
+    # las trazas de un evento se arrastrarían al siguiente y podrían atribuirle el
+    # cruce a un vehículo de otro caso.
+    modelo.predictor = None
 
-    tracker = sv.ByteTrack(
-        minimum_matching_threshold=DISTANCIA_MAXIMA_ASOCIACION
-    )
     por_track: dict[int, list[Deteccion]] = {}
-
     for indice in sorted(imagenes):
-        resultado = _modelo()(imagenes[indice], verbose=False)[0]
-        detecciones = sv.Detections.from_ultralytics(resultado)
-        detecciones = detecciones[
-            np.isin(detecciones.class_id, CLASES_VEHICULO)
-            & (detecciones.confidence > CONFIANZA_MINIMA)
-        ]
-        seguidas = tracker.update_with_detections(detecciones)
-        for (x1, y1, x2, y2), track_id, confianza in zip(
-            seguidas.xyxy, seguidas.tracker_id, seguidas.confidence, strict=True
+        resultado = modelo.track(
+            imagenes[indice],
+            persist=True,
+            tracker=str(RUTA_TRACKER),
+            classes=list(CLASES_VEHICULO),
+            conf=CONFIANZA_MINIMA,
+            verbose=False,
+        )[0]
+        cajas = resultado.boxes
+        if cajas is None or cajas.id is None:
+            continue
+        for track_id, (x1, y1, x2, y2), confianza in zip(
+            cajas.id.tolist(), cajas.xyxy.tolist(), cajas.conf.tolist(), strict=True
         ):
             por_track.setdefault(int(track_id), []).append(
                 Deteccion(
