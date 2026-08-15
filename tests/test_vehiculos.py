@@ -35,3 +35,41 @@ def test_traza_expone_primer_y_ultimo_frame():
     t = Traza(track_id=1, detecciones=[det(2, 400, 600), det(5, 300, 500)])
     assert t.primer_frame == 2
     assert t.ultimo_frame == 5
+
+
+def test_el_tracker_sigue_al_vehiculo_entre_frames_muy_separados():
+    """Con el default de supervision, el vehiculo que cruza desaparece del tracker.
+
+    ByteTrack viene calibrado para video de 30 fps, donde entre frames el vehiculo
+    casi no se mueve. Nuestras rafagas van a ~2 fps y el solapamiento entre
+    detecciones consecutivas del auto que cruza baja a 0.20, con el default
+    exigiendo justo eso. Sobre imagenes reales, NINGUNA traza seguia al vehiculo.
+
+    Lo que se verifica es que el vehiculo tenga traza en TODOS los frames, no que
+    haya una sola traza: con el default el tracker no crea trazas nuevas, devuelve
+    vacio, asi que contar identificadores distintos daria uno y pareceria correcto.
+    """
+    import numpy as np
+    import supervision as sv
+
+    from triage.vehiculos import DISTANCIA_MAXIMA_ASOCIACION
+
+    def seguir(umbral: float) -> list[int]:
+        tracker = sv.ByteTrack(minimum_matching_threshold=umbral)
+        seguidos = []
+        # Cajas de 100x100 corridas 78 px por paso: IoU ~ 0.12, del orden del peor
+        # caso medido sobre imagenes reales.
+        for paso in range(4):
+            x = 100 + paso * 78
+            detecciones = sv.Detections(
+                xyxy=np.array([[x, 100, x + 100, 200]], dtype=np.float32),
+                confidence=np.array([0.9], dtype=np.float32),
+                class_id=np.array([2]),
+            )
+            seguidos.append(len(tracker.update_with_detections(detecciones)))
+        return seguidos
+
+    assert seguir(DISTANCIA_MAXIMA_ASOCIACION) == [1, 1, 1, 1]
+    # El default pierde el vehiculo desde el segundo frame. Si esto dejara de ser
+    # cierto, el ajuste ya no hace falta y conviene volver al default.
+    assert seguir(0.8) == [1, 0, 0, 0]
