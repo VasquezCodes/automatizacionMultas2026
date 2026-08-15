@@ -61,11 +61,34 @@ localidad    tipo infracción  evento frame  ?
 `nodom` aparece en varios archivos — hipótesis a confirmar: "sin dominio", es decir
 patente no legible. Si es así, es otro eje de triage gratuito.
 
-## Qué significa TIR (hipótesis principal, PENDIENTE DE VALIDAR)
+## Qué significa TIR (CONFIRMADO)
 
 **TIR = segundos transcurridos desde que arrancó la fase roja, medido en ese frame.**
 
-Evidencia a favor:
+Confirmado por cuatro vías independientes:
+
+1. **Aritmética, a mano.** En el evento `fv 000002`, `timestamp − TIR = 3.0` en los
+   ocho frames.
+2. **Un técnico de la cámara** confirmó que TIR significa *time in red*.
+3. **Progresiones limpias.** Ordenados por TIR, los frames de cada evento de
+   Florencio Varela avanzan de a 0,5 s exactos. (El paso NO es el mismo en todas las
+   cámaras: no asumir un intervalo fijo.)
+4. **Aritmética, automática y a escala.** Con ambas líneas leídas por OCR y los
+   frames agrupados por cercanía temporal, **9 de 10 eventos dan una constante
+   `timestamp − TIR` única**, con hasta 11 frames coincidiendo en el mismo valor.
+
+De la cuarta sale la pieza que sostiene el pipeline: como `T₀ = timestamp − TIR` es
+constante dentro del evento, el TIR de un frame cuya banda no se pudo leer **se
+despeja desde su timestamp**. Sin eso, con 71% de cobertura por frame, una ráfaga de
+diez frames tendría 3% de probabilidad de leerse entera.
+
+Dos cuidados al calcular T₀:
+- **Excluir los frames en amarillo**: ahí el contador está clavado en 0.0, así que
+  `timestamp − 0` no es T₀ y corrompe la constante.
+- **Excluir los frames recuperados** al usar la constante como guarda de coherencia:
+  su TIR salió justamente de ella y la cumplirían por construcción.
+
+Evidencia original que llevó a la hipótesis:
 
 - Un frame `f00` (primer frame de la ráfaga) tiene `TIR: 0.0` **con el semáforo en
   amarillo**. Consistente con: el contador vale 0.0 mientras no hay rojo.
@@ -83,23 +106,21 @@ Si la hipótesis es correcta, la regla de decisión queda:
 No hace falta interpolar ni reconstruir la línea de tiempo del ciclo. El dato viene
 calculado por frame desde el controlador del semáforo.
 
-### PRIMER PASO OBLIGATORIO antes de escribir código
+### El conjunto de referencia
 
-Abrir una ráfaga completa (todos los frames de un mismo evento) y tabular a mano:
+`tests/datos/tir_referencia.json` tiene **113 pares imagen → TIR leídos a ojo**, y es
+la vara contra la que se mide cualquier cambio en el lector. Su existencia cambió el
+proyecto: antes de tenerlo se reportó "8 de 10 aciertos" desde una muestra de diez
+imágenes, y el número real sobre las 113 era **57%**. Muestras chicas mienten en la
+dirección optimista.
 
-| Frame | TIR | ¿El vehículo pasó la línea? |
-|-------|-----|------------------------------|
+Al medir, mirar **tres** columnas y no una: cuántas lee, cuántas acierta y **cuántas
+devuelve mal**. La tercera es la que manda. Una lectura ausente cuesta una revisión
+manual; una lectura equivocada puede convertir un cruce en amarillo en una multa. Un
+lector que cubre más y se equivoca más es peor, no mejor.
 
-Tres resultados posibles:
-
-1. TIR arranca en 0.0, se mantiene unos frames, después sube → **hipótesis confirmada**,
-   el diseño se sostiene.
-2. Igual que 1 pero el cruce ocurre con TIR = 0.0 → además de confirmar, se encontró un
-   caso de rechazo (cruce en amarillo).
-3. TIR constante en toda la ráfaga → **hipótesis incorrecta**, hay que replantear el
-   diseño entero.
-
-**No escribir el pipeline antes de resolver esto.**
+El propio conjunto está validado: ordenados por TIR, los valores de cada evento
+forman progresiones aritméticas limpias, cosa que un valor mal leído rompería.
 
 ## Qué NO hacer: detección de color del semáforo
 
@@ -154,8 +175,11 @@ desalineó.
 ```
 Ráfaga de imágenes
   |
-  +-- ROI fijo arriba-izq  -> template matching -> TIR por frame
-  +-- ROI fijo abajo-izq   -> OCR -> dirección + carril + timestamp
+  +-- Bloque arriba-izq -> OCR de escena -> TIR por frame
+  +-- Bloque abajo-izq  -> OCR de escena -> dirección + carril + timestamp
+  |     |
+  |     +-- despeje: TIR = timestamp − T₀, con T₀ constante del evento
+  |         (recupera los frames cuyo TIR no se leyó)
   |
   +-- dirección -> lookup de config de cámara -> línea de detención
   |
@@ -172,9 +196,8 @@ Ráfaga de imágenes
 ### Qué es global vs. por cámara
 
 **Global (se calibra una vez, sirve para todas las cámaras):**
-- Posición de los ROIs del overlay
-- Plantillas de dígitos para template matching
-- Modelo de detección de vehículos y tracker
+- Posición de los bloques del overlay
+- Modelo de OCR (RapidOCR / PP-OCRv4) y de detección de vehículos
 
 *Verificar con frames de 3-4 esquinas distintas que el overlay caiga siempre en los
 mismos píxeles.*
@@ -188,19 +211,66 @@ Con 20-100 cámaras esto es media hora de trabajo total. Estrategia recomendada:
 el frame y pide los dos clics en el momento. En dos semanas de uso normal quedan todas
 calibradas sin dedicarle una sesión.
 
-## Lectura del overlay: template matching, no OCR genérico
+## Lectura del overlay: OCR de escena
 
-Fuente monoespaciada, tamaño fijo, posición fija, alto contraste. Recortar el ROI,
-binarizar, segmentar por columnas, comparar contra ~10 plantillas de dígitos.
-**Determinístico**, que en contexto legal vale más que un modelo probabilístico.
-No hace falta Tesseract ni un VLM.
+**Esta sección decía lo contrario y estaba equivocada.** Decía que alcanzaba con
+template matching contra plantillas de dígitos, y que no hacía falta un OCR. Se
+construyó así, se midió, y no funcionó: **29% de cobertura y 5 lecturas
+equivocadas de cada 33**. Se descartó y se reemplazó por RapidOCR (PP-OCRv4 sobre
+ONNX Runtime).
+
+El razonamiento que fallaba era este: "fuente monoespaciada, tamaño fijo, posición
+fija ⇒ problema fácil". La premisa es cierta y la conclusión no. La posición es
+fija, **el fondo no**: el overlay está compuesto sobre la escena, y detrás del
+texto pasan postes, cables y follaje con tanto contraste como las letras. Además
+el relleno blanco del glifo es el mismo blanco que el cielo quemado, así que sobre
+fondo claro el dígito queda definido solo por su contorno negro. Eso no es OCR de
+documento, es **texto en escena**, que es justo lo que un correlador de plantillas
+maneja mal por construcción.
+
+Medido sobre 113 imágenes con el valor verificado a mano
+(`tests/datos/tir_referencia.json`):
+
+| lector | cobertura | correctas | erróneas | velocidad |
+|--------|-----------|-----------|----------|-----------|
+| template matching | 29% | 28 | 5 | 4,0 s/img |
+| EasyOCR | 44% | 48 | 2 | 4,0 s/img |
+| **RapidOCR + DirectML** | **71%** | **81** | **0** | **0,27 s/img** |
+
+Tres cosas que costaron encontrar y conviene no volver a descubrir:
+
+- **Hay que pasarle el bloque de cuatro líneas, no el número recortado.** Un
+  detector de texto en escena necesita contexto para segmentar; con el número solo
+  la cobertura cae a menos de la mitad.
+- **No conviene combinar dos motores.** Sumarle EasyOCR sube la cobertura a 76%
+  pero reintroduce 4 lecturas equivocadas.
+- **Las cajas del detector se superponen y repiten caracteres en el borde.**
+  `'...00min 3'` seguido de `'33.6s'` da `333.6`. Como la fuente es monoespaciada,
+  el ancho de caja sobre su cantidad de caracteres da los píxeles por carácter y
+  el solape se traduce a cuántos sobran (`ocr.unir`). Eso solo llevó la línea de
+  fecha de 43 a 67 lecturas.
+
+Sobre "determinístico vale más que probabilístico en contexto legal": el criterio
+correcto no es cómo funciona el lector por dentro sino **cuántas veces se
+equivoca**, y eso se mide. El determinístico se equivocaba 5 veces de 33; el
+probabilístico, 0 de 81. Lo que da la garantía legal no es el algoritmo: es el
+conjunto de referencia, el invariante aritmético y la revisión humana.
+
+### Lo que NO se leyó bien: ROJO / AMARILLO / VERDE
+
+Se intentó leer las otras tres líneas del bloque para autoconfigurar cada esquina
+y validar que el TIR no supere la duración del rojo. **No alcanza la calidad.**
+El `AMARILLO` es un dígito solo y es casi ilegible; en una cámara el valor más
+frecuente entre 77 frames fue `1` cuando el real es `3`. Una guarda construida
+sobre eso rechazaría lecturas válidas. No reintentar sin resolver primero la
+lectura de dígitos sueltos.
 
 ## Orden de construcción
 
 | Fase | Qué | Estimado |
 |------|-----|----------|
 | 0 | **Validar qué significa TIR** (a mano, sin código) | 30 min |
-| 1 | Template matching del overlay + verificar TIR programáticamente | Un fin de semana |
+| 1 | ~~Template matching~~ → OCR de escena del overlay + verificar TIR | Hecho |
 | 2 | Canvas de calibración perezosa de línea de detención | Un día |
 | 3 | YOLO + ByteTrack + detección de cruce | Una semana |
 | 4 | **Modo sombra**: clasificar sin mostrar, comparar contra decisiones manuales | 3-4 semanas |
@@ -234,7 +304,12 @@ sin trabajo extra.
 
 ## Stack sugerido
 
-- Python + OpenCV para ROIs, template matching y medición de brillo
+- Python + OpenCV para recortes y medición de brillo
+- RapidOCR (PP-OCRv4 sobre ONNX Runtime) para leer el overlay.
+  En Windows con GPU AMD hay que instalar `onnxruntime-directml` en lugar
+  de `onnxruntime`: EasyOCR solo acelera por CUDA, o sea NVIDIA. DirectML
+  corre sobre cualquier GPU DirectX 12 y baja la lectura de 4 a 0,27 s por
+  imagen. Sin GPU cae a CPU solo, más lento pero funcional
 - Ultralytics YOLO (v11/v12) para detección de vehículos
 - `supervision` de Roboflow para `LineZone` / `PolygonZone` y lógica de cruce
 - ByteTrack para asociar detecciones entre frames
