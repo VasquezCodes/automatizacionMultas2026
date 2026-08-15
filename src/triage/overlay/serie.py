@@ -37,13 +37,30 @@ class LecturaFrame:
 
 
 def _constante(directas: dict[int, tuple[float, float]]) -> float | None:
-    """Instante en que arrancó el rojo, según los frames con ambas lecturas."""
-    if not directas:
+    """Instante en que arrancó el rojo, según los frames con ambas lecturas.
+
+    Solo cuentan los frames con TIR > 0. En amarillo el contador está clavado en
+    0.0, así que `timestamp − 0` devuelve el timestamp crudo en vez de la
+    constante, y como esos timestamps avanzan, incluirlos dispersa el resultado.
+    Medido sobre una ráfaga real: los 40 frames en rojo daban 64526.0 exacto y los
+    6 en amarillo daban 64525.0, .2, .4, .6, .8 y 64526.0.
+
+    Se toma la MEDIANA, no el promedio, y no se exige que todos coincidan. El
+    lector acierta 106 de 108 lecturas, así que de vez en cuando hay una mala;
+    exigir unanimidad dejaba a la ráfaga entera sin despeje por una sola lectura
+    equivocada. Con la mediana, la lectura mala queda en minoría y después se la
+    reemplaza por el valor despejado.
+    """
+    valores = sorted(instante - tir for tir, instante in directas.values() if tir > 0)
+    if not valores:
         return None
-    valores = [instante - tir for tir, instante in directas.values()]
-    if max(valores) - min(valores) > TOLERANCIA:
-        return None
-    return sum(valores) / len(valores)
+    mediana = valores[len(valores) // 2]
+    # Con una sola lectura no hay consenso que valga: no hay con qué distinguir
+    # una lectura buena de una mala, así que se acepta pero sin poder verificarla.
+    de_acuerdo = [v for v in valores if abs(v - mediana) <= TOLERANCIA]
+    if len(valores) >= 3 and len(de_acuerdo) * 2 <= len(valores):
+        return None    # ni la mitad coincide: la ráfaga no es confiable
+    return sum(de_acuerdo) / len(de_acuerdo)
 
 
 def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
@@ -73,10 +90,20 @@ def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
     lecturas: list[LecturaFrame] = []
     for indice in sorted(imagenes):
         instante = instantes.get(indice)
-        if indice in tir_directo:
-            lecturas.append(
-                LecturaFrame(indice, tir_directo[indice], instante, recuperado=False)
-            )
+        directo = tir_directo.get(indice)
+        # Una lectura directa que contradice la constante del evento es una lectura
+        # mala: la constante la sostienen muchos frames y ella uno solo. Se
+        # descarta y se deja que el despeje la reponga.
+        if (
+            directo is not None
+            and constante is not None
+            and instante is not None
+            and directo > 0
+            and abs(instante - directo - constante) > TOLERANCIA
+        ):
+            directo = None
+        if directo is not None:
+            lecturas.append(LecturaFrame(indice, directo, instante, recuperado=False))
         elif constante is not None and instante is not None:
             tir = round(instante - constante, 1)
             lecturas.append(LecturaFrame(indice, max(tir, 0.0), instante, recuperado=True))

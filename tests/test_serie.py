@@ -65,13 +65,30 @@ def test_sin_frames_con_ambas_lecturas_no_recupera(monkeypatch):
     assert [l.indice for l in lecturas] == [0]
 
 
-def test_constantes_discrepantes_bloquean_la_recuperacion(monkeypatch):
-    """Si los frames completos no coinciden, alguna lectura está mal: no se recupera."""
+def test_una_lectura_mala_no_arruina_la_rafaga(monkeypatch):
+    """La constante la sostienen muchos frames; una lectura la contradice sola.
+
+    El lector acierta 106 de 108, asi que de vez en cuando hay una mala. Exigir
+    que todas coincidan dejaba a la rafaga entera sin despeje por una sola. Ahora
+    la mala queda en minoria contra la mediana, se descarta y se repone despejada.
+    """
+    # Constante 100.0 en los frames 0, 1 y 3; el frame 2 lee 41.0 donde va 1.0.
     imagenes = montar(monkeypatch,
-                      tir={0: 2.0, 1: 3.0, 2: None},
-                      fecha={0: 105.0, 1: 107.0, 2: 108.0})
-    lecturas = leer_rafaga(imagenes)
-    assert [l.indice for l in lecturas] == [0, 1]
+                      tir={0: 0.5, 1: 0.8, 2: 41.0, 3: 1.5},
+                      fecha={0: 100.5, 1: 100.8, 2: 101.0, 3: 101.5})
+    por = {l.indice: l for l in leer_rafaga(imagenes)}
+    assert por[2].tir == pytest.approx(1.0), "la lectura mala no se corrigio"
+    assert por[2].recuperado is True
+    assert por[0].tir == pytest.approx(0.5), "las buenas no se tocan"
+
+
+def test_si_ni_la_mitad_coincide_no_se_despeja(monkeypatch):
+    """Sin consenso no hay constante en la que apoyarse."""
+    imagenes = montar(monkeypatch,
+                      tir={0: 2.0, 1: 3.0, 2: 9.0, 3: None},
+                      fecha={0: 105.0, 1: 107.0, 2: 120.0, 3: 108.0})
+    # El frame 3 no tiene TIR propio y no deberia recuperarse.
+    assert 3 not in {l.indice for l in leer_rafaga(imagenes)}
 
 
 def test_rafaga_sin_ninguna_lectura_levanta(monkeypatch):
@@ -127,3 +144,19 @@ def test_un_frame_sin_fecha_se_ubica_por_su_tir():
         LecturaFrame(indice=14, tir=64.0, instante=58.0, recuperado=False),
     ]
     assert [l.indice for l in ordenar_temporalmente(lecturas)] == [10, 14, 2]
+
+
+def test_el_tramo_amarillo_no_corrompe_la_constante(monkeypatch):
+    """En amarillo el TIR esta clavado en 0.0 y la resta da el timestamp crudo.
+
+    Como esos timestamps avanzan, incluirlos dispersa la constante y la rafaga
+    entera se queda sin despeje. Medido sobre una rafaga real: los 40 frames en
+    rojo daban 64526.0 exacto y los 6 en amarillo daban valores distintos entre
+    si, y el resultado era que no se recuperaba ningun frame.
+    """
+    imagenes = montar(monkeypatch,
+                      tir={0: 0.0, 1: 0.0, 2: 2.0, 3: 3.0, 4: None},
+                      fecha={0: 100.0, 1: 100.2, 2: 102.0, 3: 103.0, 4: 104.0})
+    lecturas = leer_rafaga(imagenes)
+    # Los frames en rojo fijan la constante en 100.0; el 4 se despeja a 4.0.
+    assert {l.indice: l.tir for l in lecturas}[4] == pytest.approx(4.0)

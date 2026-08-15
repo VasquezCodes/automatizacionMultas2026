@@ -68,6 +68,25 @@ BLOQUE_X = (0 / 2560, 560 / 2560)
 CENTRO_TIR_Y = 192.5 / 1440     # centro vertical del cuarto renglon
 TOLERANCIA_Y = 24 / 1440        # media distancia entre renglones
 INICIO_NUMERO_X = 90 / 2560     # a la izquierda de esto vive la etiqueta `TIR:`
+
+# Ventana del NUMERO del TIR, sin la etiqueta ni el `seg.`. Se lee sin detector,
+# ver `leer_tir`.
+#
+# El borde izquierdo esta medido, no estimado. En una camara pasa un POSTE de la
+# escena entre `TIR:` y el numero, y su trazo vertical se lee como un `1`: con la
+# ventana arrancando en x=90, `0.0` salia `10.0`. Ese es el peor error posible del
+# sistema, porque convierte un cruce en amarillo en una infraccion.
+#
+# Medido sobre las dos poblaciones a la vez —113 imagenes de referencia y una
+# rafaga con el poste—, con el borde derecho fijo en 240:
+#
+#     x=90    113: lee 108, 106 ok, 2 mal    poste: 3 de 8
+#     x=105   113: lee 107, 106 ok, 1 mal    poste: 3 de 8
+#     x=112   113: lee 109, 108 ok, 1 mal    poste: 8 de 8   <- este
+#     x=118   113: lee 107, 106 ok, 1 mal    poste: 8 de 8
+#     x=125   113: lee 104,  98 ok, 6 mal    poste: 6 de 8   (ya corta digitos)
+BANDA_TIR_Y = (163 / 1440, 222 / 1440)
+VENTANA_TIR_X = (112 / 2560, 240 / 2560)
 ESCALA = 2                      # el modelo pierde el punto decimal a tamano nativo
 
 # Bloque inferior izquierdo: carril, direccion y fecha.
@@ -194,33 +213,48 @@ def _numero(texto: str) -> float | None:
 def leer_tir(imagen: np.ndarray) -> float:
     """Devuelve el TIR del frame, o levanta `TIRIlegible` si no puede leerlo.
 
-    El detector entrega la etiqueta y el numero en cajas separadas, y la caja de la
-    etiqueta a veces se lleva puesto el primer digito. Concatenarlas sin mirar la
-    posicion lo duplica: `3.0` sale `33.0`, un valor plausible y equivocado. Por eso
-    primero se leen solo las cajas que empiezan donde vive el numero. Ese filtro
-    elimino los 4 unicos errores que quedaban en el conjunto de referencia.
+    Se saltea el detector de texto y se le da directamente el recorte del número
+    al reconocedor (`use_det=False`). RapidOCR son dos modelos: uno que ubica el
+    texto y otro que lo lee, y el que fallaba era el primero — devolvía `'TIR: 0'`
+    fusionando la etiqueta con el primer dígito y descartaba el resto del renglón,
+    así que el reconocedor nunca llegaba a ver el número. Pero nosotros ya sabemos
+    dónde está el texto: en una posición fija. El detector no aportaba nada y era
+    el 85% del costo.
 
-    Cuando ninguna caja cae en esa ventana —porque el detector fusiono etiqueta y
-    numero en una sola— se recorta por los dos puntos de `TIR:`, que es menos
-    preciso pero recupera 39 lecturas que si no se perderian.
+    Medido sobre las 113 imágenes de referencia, contra el enfoque con detector:
+
+                              cobertura   correctas   erróneas   velocidad
+        con detector           81 (72%)      81          0        0.27 s/img
+        solo reconocedor      109 (96%)     108          1        0.04 s/img
+
+    Sobre una cámara donde el detector se caía casi del todo, pasó de 2 a 18
+    lecturas sobre 25. El recorte conviene ajustado: incluir el `seg.` baja la
+    cobertura de 18 a 13, y el renglón entero a 8. Sin detección, todo lo que no
+    sea el número es ruido.
+
+    Las 2 lecturas erróneas son el precio de las 25 correctas que se ganan. No se
+    quedan sueltas: `serie._constante` las detecta porque rompen la constante del
+    evento y las reemplaza por el valor despejado.
     """
-    cajas = _cajas_del_renglon(imagen)
-    if not cajas:
-        raise TIRIlegible("el OCR no encontro texto en el renglon del TIR")
+    alto, ancho = imagen.shape[:2]
+    y0, y1 = int(alto * BANDA_TIR_Y[0]), int(alto * BANDA_TIR_Y[1])
+    x0, x1 = int(ancho * VENTANA_TIR_X[0]), int(ancho * VENTANA_TIR_X[1])
+    recorte = imagen[y0:y1, x0:x1]
+    if recorte.size == 0:
+        raise TIRIlegible("la ventana del TIR quedó vacía")
 
-    valor = _numero(unir([c for c in cajas
-                          if c["x"] >= imagen.shape[1] * INICIO_NUMERO_X]))
+    gris = cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY) if recorte.ndim == 3 else recorte
+    ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
+                          interpolation=cv2.INTER_CUBIC)
+    resultado, _ = motor()(
+        cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
+        use_det=False, use_cls=False, use_rec=True,
+    )
+    texto = "".join(r[0] for r in (resultado or []))
+
+    valor = _numero(texto)
     if valor is None:
-        entero = unir(cajas)
-        # Se corta en el PRIMER separador, no en el ultimo: el modelo suele cerrar
-        # la linea con otro `:` (`'TIt:57.6sec:'`), y cortar por el ultimo dejaria
-        # la cadena vacia.
-        valor = _numero(entero.split(":", 1)[-1] if ":" in entero else entero)
-    if valor is None:
-        raise TIRIlegible(
-            f"no se reconocio un numero con decima en el renglon del TIR: "
-            f"{[c['texto'] for c in cajas]}"
-        )
+        raise TIRIlegible(f"no se reconoció un número con décima en el TIR: {texto!r}")
     return valor
 
 

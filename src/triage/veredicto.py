@@ -82,7 +82,11 @@ def _incoherencia(lecturas: list[LecturaFrame]) -> str | None:
     diferencias = [
         l.instante - l.tir
         for l in lecturas
-        if l.instante is not None and not l.recuperado
+        # `tir > 0` excluye el tramo amarillo, donde el contador está clavado en
+        # 0.0 y la resta devuelve el timestamp crudo en vez de la constante. Sin
+        # esta condición la guarda se dispara en toda ráfaga que empiece en
+        # amarillo, que son casi todas: sobre 15 ráfagas reales saltaba en 5.
+        if l.instante is not None and not l.recuperado and l.tir > 0
     ]
     if len(diferencias) < 2:
         return None
