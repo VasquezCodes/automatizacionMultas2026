@@ -5,14 +5,12 @@ CamaraNoCalibrada y la extensión pide los dos clics en el momento.
 """
 
 import json
-import re
 from dataclasses import asdict, dataclass
-from pathlib import Path
-from urllib.parse import urlparse
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlparse
 
 from triage.rafaga import parsear_frame
 
-RUTA_CAMARA = re.compile(r"/DATA/([^/]+)/([^/]+)/")
 
 
 class CamaraNoCalibrada(Exception):
@@ -20,13 +18,34 @@ class CamaraNoCalibrada(Exception):
 
 
 def clave_camara(url: str) -> str:
-    """Identidad de la cámara: localidad, número y carril.
+    """Identidad de la cámara, derivada de la ruta de la URL del frame.
 
-    Sale de la ruta de la URL, que es exacto y gratis. Si la ruta no matchea,
-    cae al host como último recurso.
+    Las ráfagas vienen así::
+
+        /<contenedor>/FOTOS/<localidad>/<n>/<cámara>/<evento>/<archivo>_NNL.jpg
+                      └────────── identifica la cámara ──────┘
+
+    El archivo vive en una carpeta por evento, así que la carpeta padre de esa es
+    la cámara. Se descarta el primer segmento, que es el contenedor del storage, y
+    se agrega la letra de carril, porque cada carril mira una calzada distinta y
+    necesita su propia línea de detención.
+
+    Ejemplos reales de la misma localidad y cámaras distintas::
+
+        .../FOTOS/florencio_varela/3/FV5/FV520250326132601_T000/..._00B.jpg
+        .../FOTOS/florencio_varela/3/182/18220260814145251_T000/..._00B.jpg
+
+    Cuando la estructura no se reconoce se usa la ruta completa del directorio.
+    Eso puede pedir calibrar de más si la misma cámara apareciera bajo dos rutas,
+    que cuesta dos clics; el error inverso —juntar dos cámaras bajo una clave— es
+    el que hay que evitar, porque aplicaría la línea de una esquina a otra y
+    produciría veredictos seguros y equivocados sin ninguna señal de alarma.
     """
-    m = RUTA_CAMARA.search(urlparse(url).path)
-    base = f"{m.group(1)}/{m.group(2)}" if m else urlparse(url).netloc
+    partes = [p for p in PurePosixPath(unquote(urlparse(url).path)).parts if p != "/"]
+    if len(partes) >= 4:
+        base = "/".join(partes[1:-2])
+    else:
+        base = "/".join([urlparse(url).netloc, *partes[:-1]])
     frame = parsear_frame(url)
     return f"{base}/{frame.camara}" if frame and frame.camara else base
 
