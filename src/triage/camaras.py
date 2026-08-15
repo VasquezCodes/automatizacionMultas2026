@@ -57,6 +57,24 @@ class LineaDetencion:
     x2: int
     y2: int
 
+    def dentro_del_tramo(self, punto: tuple[float, float]) -> bool:
+        """True si el punto cae frente al TRAMO marcado, no a su prolongacion.
+
+        `lado()` trabaja con la recta infinita, asi que sin esta comprobacion un
+        vehiculo que anda a cien metros avenida arriba cruza la prolongacion de la
+        linea y cuenta como si hubiera cruzado la senda. Paso en una rafaga real:
+        una camioneta lejana quedaba marcada como infractora.
+
+        Se proyecta el punto sobre el segmento; el parametro cae en [0, 1] si esta
+        entre los dos extremos que se marcaron.
+        """
+        dx, dy = self.x2 - self.x1, self.y2 - self.y1
+        largo2 = dx * dx + dy * dy
+        if largo2 == 0:
+            return False
+        t = ((punto[0] - self.x1) * dx + (punto[1] - self.y1) * dy) / largo2
+        return 0.0 <= t <= 1.0
+
     def lado(self, punto: tuple[float, float]) -> float:
         """Producto cruz: el signo dice de qué lado de la línea cae el punto.
 

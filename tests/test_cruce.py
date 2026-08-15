@@ -110,3 +110,29 @@ def test_visibilidad_distingue_completo_de_parcial():
 
 def test_sin_trazas_no_hay_infractores():
     assert analizar_cruces([], ENTRADA, SALIDA, TAMANO) == []
+
+
+def test_lo_que_cruza_la_prolongacion_de_la_linea_no_cuenta():
+    """Las lineas son TRAMOS, no rectas infinitas.
+
+    Sin acotar al tramo marcado, un vehiculo que anda a cien metros avenida arriba
+    cruza la prolongacion de la linea y queda marcado como infractor. Paso en una
+    rafaga real con una camioneta lejana.
+    """
+    # Las lineas van de x=0 a x=2560 en el test, asi que se usan unas cortas.
+    entrada = LineaDetencion(x1=900, y1=800, x2=1400, y2=800)
+    salida = LineaDetencion(x1=900, y1=650, x2=1400, y2=650)
+    lejos = Traza(track_id=1, detecciones=[
+        Deteccion(frame=f, track_id=1, x1=100.0, y1=y - 100, x2=300.0, y2=y,
+                  confianza=0.9)
+        for f, y in ((0, 900.0), (1, 700.0), (2, 500.0))
+    ])
+    assert analizar_cruces([lejos], entrada, salida, TAMANO) == []
+
+    # El mismo movimiento, pero dentro del tramo, si cuenta.
+    enfrente = Traza(track_id=2, detecciones=[
+        Deteccion(frame=f, track_id=2, x1=1050.0, y1=y - 100, x2=1250.0, y2=y,
+                  confianza=0.9)
+        for f, y in ((0, 900.0), (1, 700.0), (2, 500.0))
+    ])
+    assert len(analizar_cruces([enfrente], entrada, salida, TAMANO)) == 1

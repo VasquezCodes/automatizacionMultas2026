@@ -9,6 +9,10 @@ La regla, en tres puntos:
    vehículo que se detuvo sobre la senda, o de un error de calibración — sin
    necesidad de una tolerancia en píxeles.
 
+Las líneas son TRAMOS, no rectas infinitas: el cruce solo cuenta si ocurre entre
+los dos puntos que se marcaron. Sin eso, un vehículo que anda a cien metros
+avenida arriba cruza la prolongación de la línea y queda marcado como infractor.
+
 La posición del vehículo se mide por sus RUEDAS: el punto inferior de la caja. Es
 la única parte que está sobre el asfalto, igual que las líneas, así que la
 comparación es geométricamente válida.
@@ -51,7 +55,8 @@ def _primer_frame_cruzando(traza: Traza, linea: LineaDetencion) -> int | None:
     if referencia == 0:
         return detecciones[0].frame
     for d in detecciones:
-        if _cruzo(linea, d.centro_inferior(), referencia):
+        punto = d.centro_inferior()
+        if _cruzo(linea, punto, referencia) and linea.dentro_del_tramo(punto):
             return d.frame
     return None
 
