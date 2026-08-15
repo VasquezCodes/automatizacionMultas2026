@@ -44,7 +44,6 @@ class PedidoCalibracion(BaseModel):
     y1: int
     x2: int
     y2: int
-    tolerancia_px: int = 15
     margen_acta: int = 3
     margen_video: int = 5
 
@@ -122,7 +121,6 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
             ConfigCamara(
                 clave=clave,
                 linea=LineaDetencion(pedido.x1, pedido.y1, pedido.x2, pedido.y2),
-                tolerancia_px=pedido.tolerancia_px,
                 margen_acta=pedido.margen_acta,
                 margen_video=pedido.margen_video,
             )

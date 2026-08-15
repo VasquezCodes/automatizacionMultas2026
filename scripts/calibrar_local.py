@@ -157,7 +157,6 @@ def main() -> int:
                     help="guarda sin navegador: 4 numeros (una linea) u 8 (las dos)")
     ap.add_argument("--clave", help="clave de camara; por defecto sale de metadata.json")
     ap.add_argument("--datos", default="datos")
-    ap.add_argument("--tolerancia-px", type=int, default=15)
     ap.add_argument("--margen-acta", type=int, default=3)
     ap.add_argument("--margen-video", type=int, default=5)
     args = ap.parse_args()
@@ -180,7 +179,6 @@ def main() -> int:
                 clave=clave,
                 linea=LineaDetencion(*desde),
                 linea_hasta=LineaDetencion(*hasta) if hasta else None,
-                tolerancia_px=args.tolerancia_px,
                 margen_acta=args.margen_acta,
                 margen_video=args.margen_video,
             )

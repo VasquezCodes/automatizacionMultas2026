@@ -84,12 +84,15 @@ class ConfigCamara:
 
     `linea_hasta` es opcional para no invalidar calibraciones viejas; sin ella se
     usa `linea` para las dos cosas, que es menos preciso.
+
+    No hay tolerancia en pixeles: exigir que el vehiculo cruce las DOS lineas ya
+    distingue un cruce real de un roce, de uno que se detuvo sobre la senda o de
+    un error de calibracion, y no necesita un umbral elegido a ojo.
     """
 
     clave: str
     linea: LineaDetencion
     linea_hasta: LineaDetencion | None = None
-    tolerancia_px: int = 15
     margen_acta: int = 3
     margen_video: int = 5
 
@@ -114,7 +117,6 @@ class RepositorioCamaras:
             clave=clave,
             linea=LineaDetencion(**datos["linea"]),
             linea_hasta=LineaDetencion(**hasta) if hasta else None,
-            tolerancia_px=datos["tolerancia_px"],
             margen_acta=datos["margen_acta"],
             margen_video=datos["margen_video"],
         )

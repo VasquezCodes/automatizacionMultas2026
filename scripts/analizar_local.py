@@ -110,12 +110,10 @@ def main() -> int:
     print(f"  {len(trazas)} trazas")
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
-    infractores, dudosos = analizar_cruces(
-        trazas=trazas, linea=config.linea, tolerancia_px=config.tolerancia_px,
-        tamano=(ancho, alto), linea_hasta=config.linea_hasta,
+    infractores = analizar_cruces(
+        trazas=trazas, entrada=config.linea,
+        salida=config.linea_hasta or config.linea, tamano=(ancho, alto),
     )
-    for d in dudosos:
-        print(f"  REVISION del vehiculo #{d.traza.track_id}: {d.motivo}")
     if not infractores:
         print("\nNO_INFRACCION: ningun vehiculo cruzo la linea de detencion")
         return 0
@@ -144,13 +142,12 @@ def main() -> int:
 
     if args.salida:
         n = dibujar(Path(args.salida), imagenes, trazas, config, tir,
-                    {i.traza.track_id: i for i in infractores},
-                    {d.traza.track_id: d for d in dudosos}, resumen)
+                    {i.traza.track_id: i for i in infractores}, resumen)
         print(f"{n} frames anotados en {args.salida}")
     return 0
 
 
-def dibujar(salida, imagenes, trazas, config, tir, infractores, dudosos, resumen):
+def dibujar(salida, imagenes, trazas, config, tir, infractores, resumen):
     """Guarda cada frame con lo que el sistema vio y lo que decidio."""
     salida.mkdir(parents=True, exist_ok=True)
     verde, gris, rojo, amarillo = (90, 220, 90), (150, 150, 150), (60, 60, 235), (0, 200, 235)
@@ -170,7 +167,7 @@ def dibujar(salida, imagenes, trazas, config, tir, infractores, dudosos, resumen
                 continue
             # Verde = infractor, rojo = a revision, gris = cruzo por ahi sin mas.
             estado = resumen.get(traza.track_id)
-            color = (rojo if traza.track_id in dudosos or estado == "REVISION"
+            color = (rojo if estado == "REVISION"
                      else verde if traza.track_id in infractores else gris)
             grosor = 6 if color is not gris else 2
             cv2.rectangle(img, (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2)),

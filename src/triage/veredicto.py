@@ -11,7 +11,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from triage.camaras import CamaraNoCalibrada, RepositorioCamaras, clave_camara
-from triage.cruce import CruceMarginal, analizar_cruce
+from triage.cruce import analizar_cruces
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.evidencia import seleccionar_evidencia
@@ -232,17 +232,26 @@ def analizar_rafaga(
     frames = [Frame(indice=l.indice, tir=l.tir) for l in lecturas]
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
-    try:
-        resultado_cruce = analizar_cruce(
-            trazas=detectar_trazas(imagenes),
-            linea=config.linea,
-            tolerancia_px=config.tolerancia_px,
-            tamano=(ancho, alto),
+    infractores = analizar_cruces(
+        trazas=detectar_trazas(imagenes),
+        entrada=config.linea,
+        salida=config.linea_hasta or config.linea,
+        tamano=(ancho, alto),
+    )
+    if len(infractores) > 1:
+        # Cada uno tendria su propia acta y su propia patente. El servicio todavia
+        # devuelve un veredicto por rafaga, asi que emitir uno solo seria elegir a
+        # cual de los dos multar. Va a revision hasta que la respuesta sea una lista.
+        return _revision(
+            f"cruzaron la senda {len(infractores)} vehiculos "
+            f"(frames {[i.cruce.c_inicio for i in infractores]}): "
+            f"cada uno necesita su propia acta"
         )
-    except CruceMarginal as e:
-        return _revision(str(e))
 
-    cruce, visibilidad = resultado_cruce if resultado_cruce else (None, None)
+    cruce, visibilidad = (
+        (infractores[0].cruce, infractores[0].visibilidad) if infractores
+        else (None, None)
+    )
     resultado = seleccionar_evidencia(
         frames=frames,
         cruce=cruce,

@@ -56,7 +56,6 @@ def test_repositorio_devuelve_lo_guardado(tmp_path):
     config = ConfigCamara(
         clave="rawson/11/B",
         linea=LineaDetencion(0, 100, 200, 100),
-        tolerancia_px=15,
         margen_acta=3,
         margen_video=5,
     )

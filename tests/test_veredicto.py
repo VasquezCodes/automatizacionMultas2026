@@ -40,7 +40,6 @@ def test_error_de_descarga_va_a_revision(tmp_path):
         ConfigCamara(
             clave="rawson/11/A",
             linea=LineaDetencion(0, 800, 2560, 800),
-            tolerancia_px=15,
             margen_acta=3,
             margen_video=5,
         )
