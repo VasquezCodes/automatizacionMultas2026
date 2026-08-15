@@ -261,6 +261,12 @@ def analizar_rafaga(
         )
     ev = resultado.evidencia
 
+    if not api_key:
+        return _revision(
+            "falta el token de PlateRecognizer (variable PLATE_RECOGNIZER_TOKEN): "
+            "el overlay se leyó bien, pero no se puede reconocer la patente"
+        )
+
     with httpx.Client() as client:
         patente = leer_patente(crudos[ev.foto1], api_key=api_key, client=client)
     if not patente.formato_valido:

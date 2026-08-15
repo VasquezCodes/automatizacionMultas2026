@@ -6,3 +6,4 @@ registro.db
 *.pt
 *.egg-info/
 img/
+datos/

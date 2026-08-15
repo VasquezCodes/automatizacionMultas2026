@@ -66,3 +66,21 @@ def test_rafaga_devuelve_la_tira(tmp_path):
     )
     assert r.status_code == 200
     assert r.json()["multicarril"] is True
+
+
+def test_el_servicio_arranca_sin_token_de_patentes(tmp_path, monkeypatch):
+    """El escalon 1 no lee patentes, asi que el token no puede ser requisito.
+
+    Exigirlo para arrancar dejaba sin servicio a quien solo quiere leer el
+    overlay, que es el uso del dia a dia.
+    """
+    import importlib
+    import sys
+
+    monkeypatch.delenv("PLATE_RECOGNIZER_TOKEN", raising=False)
+    monkeypatch.setenv("TRIAGE_DATOS", str(tmp_path))
+    sys.modules.pop("triage.__main__", None)
+    modulo = importlib.import_module("triage.__main__")
+
+    cliente = TestClient(modulo.app)
+    assert cliente.get("/salud").json()["estado"] == "ok"

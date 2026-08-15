@@ -1,0 +1,85 @@
+/* Panel flotante del lector de overlay. Se apoya abajo a la derecha para no tapar
+   la imagen ni el formulario, que es donde está trabajando la persona. */
+
+#triage-boton {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2147483646;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: #1f2937;
+  color: #fff;
+  font: 600 14px/1.2 system-ui, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+}
+
+#triage-boton:hover {
+  background: #374151;
+}
+
+#triage-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 64px;
+  z-index: 2147483647;
+  width: 260px;
+  max-height: 60vh;
+  overflow-y: auto;
+  border-radius: 8px;
+  background: #111827;
+  color: #e5e7eb;
+  font: 13px/1.4 system-ui, sans-serif;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 40%);
+}
+
+#triage-panel:empty {
+  display: none;
+}
+
+.triage-cabecera {
+  padding: 8px 12px;
+  border-bottom: 1px solid #374151;
+  font-weight: 600;
+}
+
+.triage-aviso {
+  padding: 8px 12px;
+  color: #9ca3af;
+}
+
+.triage-error {
+  color: #fca5a5;
+}
+
+.triage-fila {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 12px;
+  border-bottom: 1px solid #1f2937;
+}
+
+.triage-idx {
+  width: 28px;
+  color: #9ca3af;
+  text-align: right;
+}
+
+.triage-tir {
+  width: 56px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* Rojo y amarillo se distinguen por color Y por texto: el color solo excluye a
+   quien no lo percibe, y acá la distinción es justamente la que decide la multa. */
+.triage-rojo .triage-fase {
+  color: #f87171;
+}
+
+.triage-amarillo .triage-fase {
+  color: #fbbf24;
+}

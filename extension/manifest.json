@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "Triage de multas — lector de overlay",
+  "version": "0.1.0",
+  "description": "Lee el TIR de cada frame de la ráfaga contra el servicio local y muestra en qué fase estaba el semáforo.",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://sitve.com/*",
+        "https://vial-argentina.com.ar/*"
+      ],
+      "js": ["contenido.js"],
+      "css": ["estilos.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ]
+}
