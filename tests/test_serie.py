@@ -19,19 +19,23 @@ def montar(monkeypatch, tir: dict, fecha: dict):
     imagenes = {i: np.zeros((4, 4), np.uint8) for i in set(tir) | set(fecha)}
     orden = {id(img): i for i, img in imagenes.items()}
 
-    def falso_tir(img):
+    def falso_tir(img, ubicacion=None):
         v = tir.get(orden[id(img)])
         if v is None:
             raise TIRIlegible("simulado")
         return v
 
-    def falsa_fecha(img):
+    def falsa_fecha(img, ubicacion=None):
         v = fecha.get(orden[id(img)])
         if v is None:
             raise FechaIlegible("simulado")
         return MarcaFalsa(v)
 
     monkeypatch.setattr(serie, "leer_tir", falso_tir)
+    # La ubicacion se resuelve con el detector sobre imagenes reales; en estas
+    # pruebas las imagenes son negras, asi que se saltea.
+    monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: None)
+    monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: None)
     monkeypatch.setattr(serie, "leer_fecha", falsa_fecha)
     return imagenes
 

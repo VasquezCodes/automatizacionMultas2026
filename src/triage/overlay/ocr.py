@@ -47,6 +47,16 @@ class FechaIlegible(Exception):
 
 
 @dataclass(frozen=True)
+class Ubicacion:
+    """Donde vive el NUMERO del TIR en las imagenes de una camara, en pixeles."""
+
+    y0: int
+    y1: int
+    x0: int
+    x1: int
+
+
+@dataclass(frozen=True)
 class Marca:
     """Un instante del overlay, con decimas."""
 
@@ -87,6 +97,16 @@ INICIO_NUMERO_X = 90 / 2560     # a la izquierda de esto vive la etiqueta `TIR:`
 #     x=125   113: lee 104,  98 ok, 6 mal    poste: 6 de 8   (ya corta digitos)
 BANDA_TIR_Y = (163 / 1440, 222 / 1440)
 VENTANA_TIR_X = (112 / 2560, 240 / 2560)
+
+# Zona donde buscar el renglon del TIR cuando hay que ubicarlo. Generosa a
+# proposito: la posicion del bloque NO es la misma en todas las camaras.
+BUSQUEDA_Y = (0 / 1440, 520 / 1440)
+BUSQUEDA_X = (0 / 2560, 760 / 2560)
+MARGEN_CARACTERES = 0.4   # margen lateral al recortar, en anchos de caracter
+# Espacio extra a la derecha, en caracteres. El TIR crece durante la rafaga —
+# empieza en `0.0` y puede llegar a `88.8`— asi que la ventana tiene que dar lugar
+# a mas digitos de los que tenian los frames con los que se ubico.
+DIGITOS_DE_MAS = 1.5
 ESCALA = 2                      # el modelo pierde el punto decimal a tamano nativo
 
 # Bloque inferior izquierdo: carril, direccion y fecha.
@@ -210,7 +230,7 @@ def _numero(texto: str) -> float | None:
     return float(f"{m.group(1)}.{m.group(2)}") if m else None
 
 
-def leer_tir(imagen: np.ndarray) -> float:
+def leer_tir(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> float:
     """Devuelve el TIR del frame, o levanta `TIRIlegible` si no puede leerlo.
 
     Se saltea el detector de texto y se le da directamente el recorte del número
@@ -237,8 +257,13 @@ def leer_tir(imagen: np.ndarray) -> float:
     evento y las reemplaza por el valor despejado.
     """
     alto, ancho = imagen.shape[:2]
-    y0, y1 = int(alto * BANDA_TIR_Y[0]), int(alto * BANDA_TIR_Y[1])
-    x0, x1 = int(ancho * VENTANA_TIR_X[0]), int(ancho * VENTANA_TIR_X[1])
+    if ubicacion is None:
+        # Sin ubicacion, la ventana por defecto: sirve para las camaras cuyo
+        # overlay arranca arriba de todo, que son la mayoria.
+        y0, y1 = int(alto * BANDA_TIR_Y[0]), int(alto * BANDA_TIR_Y[1])
+        x0, x1 = int(ancho * VENTANA_TIR_X[0]), int(ancho * VENTANA_TIR_X[1])
+    else:
+        y0, y1, x0, x1 = ubicacion.y0, ubicacion.y1, ubicacion.x0, ubicacion.x1
     recorte = imagen[y0:y1, x0:x1]
     if recorte.size == 0:
         raise TIRIlegible("la ventana del TIR quedó vacía")
@@ -269,7 +294,7 @@ FECHA = re.compile(
 )
 
 
-def leer_fecha(imagen: np.ndarray) -> Marca:
+def leer_fecha(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> Marca:
     """Devuelve el instante del frame, con decimas, o levanta `FechaIlegible`.
 
     Es la otra mitad del despeje. Dentro de una rafaga, `timestamp - TIR` vale lo
@@ -281,11 +306,24 @@ def leer_fecha(imagen: np.ndarray) -> Marca:
     Medido sobre las 113 imagenes de referencia: 67 fechas leidas, y en 9 de 10
     eventos la constante resulto unica —hasta 11 frames dando el mismo valor.
     """
-    cajas = _renglon(imagen, BLOQUE_FECHA_Y, BLOQUE_FECHA_X, CENTRO_FECHA_Y)
-    if not cajas:
-        raise FechaIlegible("el OCR no encontro texto en el renglon de la fecha")
-
-    texto = unir(cajas)
+    if ubicacion is not None:
+        # Con la linea ya ubicada se saltea el detector, que cuesta 400 ms por
+        # frame contra 40 del reconocedor solo — el 90% del tiempo de lectura.
+        recorte = imagen[ubicacion.y0:ubicacion.y1, ubicacion.x0:ubicacion.x1]
+        if recorte.size == 0:
+            raise FechaIlegible("la ventana de la fecha quedo vacia")
+        gris = (cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY)
+                if recorte.ndim == 3 else recorte)
+        ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
+                              interpolation=cv2.INTER_CUBIC)
+        resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
+                               use_det=False, use_cls=False, use_rec=True)
+        texto = "".join(r[0] for r in (resultado or []))
+    else:
+        cajas = _renglon(imagen, BLOQUE_FECHA_Y, BLOQUE_FECHA_X, CENTRO_FECHA_Y)
+        if not cajas:
+            raise FechaIlegible("el OCR no encontro texto en el renglon de la fecha")
+        texto = unir(cajas)
     m = FECHA.search(texto.split(":", 1)[-1] if ":" in texto else texto)
     if m is None:
         raise FechaIlegible(f"la linea de fecha no tiene el formato esperado: {texto!r}")
@@ -331,3 +369,116 @@ def leer_fases(imagen: np.ndarray) -> dict[str, int]:
         if m is not None:
             fases[fase] = int(m.group(1))
     return fases
+
+
+# El renglon del TIR, para ubicarlo entre los otros tres del bloque.
+ETIQUETA_TIR = re.compile(r"T\s*[I1l|]\s*R", re.IGNORECASE)
+# El renglon de la fecha, en el bloque inferior.
+ETIQUETA_FECHA = re.compile(r"F\s*e\s*c\s*h", re.IGNORECASE)
+
+
+def ubicar_tir(imagenes: list[np.ndarray]) -> Ubicacion | None:
+    """Encuentra donde esta el numero del TIR en las imagenes de esta camara.
+
+    La posicion del overlay NO es la misma en todas las camaras: medido sobre
+    imagenes reales, en una el bloque arranca en y=37 y en otra en y=137, cien
+    pixeles mas abajo. Una ventana fija lee bien cinco camaras de seis y falla
+    ENTERA en la sexta, que es peor que fallar un poco en todas.
+
+    Aca se usa el detector de texto, que es justo lo que sabe hacer bien: ubicar.
+    Leer el numero se le deja al reconocedor, que es lo que sabe hacer el. Se
+    ubica UNA VEZ por rafaga, con varios frames para no depender de uno solo, asi
+    que el costo del detector se reparte entre todos los frames.
+
+    El borde del numero sale de la geometria del propio renglon: la fuente es
+    monoespaciada, asi que el ancho de la caja dividido por su cantidad de
+    caracteres da los pixeles por caracter, y con eso la posicion del primer y del
+    ultimo digito dentro del texto se traduce a pixeles.
+    """
+    candidatas = []
+    for imagen in imagenes:
+        alto, ancho = imagen.shape[:2]
+        y0, y1 = int(alto * BUSQUEDA_Y[0]), int(alto * BUSQUEDA_Y[1])
+        x0, x1 = int(ancho * BUSQUEDA_X[0]), int(ancho * BUSQUEDA_X[1])
+        for caja in _ocr_bloque(imagen, (y0 / alto, y1 / alto), (x0 / ancho, x1 / ancho)):
+            texto = caja["texto"]
+            if not ETIQUETA_TIR.search(texto):
+                continue
+            digitos = [i for i, c in enumerate(texto) if c.isdigit()]
+            if not digitos:
+                continue
+            ancho_caracter = (caja["x1"] - caja["x"]) / len(texto)
+            candidatas.append((
+                caja["y"],
+                caja["x"] + (digitos[0] - MARGEN_CARACTERES) * ancho_caracter,
+                caja["x"] + (digitos[-1] + 1 + MARGEN_CARACTERES + DIGITOS_DE_MAS)
+                * ancho_caracter,
+                ancho_caracter,
+            ))
+
+    if not candidatas:
+        return None
+
+    # Mediana de cada borde: un frame con la lectura rara no corre la ventana.
+    def mediana(i):
+        v = sorted(c[i] for c in candidatas)
+        return v[len(v) // 2]
+
+    y, izq, der, ancho_caracter = (mediana(i) for i in range(4))
+    # Alto del renglon: algo mas que la altura de los caracteres, para no cortarlos.
+    medio = ancho_caracter * 1.1
+    return Ubicacion(y0=int(y - medio), y1=int(y + medio),
+                     x0=max(0, int(izq)), x1=int(der))
+
+
+def _ubicar(imagenes, patron, busqueda_y, busqueda_x, digitos_de_mas):
+    """Ubica un renglon del overlay buscando su etiqueta con el detector.
+
+    El detector no siempre parte el renglon igual: en el del TIR devuelve etiqueta
+    y numero fusionados (`'TIR: 0.0 seg'`), y en el de la fecha los separa
+    (`'Fecha:'` por un lado y `'2025/03/26'` por otro). Se contemplan los dos: si
+    la caja de la etiqueta trae digitos se usa su geometria de caracteres, y si no
+    se toma la extension de las cajas que caen en el mismo renglon a su derecha.
+    """
+    candidatas = []
+    for imagen in imagenes:
+        cajas = _ocr_bloque(imagen, busqueda_y, busqueda_x)
+        etiquetas = [c for c in cajas if patron.search(c["texto"])]
+        for etiqueta in etiquetas:
+            w = (etiqueta["x1"] - etiqueta["x"]) / max(len(etiqueta["texto"]), 1)
+            digitos = [i for i, c in enumerate(etiqueta["texto"]) if c.isdigit()]
+            if digitos:
+                izq = etiqueta["x"] + (digitos[0] - MARGEN_CARACTERES) * w
+                der = (etiqueta["x"]
+                       + (digitos[-1] + 1 + MARGEN_CARACTERES + digitos_de_mas) * w)
+            else:
+                vecinas = [c for c in cajas
+                           if abs(c["y"] - etiqueta["y"]) < w * 1.2
+                           and c["x"] >= etiqueta["x1"] - w
+                           and any(ch.isdigit() for ch in c["texto"])]
+                if not vecinas:
+                    continue
+                izq = min(c["x"] for c in vecinas) - MARGEN_CARACTERES * w
+                der = max(c["x1"] for c in vecinas) + MARGEN_CARACTERES * w
+            candidatas.append((etiqueta["y"], izq, der, w))
+    if not candidatas:
+        return None
+
+    def mediana(i):
+        v = sorted(c[i] for c in candidatas)
+        return v[len(v) // 2]
+
+    y, izq, der, w = (mediana(i) for i in range(4))
+    medio = w * 1.1
+    return Ubicacion(y0=int(y - medio), y1=int(y + medio),
+                     x0=max(0, int(izq)), x1=int(der))
+
+
+def ubicar_fecha(imagenes: list[np.ndarray]) -> Ubicacion | None:
+    """Donde vive la linea `Fecha:` en las imagenes de esta camara.
+
+    Igual que `ubicar_tir` y por el mismo motivo: la posicion del overlay no es la
+    misma en todas las camaras. Sin espacio extra a la derecha porque el largo de
+    la linea no cambia dentro de una rafaga.
+    """
+    return _ubicar(imagenes, ETIQUETA_FECHA, BLOQUE_FECHA_Y, BLOQUE_FECHA_X, 0.0)

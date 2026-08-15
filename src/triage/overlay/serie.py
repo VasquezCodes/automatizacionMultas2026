@@ -17,11 +17,21 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from triage.overlay.ocr import FechaIlegible, TIRIlegible, leer_fecha, leer_tir
+from triage.overlay.ocr import (
+    FechaIlegible,
+    TIRIlegible,
+    leer_fecha,
+    leer_tir,
+    ubicar_fecha,
+    ubicar_tir,
+)
 
 # El overlay tiene resolución de décimas: una dispersión mayor entre las
 # constantes calculadas no es redondeo, es una lectura equivocada.
 TOLERANCIA = 0.05
+
+# Cuantos frames se miran para ubicar el renglon del TIR de la camara.
+MUESTRAS_PARA_UBICAR = 5
 
 
 class RafagaIlegible(Exception):
@@ -72,13 +82,24 @@ def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
     tir_directo: dict[int, float] = {}
     instantes: dict[int, float] = {}
 
+    # Se ubica el renglon del TIR una vez para toda la rafaga. La posicion del
+    # overlay cambia de camara en camara —hay cien pixeles de diferencia entre
+    # dos camaras medidas— y con ventana fija una de cada seis fallaba entera.
+    # Se muestrea a lo largo de la rafaga, no del principio: el TIR crece, y con
+    # frames del comienzo la ventana quedaria angosta para los valores del final.
+    orden = sorted(imagenes)
+    paso = max(1, len(orden) // MUESTRAS_PARA_UBICAR)
+    muestra = [imagenes[i] for i in orden[::paso]]
+    ubicacion = ubicar_tir(muestra)
+    ubicacion_fecha = ubicar_fecha(muestra)
+
     for indice, imagen in sorted(imagenes.items()):
         try:
-            tir_directo[indice] = leer_tir(imagen)
+            tir_directo[indice] = leer_tir(imagen, ubicacion)
         except TIRIlegible:
             pass
         try:
-            instantes[indice] = leer_fecha(imagen).segundos_del_dia()
+            instantes[indice] = leer_fecha(imagen, ubicacion_fecha).segundos_del_dia()
         except FechaIlegible:
             pass
 
