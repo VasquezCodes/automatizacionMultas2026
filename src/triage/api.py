@@ -44,7 +44,7 @@ class PedidoCalibracion(BaseModel):
     y1: int
     x2: int
     y2: int
-    margen_acta: int = 3
+    margen_acta: int = 2
     margen_video: int = 5
 
 

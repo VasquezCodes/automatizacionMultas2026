@@ -103,16 +103,29 @@ def seleccionar_evidencia(
         )
     foto1, calidad = piso
 
-    foto2 = cruce.c_fin + margen_acta
-    if foto2 > ultimo:
+    # No todos los frames de la ráfaga tienen TIR determinado: quedan huecos. Los
+    # márgenes se cuentan en frames, así que caen en un hueco a menudo, y un frame
+    # sin TIR no sirve para el acta —no se puede afirmar que ahí el semáforo
+    # estuviera en rojo—. Se elige el frame determinado más cercano en la dirección
+    # que corresponda, en vez de rechazar el caso por un hueco.
+    determinados = sorted(tir_por_indice)
+
+    # `foto2` tiene que mostrar al vehículo ya despejado, así que si el frame
+    # buscado no está se toma el siguiente que sí: más tarde sigue sirviendo.
+    objetivo = cruce.c_fin + margen_acta
+    posteriores = [i for i in determinados if i >= objetivo]
+    if not posteriores:
         return ResultadoEvidencia(
             Decision.REVISION,
-            f"la ráfaga termina en el frame {ultimo}, antes de mostrar al vehículo "
-            f"habiendo despejado la intersección (haría falta el frame {foto2})",
+            f"la ráfaga no llega a mostrar al vehículo habiendo despejado la "
+            f"intersección (haría falta el frame {objetivo} o alguno posterior)",
         )
+    foto2 = posteriores[0]
 
     video_desde = r
-    video_hasta = min(foto2 + margen_video, ultimo)
+    # El video, al revés: se corta en el último frame determinado que no pase del
+    # margen, porque estirarlo hasta un hueco no agrega nada verificable.
+    video_hasta = max(i for i in determinados if i <= foto2 + margen_video)
 
     seleccionados = {
         "foto1": foto1,

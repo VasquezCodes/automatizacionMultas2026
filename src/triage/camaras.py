@@ -111,7 +111,7 @@ class ConfigCamara:
     clave: str
     linea: LineaDetencion
     linea_hasta: LineaDetencion | None = None
-    margen_acta: int = 3
+    margen_acta: int = 2
     margen_video: int = 5
 
 
