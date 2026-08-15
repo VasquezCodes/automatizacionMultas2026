@@ -91,11 +91,22 @@ def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
 def ordenar_temporalmente(lecturas: list[LecturaFrame]) -> list[LecturaFrame]:
     """Ordena por tiempo real, no por índice de archivo.
 
-    El TIR solo no alcanza: todos los frames en amarillo valen 0.0 y quedarían
-    empatados justo en el tramo donde `fotoVideoDesde` tiene que elegir el
-    primero. El timestamp los desempata; donde falta, se cae al índice.
+    Ordena por TIR y desempata por timestamp, en ese orden. El TIR es el reloj
+    corrido desde que arrancó el rojo, así que crece con el tiempo y ordena solo
+    todo el tramo rojo. Donde no alcanza es en el amarillo: ahí el contador está
+    clavado en 0.0 y todos los frames empatan, justo donde `fotoVideoDesde` tiene
+    que elegir el primero. El timestamp los separa.
+
+    El orden inverso —timestamp primero— parece equivalente y no lo es: manda al
+    final del listado los frames con TIR leído pero sin fecha, aunque su TIR los
+    ubique claramente al principio. Usar el TIR como clave principal los coloca
+    bien y deja el timestamp para lo único que él resuelve.
     """
     return sorted(
         lecturas,
-        key=lambda l: (l.instante if l.instante is not None else float("inf"), l.indice),
+        key=lambda l: (
+            l.tir,
+            l.instante if l.instante is not None else float("inf"),
+            l.indice,
+        ),
     )

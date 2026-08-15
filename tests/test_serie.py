@@ -111,3 +111,19 @@ def test_desempata_el_tramo_amarillo_por_timestamp():
         LecturaFrame(indice=9, tir=0.0, instante=101.0, recuperado=False),
     ]
     assert [l.indice for l in ordenar_temporalmente(lecturas)] == [5, 9, 2]
+
+
+def test_un_frame_sin_fecha_se_ubica_por_su_tir():
+    """Sin timestamp, el TIR alcanza para ubicarlo: tambien crece con el tiempo.
+
+    Ordenar por timestamp primero mandaba estos frames al final del listado aunque
+    su TIR los pusiera al principio.
+    """
+    from triage.overlay.serie import LecturaFrame
+
+    lecturas = [
+        LecturaFrame(indice=2, tir=65.5, instante=59.5, recuperado=False),
+        LecturaFrame(indice=10, tir=63.5, instante=None, recuperado=False),
+        LecturaFrame(indice=14, tir=64.0, instante=58.0, recuperado=False),
+    ]
+    assert [l.indice for l in ordenar_temporalmente(lecturas)] == [10, 14, 2]
