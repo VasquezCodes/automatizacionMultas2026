@@ -132,3 +132,48 @@ def test_los_recuperados_no_juzgan_el_orden():
 
     lecturas = [_lectura(0, 2.0, 105.0), _lectura(1, 2.5, 100.0, recuperado=True)]
     assert _orden_discrepante(lecturas) is None
+
+
+def test_tir_mayor_que_la_fase_roja_va_a_revision():
+    """El TIR no puede superar la duracion del rojo de esa esquina."""
+    from triage.veredicto import _tir_imposible
+
+    lecturas = [_lectura(0, 2.0, 100.0), _lectura(1, 91.0, 189.0)]
+    problema = _tir_imposible(lecturas, {"rojo": 88})
+    assert problema is not None
+    assert "frame 1" in problema
+
+
+def test_sin_duracion_de_rojo_acordada_no_se_juzga_el_tir():
+    """Si la rafaga no acordo cuanto dura el rojo, la guarda no concluye nada."""
+    from triage.veredicto import _tir_imposible
+
+    assert _tir_imposible([_lectura(0, 91.0, 100.0)], {}) is None
+    assert _tir_imposible([_lectura(0, 91.0, 100.0)], {"amarillo": 3}) is None
+
+
+def test_consenso_de_fases_exige_mayoria_amplia(monkeypatch):
+    """Con lecturas repartidas no se fija ningun valor.
+
+    Es el caso real de una camara donde `88` se lee `68` o `86` en la mitad de los
+    frames: fijar el ganador por mayoria simple daria `68`, y entonces todo TIR
+    entre 68 y 88 seria rechazado como imposible siendo valido.
+    """
+    import numpy as np
+
+    import triage.veredicto as v
+
+    repartidas = iter([{"rojo": 68}, {"rojo": 86}, {"rojo": 88}, {"rojo": 68}])
+    monkeypatch.setattr(v, "leer_fases", lambda img: next(repartidas))
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(4)}
+    assert v.fases_consensuadas(imagenes) == {}
+
+
+def test_consenso_de_fases_acepta_lo_unanime(monkeypatch):
+    import numpy as np
+
+    import triage.veredicto as v
+
+    monkeypatch.setattr(v, "leer_fases", lambda img: {"rojo": 75, "verde": 27})
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(4)}
+    assert v.fases_consensuadas(imagenes) == {"rojo": 75, "verde": 27}

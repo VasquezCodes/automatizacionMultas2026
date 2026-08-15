@@ -256,14 +256,29 @@ equivoca**, y eso se mide. El determinístico se equivocaba 5 veces de 33; el
 probabilístico, 0 de 81. Lo que da la garantía legal no es el algoritmo: es el
 conjunto de referencia, el invariante aritmético y la revisión humana.
 
-### Lo que NO se leyó bien: ROJO / AMARILLO / VERDE
+### ROJO / AMARILLO / VERDE: leerlos sí, confiar en un frame no
 
-Se intentó leer las otras tres líneas del bloque para autoconfigurar cada esquina
-y validar que el TIR no supere la duración del rojo. **No alcanza la calidad.**
-El `AMARILLO` es un dígito solo y es casi ilegible; en una cámara el valor más
-frecuente entre 77 frames fue `1` cuando el real es `3`. Una guarda construida
-sobre eso rechazaría lecturas válidas. No reintentar sin resolver primero la
-lectura de dígitos sueltos.
+Las otras tres líneas del bloque dan las duraciones de fase de la esquina. Sirven
+como cota independiente: **el TIR no puede superar la duración del rojo**.
+
+Cuidado con un error que ya se cometió dos veces en este proyecto: **no aplicar la
+tabla de confusiones letra→dígito en estas líneas**. Ahí la etiqueta es solo letras
+y el valor solo cifras, así que traducir solo puede inventar números — `ROJO` daba
+`0` y `AMARIL` daba `1`, y esas lecturas fantasma llegaron a ser mayoría y a hacer
+concluir que las líneas eran ilegibles cuando el OCR las leía perfecto.
+
+Frame a frame **no son confiables**: en Berazategui el `88` del rojo sale `68` o
+`86` en la mitad de los frames. En Florencio Varela, en cambio, las ráfagas leen
+`75 / 3 / 27` de forma unánime. Así que hay que **votar sobre la ráfaga y exigir
+mayoría amplia** (60%). Con mayoría simple, Berazategui habría fijado `68` y
+entonces todo TIR entre 68 y 88 sería rechazado como imposible siendo válido.
+
+Con esa regla, sobre los 14 eventos de referencia: las ráfagas ruidosas se
+abstienen, las unánimes fijan el valor correcto y **no hay un solo rechazo falso**.
+
+El `AMARILLO` y el `VERDE` siguen siendo poco fiables incluso votados (aparecen
+`amarillo: 69`, `verde: 7`). Hoy solo se usa el rojo. No usar los otros dos para
+autoconfigurar una cámara sin volver a medirlos.
 
 ## Orden de construcción
 

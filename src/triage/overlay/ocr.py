@@ -108,8 +108,12 @@ def motor():
     return _motor
 
 
-def _renglon(imagen: np.ndarray, bloque_y, bloque_x, centro_y) -> list[dict]:
-    """Corre el OCR sobre un bloque y devuelve las cajas de uno de sus renglones."""
+def _ocr_bloque(imagen: np.ndarray, bloque_y, bloque_x) -> list[dict]:
+    """Corre el OCR una vez sobre un bloque y devuelve TODAS sus cajas.
+
+    Separado del filtrado por renglon a proposito: el bloque superior tiene cuatro
+    lineas y correr el modelo una vez por linea costaria cuatro veces lo mismo.
+    """
     alto, ancho = imagen.shape[:2]
     y0, y1 = int(alto * bloque_y[0]), int(alto * bloque_y[1])
     x0, x1 = int(ancho * bloque_x[0]), int(ancho * bloque_x[1])
@@ -126,15 +130,29 @@ def _renglon(imagen: np.ndarray, bloque_y, bloque_x, centro_y) -> list[dict]:
                           interpolation=cv2.INTER_CUBIC)
 
     resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR))
+    return [
+        {
+            "x": min(p[0] for p in caja) / ESCALA + x0,
+            "x1": max(p[0] for p in caja) / ESCALA + x0,
+            "y": sum(p[1] for p in caja) / 4 / ESCALA + y0,
+            "texto": texto,
+            "conf": float(confianza),
+        }
+        for caja, texto, confianza in resultado or []
+    ]
+
+
+def _del_renglon(cajas: list[dict], alto: int, centro_y: float) -> list[dict]:
+    """Las cajas que caen a la altura de un renglon, de izquierda a derecha."""
     centro, tolerancia = alto * centro_y, alto * TOLERANCIA_Y
-    cajas = []
-    for caja, texto, confianza in resultado or []:
-        y = sum(p[1] for p in caja) / 4 / ESCALA + y0
-        if abs(y - centro) < tolerancia:
-            cajas.append({"x": min(p[0] for p in caja) / ESCALA + x0,
-                          "x1": max(p[0] for p in caja) / ESCALA + x0,
-                          "texto": texto, "conf": float(confianza)})
-    return sorted(cajas, key=lambda c: c["x"])
+    return sorted((c for c in cajas if abs(c["y"] - centro) < tolerancia),
+                  key=lambda c: c["x"])
+
+
+def _renglon(imagen: np.ndarray, bloque_y, bloque_x, centro_y) -> list[dict]:
+    """Corre el OCR sobre un bloque y devuelve las cajas de uno de sus renglones."""
+    return _del_renglon(_ocr_bloque(imagen, bloque_y, bloque_x),
+                        imagen.shape[0], centro_y)
 
 
 def _cajas_del_renglon(imagen: np.ndarray) -> list[dict]:
@@ -245,3 +263,37 @@ def leer_fecha(imagen: np.ndarray) -> Marca:
 
     return Marca(anio=anio, mes=mes, dia=dia, hora=hora, minuto=minuto,
                  segundo=segundo + decima / 10)
+
+
+# Centros verticales de las tres primeras lineas del bloque superior.
+CENTROS_FASE = {"rojo": 37.5 / 1440, "amarillo": 87 / 1440, "verde": 137 / 1440}
+
+# Un entero de hasta tres cifras, no seguido de otra. Se busca sobre el texto SIN
+# traducir letras a digitos: en estas lineas la etiqueta es solo letras y el valor
+# solo cifras, asi que cualquier traduccion solo puede inventar numeros. Con la
+# tabla de confusiones puesta, `ROJO` daba `0` y `AMARIL` daba `1`, y esas lecturas
+# fantasma llegaron a ser mayoria en varios eventos.
+DURACION = re.compile(r"(\d{1,3})(?!\d)")
+
+
+def leer_fases(imagen: np.ndarray) -> dict[str, int]:
+    """Duraciones de rojo, amarillo y verde: las constantes de la esquina.
+
+    Devuelve solo las que se pudieron leer, en segundos. No levanta: la ausencia de
+    una fase es normal y el llamador decide.
+
+    Se leen de una sola pasada de OCR junto con el TIR. Sirven para autoconfigurar
+    la camara y, sobre todo, como cota: el TIR no puede superar la duracion del
+    rojo. Pero NO son confiables frame a frame —medido sobre las imagenes de
+    referencia, `88` se lee `68` o `86` en la mitad de los frames de una camara—,
+    asi que hay que votarlas sobre la rafaga y exigir acuerdo amplio. Ver
+    `veredicto.fases_consensuadas`.
+    """
+    cajas = _ocr_bloque(imagen, BLOQUE_Y, BLOQUE_X)
+    alto = imagen.shape[0]
+    fases: dict[str, int] = {}
+    for fase, centro in CENTROS_FASE.items():
+        m = DURACION.search(unir(_del_renglon(cajas, alto, centro)))
+        if m is not None:
+            fases[fase] = int(m.group(1))
+    return fases

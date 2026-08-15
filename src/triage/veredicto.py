@@ -3,6 +3,8 @@
 Regla global: TODO error termina en REVISION. Nunca en un veredicto por defecto.
 """
 
+from collections import Counter, defaultdict
+
 import cv2
 import httpx
 import numpy as np
@@ -13,6 +15,7 @@ from triage.cruce import CruceMarginal, analizar_cruce
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.evidencia import seleccionar_evidencia
+from triage.overlay.ocr import leer_fases
 from triage.overlay.serie import (
     LecturaFrame,
     RafagaIlegible,
@@ -26,6 +29,11 @@ from triage.vehiculos import detectar_trazas
 # Tolerancia de la guarda de coherencia, en segundos. El overlay tiene resolución
 # de décimas, así que una diferencia mayor no es redondeo: es una lectura mala.
 TOLERANCIA_COHERENCIA = 0.05
+
+# Cuanto tiene que juntar el valor ganador para que la duracion de una fase se
+# de por buena, y sobre cuantos frames se vota. Ver `fases_consensuadas`.
+UMBRAL_CONSENSO_FASES = 0.6
+FRAMES_PARA_FASES = 6
 
 
 class Formulario(BaseModel):
@@ -118,6 +126,54 @@ def _orden_discrepante(lecturas: list[LecturaFrame]) -> str | None:
     )
 
 
+def fases_consensuadas(imagenes: dict[int, np.ndarray]) -> dict[str, int]:
+    """Duraciones de fase sobre las que la ráfaga está ampliamente de acuerdo.
+
+    Son constantes de la esquina, así que todos los frames deberían dar el mismo
+    valor. No lo dan: medido sobre las imágenes de referencia, en una cámara el
+    `88` del rojo se lee `68` o `86` en la mitad de los frames. Por eso se vota, y
+    por eso el valor ganador tiene que juntar una mayoría amplia — con mayoría
+    simple, esa cámara habría fijado `68` y toda lectura de TIR entre 68 y 88
+    habría sido rechazada como imposible siendo válida.
+
+    Con el umbral en 60%, sobre las imágenes de referencia las tres ráfagas
+    ruidosas se abstienen y las que leen unánime fijan el valor correcto.
+
+    Se muestrean unos pocos frames: es una constante de la esquina, no hace falta
+    leerla en todos, y cada frame cuesta una pasada de OCR.
+    """
+    votos: dict[str, Counter] = defaultdict(Counter)
+    for indice in sorted(imagenes)[:FRAMES_PARA_FASES]:
+        for fase, segundos in leer_fases(imagenes[indice]).items():
+            votos[fase][segundos] += 1
+
+    acordadas: dict[str, int] = {}
+    for fase, cuenta in votos.items():
+        valor, apoyo = cuenta.most_common(1)[0]
+        if apoyo >= UMBRAL_CONSENSO_FASES * sum(cuenta.values()):
+            acordadas[fase] = valor
+    return acordadas
+
+
+def _tir_imposible(lecturas: list[LecturaFrame], fases: dict[str, int]) -> str | None:
+    """El TIR no puede superar la duración de la fase roja de esa esquina.
+
+    Tercera verificación independiente del overlay, después del invariante
+    `timestamp − TIR` y del cruce de órdenes. Solo se aplica cuando la ráfaga
+    acordó una duración de rojo; si no la acordó, no se concluye nada.
+    """
+    rojo = fases.get("rojo")
+    if rojo is None:
+        return None
+    excedidos = [f"frame {l.indice} (TIR {l.tir})" for l in lecturas if l.tir > rojo]
+    if not excedidos:
+        return None
+    return (
+        f"el TIR supera la duración de la fase roja de esta esquina ({rojo}s) en: "
+        + ", ".join(excedidos)
+    )
+
+
 def analizar_rafaga(
     urls: list[str],
     repo_camaras: RepositorioCamaras,
@@ -160,7 +216,12 @@ def analizar_rafaga(
     except RafagaIlegible as e:
         return _revision(str(e))
 
-    for guarda in (_incoherencia(lecturas), _orden_discrepante(lecturas)):
+    fases = fases_consensuadas(imagenes)
+    for guarda in (
+        _incoherencia(lecturas),
+        _orden_discrepante(lecturas),
+        _tir_imposible(lecturas, fases),
+    ):
         if guarda is not None:
             return _revision(guarda)
 
