@@ -54,76 +54,81 @@ def test_error_de_descarga_va_a_revision(tmp_path):
     assert "sas" in v.motivo.lower() or "venc" in v.motivo.lower()
 
 
-def test_incoherencia_entre_timestamp_y_tir_va_a_revision():
-    """La diferencia timestamp - TIR es una constante del evento: si varía, hay error."""
-    import numpy as np
+def _lectura(indice, tir, instante, recuperado=False):
+    from triage.overlay.serie import LecturaFrame
 
-    from triage.dominio import Frame
+    return LecturaFrame(indice=indice, tir=tir, instante=instante, recuperado=recuperado)
+
+
+def test_incoherencia_entre_timestamp_y_tir_va_a_revision():
+    """La diferencia timestamp - TIR es una constante del evento: si varia, hay error."""
     from triage.veredicto import _incoherencia
 
-    frames = [Frame(indice=0, tir=2.0), Frame(indice=1, tir=2.5)]
-    imagenes = {0: np.zeros((4, 4), np.uint8), 1: np.zeros((4, 4), np.uint8)}
-
-    class MarcaFalsa:
-        def __init__(self, s):
-            self.s = s
-
-        def segundos_del_dia(self):
-            return self.s
-
-    import triage.veredicto as v
-
-    original = v.leer_fecha
-    # frame 0 -> 5.0 - 2.0 = 3.0 ; frame 1 -> 6.0 - 2.5 = 3.5  → incoherente
-    valores = iter([MarcaFalsa(5.0), MarcaFalsa(6.0)])
-    v.leer_fecha = lambda img: next(valores)
-    try:
-        assert "desfasaje" in _incoherencia(frames, imagenes)
-    finally:
-        v.leer_fecha = original
+    # frame 0 -> 5.0 - 2.0 = 3.0 ; frame 1 -> 6.0 - 2.5 = 3.5  -> incoherente
+    lecturas = [_lectura(0, 2.0, 5.0), _lectura(1, 2.5, 6.0)]
+    assert "desfasaje" in _incoherencia(lecturas)
 
 
 def test_coherencia_correcta_no_bloquea():
-    import numpy as np
+    from triage.veredicto import _incoherencia
 
-    from triage.dominio import Frame
-    import triage.veredicto as v
-
-    frames = [Frame(indice=0, tir=2.0), Frame(indice=1, tir=2.5)]
-    imagenes = {0: np.zeros((4, 4), np.uint8), 1: np.zeros((4, 4), np.uint8)}
-
-    class MarcaFalsa:
-        def __init__(self, s):
-            self.s = s
-
-        def segundos_del_dia(self):
-            return self.s
-
-    original = v.leer_fecha
-    valores = iter([MarcaFalsa(5.0), MarcaFalsa(5.5)])   # diferencia constante 3.0
-    v.leer_fecha = lambda img: next(valores)
-    try:
-        assert v._incoherencia(frames, imagenes) is None
-    finally:
-        v.leer_fecha = original
+    lecturas = [_lectura(0, 2.0, 5.0), _lectura(1, 2.5, 5.5)]   # constante 3.0
+    assert _incoherencia(lecturas) is None
 
 
 def test_sin_fechas_legibles_la_guarda_calla():
-    import numpy as np
+    """Sin al menos dos frames con timestamp propio, la guarda no concluye nada."""
+    from triage.veredicto import _incoherencia
 
-    from triage.dominio import Frame
-    import triage.veredicto as v
-    from triage.overlay.ocr import FechaIlegible
+    lecturas = [_lectura(0, 2.0, None), _lectura(1, 2.5, None)]
+    assert _incoherencia(lecturas) is None
 
-    frames = [Frame(indice=0, tir=2.0), Frame(indice=1, tir=2.5)]
-    imagenes = {0: np.zeros((4, 4), np.uint8), 1: np.zeros((4, 4), np.uint8)}
 
-    def falla(img):
-        raise FechaIlegible("ilegible")
+def test_los_recuperados_no_cuentan_para_la_guarda():
+    """En un frame recuperado el TIR se despejo de la constante: la cumple por
+    construccion y no aporta evidencia de coherencia."""
+    from triage.veredicto import _incoherencia
 
-    original = v.leer_fecha
-    v.leer_fecha = falla
-    try:
-        assert v._incoherencia(frames, imagenes) is None
-    finally:
-        v.leer_fecha = original
+    # El unico frame con lectura propia es el 0; el 1 tiene un desfasaje distinto
+    # pero fue recuperado, asi que no deberia disparar la guarda.
+    lecturas = [_lectura(0, 2.0, 5.0), _lectura(1, 9.9, 99.0, recuperado=True)]
+    assert _incoherencia(lecturas) is None
+
+
+def test_orden_por_indice_y_por_timestamp_deben_coincidir():
+    """Dos fuentes independientes del mismo orden: si discrepan, la rafaga es dudosa.
+
+    El indice de rafaga viene en la URL y el timestamp en el overlay. Cruzarlos
+    detecta lo que ninguna de las dos detecta sola: frames de eventos distintos
+    mezclados en una misma rafaga.
+    """
+    from triage.veredicto import _orden_discrepante
+
+    # El frame 1 es posterior por indice pero anterior por reloj.
+    lecturas = [_lectura(0, 2.0, 105.0), _lectura(1, 2.5, 100.0)]
+    problema = _orden_discrepante(lecturas)
+    assert problema is not None
+    assert "timestamp" in problema
+
+
+def test_orden_coincidente_no_bloquea():
+    from triage.veredicto import _orden_discrepante
+
+    lecturas = [_lectura(0, 2.0, 100.0), _lectura(1, 2.5, 100.5)]
+    assert _orden_discrepante(lecturas) is None
+
+
+def test_sin_timestamps_no_se_juzga_el_orden():
+    """La guarda solo habla cuando tiene dos frames con timestamp propio."""
+    from triage.veredicto import _orden_discrepante
+
+    assert _orden_discrepante([_lectura(0, 2.0, None), _lectura(1, 2.5, None)]) is None
+    assert _orden_discrepante([_lectura(0, 2.0, 100.0)]) is None
+
+
+def test_los_recuperados_no_juzgan_el_orden():
+    """Su instante salio de la constante: seguirian el orden por construccion."""
+    from triage.veredicto import _orden_discrepante
+
+    lecturas = [_lectura(0, 2.0, 105.0), _lectura(1, 2.5, 100.0, recuperado=True)]
+    assert _orden_discrepante(lecturas) is None

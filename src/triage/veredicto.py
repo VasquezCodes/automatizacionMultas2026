@@ -13,14 +13,19 @@ from triage.cruce import CruceMarginal, analizar_cruce
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.evidencia import seleccionar_evidencia
-from triage.overlay.ocr import FechaIlegible, TIRIlegible, leer_fecha, leer_tir
+from triage.overlay.serie import (
+    LecturaFrame,
+    RafagaIlegible,
+    leer_rafaga,
+    ordenar_temporalmente,
+)
+from triage.patente import leer_patente
+from triage.rafaga import es_multicarril, parsear_rafaga
+from triage.vehiculos import detectar_trazas
 
 # Tolerancia de la guarda de coherencia, en segundos. El overlay tiene resolución
 # de décimas, así que una diferencia mayor no es redondeo: es una lectura mala.
 TOLERANCIA_COHERENCIA = 0.05
-from triage.patente import leer_patente
-from triage.rafaga import es_multicarril, parsear_rafaga
-from triage.vehiculos import detectar_trazas
 
 
 class Formulario(BaseModel):
@@ -50,34 +55,66 @@ def _revision(motivo: str) -> Veredicto:
     return Veredicto(decision=Decision.REVISION, motivo=motivo)
 
 
-def _incoherencia(frames: list[Frame], imagenes: dict[int, np.ndarray]) -> str | None:
+def _incoherencia(lecturas: list[LecturaFrame]) -> str | None:
     """Verifica que `timestamp - TIR` sea constante a lo largo de la ráfaga.
 
-    Los dos valores miden el mismo reloj desde orígenes distintos, así que su
-    diferencia es una constante del evento. Si varía, alguno de los dos lectores
-    se equivocó y el caso no es confiable.
+    Los dos valores miden el mismo reloj desde orígenes distintos y el rojo arrancó
+    una sola vez, así que su diferencia es una constante del evento. Si varía,
+    alguno de los dos lectores se equivocó y el caso no es confiable. Medido sobre
+    las imágenes de referencia, 9 de 10 eventos dan una constante única, con hasta
+    11 frames coincidiendo.
 
-    Es una guarda, no un requisito: si la línea de fecha no se puede leer en al
-    menos dos frames, no se concluye nada. Solo habla cuando tiene evidencia.
+    Solo cuentan los frames con AMBAS lecturas propias: en los recuperados el TIR
+    se despejó justamente de esta constante, así que la cumplirían por
+    construcción y no aportan evidencia.
+
+    Es una guarda, no un requisito: con menos de dos frames comparables no se
+    concluye nada. Solo habla cuando tiene con qué.
     """
-    tir = {f.indice: f.tir for f in frames}
-    diferencias: dict[int, float] = {}
-    for indice, imagen in imagenes.items():
-        try:
-            marca = leer_fecha(imagen)
-        except FechaIlegible:
-            continue
-        diferencias[indice] = marca.segundos_del_dia() - tir[indice]
-
+    diferencias = [
+        l.instante - l.tir
+        for l in lecturas
+        if l.instante is not None and not l.recuperado
+    ]
     if len(diferencias) < 2:
         return None
 
-    spread = max(diferencias.values()) - min(diferencias.values())
+    spread = max(diferencias) - min(diferencias)
     if spread <= TOLERANCIA_COHERENCIA:
         return None
     return (
         f"el desfasaje entre el timestamp y el TIR varía {spread:.1f}s a lo largo de "
         f"la ráfaga cuando debería ser constante: alguna lectura del overlay es incorrecta"
+    )
+
+
+def _orden_discrepante(lecturas: list[LecturaFrame]) -> str | None:
+    """El índice de la URL y el timestamp del overlay tienen que dar el mismo orden.
+
+    El índice de ráfaga viene en la URL de descarga y es la autoridad sobre qué
+    frames forman el evento. El timestamp es una segunda fuente independiente del
+    mismo orden, así que compararlos sale gratis y detecta lo que ninguna de las
+    dos detecta sola: una ráfaga que mezcla frames de eventos distintos.
+
+    Importa porque toda la selección de evidencia razona sobre índices —`foto2` es
+    `c_fin + margen`, `fotoVideoHasta` es `foto2 + margen`— y eso solo es correcto
+    si avanzar un índice significa avanzar en el tiempo.
+
+    Solo se comparan los frames con timestamp propio; los recuperados salieron de
+    la constante y seguirían el orden por construcción.
+    """
+    fechados = [l for l in lecturas if l.instante is not None and not l.recuperado]
+    if len(fechados) < 2:
+        return None
+
+    por_indice = [l.indice for l in sorted(fechados, key=lambda l: l.indice)]
+    por_tiempo = [l.indice for l in sorted(fechados, key=lambda l: l.instante)]
+    if por_indice == por_tiempo:
+        return None
+    return (
+        f"el orden de los frames por índice de ráfaga ({por_indice}) no coincide con "
+        f"el orden por timestamp del overlay ({por_tiempo}): la ráfaga podría mezclar "
+        f"frames de eventos distintos"
     )
 
 
@@ -113,17 +150,21 @@ def analizar_rafaga(
     if any(img is None for img in imagenes.values()):
         return _revision("algún frame no se pudo decodificar")
 
+    # Por ráfaga, no frame por frame. El lector determina el TIR del 71% de los
+    # frames; exigir que se lean TODOS mandaría a revisión el 97% de las ráfagas de
+    # diez frames. `leer_rafaga` despeja los que faltan desde su timestamp, y
+    # `ordenar_temporalmente` los pone en orden real: en el tramo amarillo todos
+    # valen TIR 0.0 y solo el timestamp los distingue.
     try:
-        frames = [
-            Frame(indice=i, tir=leer_tir(imagenes[i]))
-            for i in sorted(imagenes)
-        ]
-    except TIRIlegible as e:
-        return _revision(f"TIR ilegible: {e}")
+        lecturas = ordenar_temporalmente(leer_rafaga(imagenes))
+    except RafagaIlegible as e:
+        return _revision(str(e))
 
-    problema = _incoherencia(frames, imagenes)
-    if problema is not None:
-        return _revision(problema)
+    for guarda in (_incoherencia(lecturas), _orden_discrepante(lecturas)):
+        if guarda is not None:
+            return _revision(guarda)
+
+    frames = [Frame(indice=l.indice, tir=l.tir) for l in lecturas]
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
     try:
@@ -150,6 +191,13 @@ def analizar_rafaga(
         return veredicto
 
     tir_por_indice = {f.indice: f.tir for f in frames}
+    # El veredicto se apoya en el TIR del frame donde el frente cruzó la línea. Si
+    # ese frame quedó sin TIR determinado, no hay con qué afirmar que cruzó en rojo.
+    if cruce.c_inicio not in tir_por_indice:
+        return _revision(
+            f"no se pudo determinar el TIR del frame donde el vehículo cruzó la "
+            f"línea (frame {cruce.c_inicio})"
+        )
     ev = resultado.evidencia
 
     with httpx.Client() as client:
