@@ -4,8 +4,16 @@ import os
 from pathlib import Path
 
 import uvicorn
+from dotenv import load_dotenv
 
 from triage.api import crear_app
+
+# Los secretos viven en `.env`, que esta en .gitignore. `load_dotenv` lo busca en
+# el directorio actual y sus padres, asi que el servicio arranca igual desde la
+# raiz del repo o desde otro lado. No pisa lo que ya este en el entorno: una
+# variable exportada a mano gana sobre el archivo, que es lo que se quiere en
+# produccion.
+load_dotenv()
 
 app = crear_app(
     directorio_datos=Path(os.environ.get("TRIAGE_DATOS", "datos")),

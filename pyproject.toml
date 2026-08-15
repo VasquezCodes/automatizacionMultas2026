@@ -16,6 +16,7 @@ dependencies = [
     # GPU DirectX 12 —AMD incluida— y no solo sobre NVIDIA como CUDA. Reemplaza al
     # build de CPU: los dos proveen el modulo `onnxruntime` y no pueden convivir.
     "onnxruntime-directml>=1.24; sys_platform == 'win32'",
+    "python-dotenv>=1.2.2",
 ]
 
 [project.optional-dependencies]
