@@ -55,10 +55,27 @@ def analizar_cruce(
     """Devuelve el cruce y la visibilidad del infractor, o None si nadie cruzó."""
     ancho, alto = tamano
 
+    # Para ser candidato hay que cruzar con las RUEDAS, no solo con el "frente".
+    #
+    # El "frente" es el borde superior de la caja, y eso no es el frente del
+    # vehiculo sobre el asfalto sino su TECHO proyectado en la imagen. Cuanto mas
+    # cerca de la camara, mas alto se ve el techo y mas se adelanta la estimacion:
+    # medido sobre un caso real, un auto DETENIDO antes de la linea tenia el
+    # "frente" 15 px pasado mientras sus ruedas seguian a 400 px de distancia. Sin
+    # esta condicion ese auto contaba como que cruzo, y en una rafaga sin otro
+    # vehiculo por delante habria terminado en una multa a un auto detenido.
+    #
+    # El punto inferior de la caja SI esta sobre el asfalto, igual que la linea, y
+    # ahi la comparacion es geometricamente valida. Mide la parte trasera, asi que
+    # llega tarde —el vehiculo cruzo antes de que sus ruedas traseras pasen— y por
+    # eso se usa solo para DECIDIR SI cruzo. El momento del cruce sigue saliendo
+    # del frente, que es la estimacion mas temprana y por lo tanto la que favorece
+    # al conductor en la pregunta de si el rojo ya habia arrancado.
     candidatas = [
         (t, c)
         for t in trazas
         if (c := _primer_frame_cruzando(t, linea, "frente")) is not None
+        and _primer_frame_cruzando(t, linea, "centro_inferior") is not None
     ]
     if not candidatas:
         return None
