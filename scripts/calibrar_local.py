@@ -171,7 +171,7 @@ def main() -> int:
                     help="guarda sin navegador: 4 numeros (una linea) u 8 (las dos)")
     ap.add_argument("--clave", help="clave de camara; por defecto sale de metadata.json")
     ap.add_argument("--datos", default="datos")
-    ap.add_argument("--margen-acta", type=int, default=2)
+    ap.add_argument("--margen-acta", type=int, default=0)
     ap.add_argument("--margen-video", type=int, default=5)
     args = ap.parse_args()
 

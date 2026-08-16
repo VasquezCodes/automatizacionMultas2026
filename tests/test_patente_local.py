@@ -19,6 +19,8 @@ caja tiene que tener forma de chapa, y hace falta que varios frames coincidan.
 from triage.patente import formato_valido
 from triage.patente_local import (
     de_este_vehiculo,
+    resolver,
+    tiene_ambiguos,
     Ventana,
     candidato,
     es_chapa,
@@ -204,3 +206,80 @@ def test_el_margen_es_proporcional_a_la_chapa_y_no_al_vehiculo():
     ancho_chapa = chapa.x2 - chapa.x1
     assert (v.x2 - v.x1) < 3 * ancho_chapa, "el recorte se comio medio vehiculo"
     assert v.x1 < chapa.x1 and v.x2 > chapa.x2, "tiene que dar algo de margen"
+
+
+def test_las_letras_que_el_formato_no_puede_desempatar():
+    """`D`, `O` y `Q` son las tres letras: el formato no distingue entre ellas.
+
+    La correccion por posicion resuelve las confusiones letra-contra-digito
+    —`AG202F0` se arregla solo porque ahi va una letra— pero se queda sin
+    informacion cuando la duda es entre dos letras. Ahi hace falta una segunda
+    lectura.
+
+    Caso medido: PlateRecognizer devolvio `AG202FD` sobre el recorte de la chapa y
+    `AG202FO` sobre el vehiculo entero. Un caracter, y es el que va al acta.
+    """
+    assert tiene_ambiguos("AG202FD") is True
+    assert tiene_ambiguos("AG202FO") is True
+    assert tiene_ambiguos("JCH588") is False
+    assert tiene_ambiguos("PBU789") is False
+
+
+def test_una_lectura_sin_ambiguedad_no_necesita_confirmacion():
+    """Cuesta una llamada a la API por caso, no dos: se confirma solo lo dudoso."""
+    r = resolver(principal="AA901PA", segunda=None, score=0.99)
+    assert r.texto == "AA901PA"
+
+
+def test_una_lectura_ambigua_confirmada_por_la_segunda_se_acepta():
+    r = resolver(principal="AG202FO", segunda="AG202FO", score=0.99)
+    assert r.texto == "AG202FO"
+    assert r.apoyo == 2
+
+
+def test_una_lectura_ambigua_que_discrepa_va_a_revision():
+    """Dos lecturas distintas del mismo objeto: no hay con que elegir.
+
+    Cargar la de mayor confianza seria inventar un criterio; la salida correcta es
+    que lo mire una persona.
+    """
+    assert resolver(principal="AG202FD", segunda="AG202FO", score=0.99).texto is None
+    assert resolver(principal="AG202FD", segunda=None, score=0.99).texto is None
+
+
+def test_sin_lectura_principal_no_hay_patente():
+    assert resolver(principal=None, segunda="AG202FO", score=0.99).texto is None
+
+
+def test_una_lectura_con_formato_invalido_se_descarta():
+    """`DS42` es una lectura real de la API, con 0.69 de score y cuatro caracteres.
+
+    El score no alcanza como filtro: lo que valida es el formato.
+    """
+    assert resolver(principal="DS42", segunda=None, score=0.99).texto is None
+
+
+def test_una_lectura_apenas_por_debajo_del_objetivo_igual_se_carga():
+    """Perder una patente correcta es peor que cargarla marcada.
+
+    `AA297EN` salio con 0.83 y era correcta; los otros cuatro frames que se
+    probaron no dieron nada. El objetivo de 0.90 sirve para seguir buscando, no
+    para descartar lo unico que se consiguio.
+    """
+    assert resolver(principal="AA297EN", segunda=None, score=0.83).texto == "AA297EN"
+
+
+def test_una_lectura_de_score_muy_bajo_no_se_carga():
+    """Debajo del piso duro no hay lectura que valga, aunque el formato cierre."""
+    assert resolver(principal="IE842NH", segunda=None, score=0.55).texto is None
+
+
+def test_el_score_alto_no_alcanza_si_la_lectura_es_ambigua():
+    """Las dos reglas son independientes y se exigen las dos.
+
+    Un score de 0.99 sobre una lectura con `D`, `O` o `Q` sigue necesitando la
+    segunda opinion: la API puede estar muy segura de una letra que se parece a
+    otra.
+    """
+    assert resolver(principal="AG202FD", segunda=None, score=0.99).texto is None
+    assert resolver(principal="AG202FD", segunda="AG202FD", score=0.99).texto == "AG202FD"

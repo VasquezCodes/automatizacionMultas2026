@@ -1,0 +1,321 @@
+"""Ubicar la chapa patente del vehículo infractor y recortarla.
+
+POR QUÉ HAY QUE UBICARLA ANTES DE LEERLA
+
+Medido sobre los 27 infractores del dataset del 14/08, mandando el recorte del
+VEHÍCULO a leer: el lector local acertó en 19, PlateRecognizer en 14, y
+coincidieron entre sí en 5. Peor que la cobertura fue el modo de falla: en una
+ráfaga PlateRecognizer devolvió `KGY604` con 0.99 de confianza mientras el otro
+lector decía `GOS421`. No estaba leyendo mal una patente: estaba leyendo la de
+otro auto. La caja de un vehículo contiene pedazos de sus vecinos.
+
+Recortando la chapa antes, ese error no puede ocurrir por construcción.
+
+CÓMO SE UBICA
+
+Un detector de patentes —hoy el workflow de Roboflow— sobre el FRAME COMPLETO, y
+después se reparten las chapas entre los vehículos por contención.
+
+Es al revés de recortar el vehículo y buscar adentro, y es mejor por dos razones:
+la chapa se asigna según a qué caja pertenece, no según dónde cae dentro de un
+recorte —lo segundo obligaba a una banda horizontal que descartaba chapas
+legítimas—, y una sola llamada devuelve las chapas de todos los vehículos.
+
+Las cajas de vehículos se superponen, así que una chapa cae dentro de varias. La
+desempata la altura: en el frame 13 de la ráfaga 000019, la chapa de la ambulancia
+estaba al 89% de la altura de su caja y al 5% de la del auto de adelante. Una
+chapa no está en el techo.
+
+Hay que excluir el overlay, que para un detector de patentes ES una patente. No es
+una hipótesis: en el panel de PlateRecognizer se vieron las imágenes que le
+estábamos mandando, y decían `Varela` y `lorencio Varel`.
+
+UNA SOLA UBICACIÓN SIRVE PARA TODA LA RÁFAGA
+
+La chapa está en un lugar aproximadamente fijo respecto del vehículo, así que la
+ventana relativa que sale de un acierto se recorta igual en los demás frames. Por
+eso alcanza con localizar en unos pocos y no hay que pagar una llamada por frame.
+"""
+
+import base64
+import os
+from dataclasses import dataclass
+
+import cv2
+import httpx
+
+from triage.patente_local import (
+    ALTO_MAXIMO_REL,
+    ALTO_MINIMO_REL,
+    Ventana,
+    candidato,
+    ventana_propagada,
+)
+
+# La búsqueda arranca por la caja más grande —más píxeles sobre la chapa— pero NO
+# se rinde ahí. Los frames más cercanos son a menudo los peores: el vehículo está
+# tan encima que la cámara le mira el techo y la chapa no se ve.
+#
+# Medido en la ráfaga 000001: en los tres frames de caja más grande el detector no
+# encuentra ninguna chapa dentro del vehículo, y aparece recién en el cuarto, el
+# quinto y el sexto, con 0.69, 0.55 y 0.58. Probar solo tres perdía el caso entero.
+#
+# Se corta al juntar dos observaciones, que es lo que la propagación necesita para
+# promediar una ventana, o al agotar el tope.
+OBSERVACIONES_SUFICIENTES = 2
+FRAMES_A_PROBAR = 8
+
+CLASE = "License_Plate"
+
+# Zonas del cuadro donde vive el overlay quemado en el pixel, en fracciones de la
+# imagen. Salen de las mismas constantes con que `overlay/ocr.py` lo lee: el
+# bloque de fases arriba a la izquierda y el de direccion y fecha abajo.
+#
+# Hay que excluirlas porque para un detector de patentes ese texto ES una patente:
+# letras claras con contorno oscuro en un rectangulo alargado. Cuando la caja del
+# vehiculo llega al borde del cuadro se come el overlay y el detector lo devuelve
+# con buena confianza. Se vio en el panel de PlateRecognizer: las imagenes que le
+# estabamos mandando decian `Varela` y `lorencio Varel`.
+#
+# Son rectangulos y no franjas de altura completa a proposito: el bloque de fecha
+# llega hasta la mitad del ancho, y un vehiculo cercano abajo a la derecha tiene la
+# chapa a esa misma altura. Excluir la franja entera lo perderia.
+ZONAS_OVERLAY = (
+    ((0.0, 0.219), (0.0, 0.160)),      # fases y TIR, arriba a la izquierda
+    ((0.0, 0.508), (0.855, 1.0)),      # carril, direccion y fecha, abajo
+)
+
+
+def en_overlay(cx: float, cy: float, ancho: int, alto: int) -> bool:
+    """Si un punto del frame cae sobre el texto quemado del overlay."""
+    if ancho <= 0 or alto <= 0:
+        return False
+    x, y = cx / ancho, cy / alto
+    return any(
+        x0 <= x <= x1 and y0 <= y <= y1
+        for (x0, x1), (y0, y1) in ZONAS_OVERLAY
+    )
+
+
+@dataclass(frozen=True)
+class Ubicacion:
+    """Donde esta la chapa y en que frames el detector la vio.
+
+    Los frames importan tanto como la ventana: son donde conviene LEER, porque son
+    los unicos donde se comprobo que la chapa se ve.
+    """
+
+    ventana: "Ventana"
+    frames: list
+
+
+@dataclass(frozen=True)
+class Detector:
+    """Config del detector de chapas. Sin `api_key` no se puede localizar."""
+
+    api_key: str
+    workspace: str
+    workflow: str
+
+    @property
+    def url(self) -> str:
+        return (f"https://serverless.roboflow.com/infer/workflows/"
+                f"{self.workspace}/{self.workflow}")
+
+    def __bool__(self) -> bool:
+        return bool(self.api_key and self.workspace and self.workflow)
+
+
+def detector_del_entorno() -> Detector:
+    return Detector(
+        api_key=os.environ.get("ROBOFLOW_API_KEY", ""),
+        workspace=os.environ.get("ROBOFLOW_WORKSPACE", ""),
+        workflow=os.environ.get("ROBOFLOW_WORKFLOW", ""),
+    )
+
+
+def _chapas_en(recorte, detector: Detector, client: httpx.Client):
+    """Las chapas que el detector ve en `recorte`, en coordenadas relativas.
+
+    Cualquier error devuelve lista vacía: que falle la localización nunca puede
+    tumbar el análisis del semáforo, igual que con la lectura de patente. El caso
+    va a revisión con la patente sin cargar.
+    """
+    ok, buf = cv2.imencode(".jpg", recorte)
+    if not ok:
+        return []
+    cuerpo = {
+        "api_key": detector.api_key,
+        "inputs": {
+            "image": {"type": "base64",
+                      "value": base64.b64encode(buf.tobytes()).decode()},
+            "classes": CLASE,
+        },
+        "use_cache": True,
+    }
+    try:
+        r = client.post(detector.url, json=cuerpo, timeout=60.0)
+        if r.status_code != 200:
+            return []
+        predicciones = r.json()["outputs"][0]["predictions"]["predictions"]
+    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        return []
+
+    alto, ancho = recorte.shape[:2]
+    if alto <= 0 or ancho <= 0:
+        return []
+    return [
+        (Ventana(x1=(p["x"] - p["width"] / 2) / ancho,
+                 y1=(p["y"] - p["height"] / 2) / alto,
+                 x2=(p["x"] + p["width"] / 2) / ancho,
+                 y2=(p["y"] + p["height"] / 2) / alto),
+         float(p.get("confidence", 0.0)))
+        for p in predicciones
+    ]
+
+
+def chapa_del_vehiculo(caja, chapas) -> Ventana | None:
+    """La chapa que pertenece al vehículo de `caja`, entre todas las del frame.
+
+    `caja` es `(x1, y1, x2, y2)` del vehículo y `chapas` son `(centro, ventana,
+    confianza)` en píxeles del frame entero.
+
+    Una chapa es de este vehículo si cae dentro de su caja Y a la altura donde va
+    una chapa. La segunda condición es la que decide, porque las cajas se
+    superponen: en el frame 13 de la ráfaga 000019, la chapa de la ambulancia caía
+    dentro de su propia caja Y dentro de la del auto de adelante. Relativa a la
+    ambulancia estaba al 89% de la altura; relativa al otro, al 5%. Una chapa no
+    está en el techo.
+
+    Esto reemplaza a filtrar por posición dentro del recorte del vehículo, que
+    exigía una banda horizontal y descartaba chapas legítimas: en la ráfaga 000004
+    el detector encontró una con 0.90 de confianza al 14% del ancho y el umbral
+    —puesto en 0.20 a partir de un solo caso— la tiraba.
+    """
+    x1, y1, x2, y2 = caja
+    alto = y2 - y1
+    if alto <= 0:
+        return None
+    propias = [
+        (confianza, ventana)
+        for (cx, cy), ventana, confianza in chapas
+        if x1 <= cx <= x2 and y1 <= cy <= y2
+        and ALTO_MINIMO_REL <= (cy - y1) / alto <= ALTO_MAXIMO_REL
+    ]
+    if not propias:
+        return None
+    return max(propias, key=lambda par: par[0])[1]
+
+
+def _chapas_del_frame(imagen, detector: Detector, client: httpx.Client):
+    """Todas las chapas del frame, en píxeles, sin las que son texto del overlay."""
+    alto, ancho = imagen.shape[:2]
+    salida = []
+    for ventana, confianza in _chapas_en(imagen, detector, client):
+        cx = (ventana.x1 + ventana.x2) / 2 * ancho
+        cy = (ventana.y1 + ventana.y2) / 2 * alto
+        if en_overlay(cx=cx, cy=cy, ancho=ancho, alto=alto):
+            continue
+        salida.append(((cx, cy), ventana, confianza))
+    return salida
+
+
+def ubicar(imagenes, traza, detector: Detector, client: httpx.Client) -> Ventana | None:
+    """La ventana donde está la chapa del vehículo, relativa a SU caja.
+
+    Se le pide al detector el frame COMPLETO y se reparten las chapas entre los
+    vehículos. Es al revés de recortar el vehículo y buscar adentro, y es mejor por
+    dos razones: la chapa se asigna por a qué caja pertenece en vez de por dónde
+    cae dentro de un recorte, y una sola llamada devuelve las chapas de todos los
+    vehículos del frame.
+
+    Se prueban los frames de caja más grande que NO tocan el borde: ahí el
+    vehículo está cortado por el cuadro y la chapa muchas veces quedó afuera.
+    """
+    if not detector:
+        return None
+    alto_img, ancho_img = next(iter(imagenes.values())).shape[:2]
+    enteras = [d for d in traza.detecciones if not d.toca_borde(ancho_img, alto_img)]
+    if not enteras:
+        return None
+
+    observadas, vistos = [], []
+    for d in sorted(enteras, key=lambda d: -d.area())[:FRAMES_A_PROBAR]:
+        if len(observadas) >= OBSERVACIONES_SUFICIENTES:
+            break
+        caja = (d.x1, d.y1, d.x2, d.y2)
+        propia = chapa_del_vehiculo(
+            caja, _chapas_del_frame(imagenes[d.frame], detector, client)
+        )
+        if propia is None:
+            continue
+        # La ventana viene relativa al FRAME; el recorte la necesita relativa a la
+        # caja del vehiculo, que es lo que se propaga a los demas frames.
+        observadas.append(Ventana(
+            x1=(propia.x1 * ancho_img - d.x1) / (d.x2 - d.x1),
+            y1=(propia.y1 * alto_img - d.y1) / (d.y2 - d.y1),
+            x2=(propia.x2 * ancho_img - d.x1) / (d.x2 - d.x1),
+            y2=(propia.y2 * alto_img - d.y1) / (d.y2 - d.y1),
+        ))
+        vistos.append(d.frame)
+
+    ventana = ventana_propagada(observadas)
+    return None if ventana is None else Ubicacion(ventana=ventana, frames=vistos)
+
+
+def recortes(imagenes, traza, ventana: Ventana, vistos=(), preferido=None):
+    """Los recortes de la chapa a lo largo de la ráfaga, mejor primero.
+
+    "Mejor" NO es el más grande. El recorte más grande sale del frame donde el
+    vehículo está más cerca, y ahí la cámara le mira el techo: la chapa puede no
+    verse aunque el recorte tenga muchos píxeles. Medido en la ráfaga 000001, el
+    recorte más grande daba lectura vacía mientras la chapa se veía tres frames
+    después.
+
+    El orden es: primero los frames donde el detector SÍ vio la chapa, entre ésos
+    el más cercano a `preferido`, y al final el resto por tamaño.
+
+    `preferido` es normalmente `foto1`, el frame del acta: el vehículo con el rojo
+    iniciado y todavía sin terminar de cruzar, que es cuando la cámara enfrenta
+    mejor la chapa. Pero desempata, no manda. Medido en la ráfaga 000025: el
+    detector vio la chapa en los frames 14 y 15 y `foto1` era el 10; priorizando
+    `foto1` se leía desde el 10 y el 11 —donde la chapa no se ve— y las dos
+    lecturas salían vacías. Que el detector la haya visto en un frame es evidencia
+    más fuerte que cualquier heurística sobre dónde debería verse.
+    """
+    alto_img, ancho_img = next(iter(imagenes.values())).shape[:2]
+    salida = []
+    for d in traza.detecciones:
+        if d.toca_borde(ancho_img, alto_img):
+            continue
+        chapa = ventana.recortar(imagenes[d.frame], (d.x1, d.y1, d.x2, d.y2))
+        if chapa is not None and chapa.size > 0:
+            salida.append((d.frame, chapa))
+    vistos = set(vistos)
+    return sorted(salida, key=lambda par: (
+        par[0] not in vistos,
+        abs(par[0] - preferido) if preferido is not None else 0,
+        -par[1].size,
+    ))
+
+
+def leer_con_ocr(chapa) -> str | None:
+    """Segunda opinión local sobre el recorte de la chapa. No gasta cuota.
+
+    Se usa CON el detector de texto, al revés que para el TIR. Ese truco —pasarle
+    el recorte directo al reconocedor— funciona cuando la imagen es una sola línea
+    limpia, y una chapa no lo es: tiene la franja del Mercosur arriba, el número al
+    medio y a veces la provincia abajo. Sin detector el reconocedor intenta leer
+    todo como un renglón y devuelve vacío; con detector, sobre la chapa de la
+    ráfaga 000019, leyó el número con 0.97.
+    """
+    from triage.overlay.ocr import motor
+
+    if chapa is None or chapa.size == 0:
+        return None
+    ampliada = cv2.resize(chapa, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
+    resultado, _ = motor()(ampliada)
+    for _caja, texto, _score in (resultado or []):
+        if (patente := candidato(texto)) is not None:
+            return patente
+    return None

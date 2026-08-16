@@ -48,7 +48,7 @@ class PedidoCalibracion(BaseModel):
     # Opcional para que una calibración vieja, que solo mandaba la línea de
     # detención, siga siendo un pedido válido.
     salida: list[tuple[int, int]] = []
-    margen_acta: int = 2
+    margen_acta: int = 0
     margen_video: int = 5
 
 

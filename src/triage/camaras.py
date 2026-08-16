@@ -118,7 +118,7 @@ class ConfigCamara:
     clave: str
     linea: LineaDetencion
     salida: tuple[tuple[int, int], ...] = ()
-    margen_acta: int = 2
+    margen_acta: int = 0
     margen_video: int = 5
 
     @property

@@ -38,8 +38,9 @@ def test_caso_limpio_elige_los_cuatro_frames():
     assert r.decision is Decision.INFRACCION
     # video_desde = R = 4 (solo restricción de rojo)
     assert r.evidencia.video_desde == 4
-    # foto1 = max(R=4, v_completo=0) = 4, y 4 < c_fin=7
-    assert r.evidencia.foto1 == 4
+    # foto1 = el ULTIMO frame en rojo antes del cruce (c_inicio=6), o sea el 5:
+    # muestra al vehiculo sobre la linea, no al fondo de la cuadra.
+    assert r.evidencia.foto1 == 5
     # foto2 = c_fin + margen_acta = 9
     assert r.evidencia.foto2 == 9
     # video_hasta = foto2 + margen_video = 11
@@ -48,7 +49,12 @@ def test_caso_limpio_elige_los_cuatro_frames():
 
 
 def test_vehiculo_que_aparece_despues_del_rojo_corre_foto1():
-    """V manda sobre R cuando el auto entra en escena con el rojo ya puesto."""
+    """V acota por abajo y el cruce por arriba: `foto1` cae entre los dos.
+
+    El auto entra en escena con el rojo ya puesto, asi que antes de `v_completo` no
+    hay nada utilizable; y despues de `c_inicio` ya cruzo la linea. El frame que
+    sirve es el ultimo del medio.
+    """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
         cruce=Cruce(c_inicio=8, c_fin=8),
@@ -58,7 +64,7 @@ def test_vehiculo_que_aparece_despues_del_rojo_corre_foto1():
     )
     assert r.decision is Decision.INFRACCION
     assert r.evidencia.video_desde == 4   # el video sí puede arrancar en R
-    assert r.evidencia.foto1 == 6         # el acta no: espera al vehículo
+    assert r.evidencia.foto1 == 7         # el ultimo antes de cruzar en el 8
     assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
@@ -75,8 +81,17 @@ def test_cae_a_parcial_cuando_el_completo_llega_tarde():
     assert r.evidencia.calidad_foto1 is CalidadFoto1.PARCIAL
 
 
-def test_sin_frame_valido_para_el_acta_va_a_revision():
-    """Cruzó justo al arrancar el rojo: no hay frame con rojo y auto sin cruzar."""
+def test_cruce_justo_al_arrancar_el_rojo_usa_el_frame_de_la_transicion():
+    """No hay ningun frame en rojo con el auto sin cruzar: se usa el anterior a R.
+
+    Antes esto iba a REVISION. Es el caso de la rafaga 000014: el rojo arranco en
+    el mismo frame en que el auto cruzo, asi que el unico frame en rojo anterior al
+    cruce era el del cruce mismo, con el vehiculo ya pasado la linea.
+
+    El frame `R-1` tiene TIR 0.0, pero el contador esta clavado en 0.0 durante todo
+    el amarillo y tiene resolucion de decimas: pegado al arranque, la lampara pudo
+    estar ya en rojo. Se admite solo ese, no cualquier frame en amarillo.
+    """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
         cruce=Cruce(c_inicio=4, c_fin=4),
@@ -84,7 +99,8 @@ def test_sin_frame_valido_para_el_acta_va_a_revision():
         margen_acta=1,
         margen_video=1,
     )
-    assert r.decision is Decision.REVISION
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 3, "el frame inmediatamente anterior al rojo"
 
 
 def test_rafaga_sin_fase_roja_va_a_revision():
@@ -220,3 +236,90 @@ def test_salida_sin_confirmar_en_amarillo_sigue_sin_ser_infraccion():
     )
     assert r.decision is Decision.NO_INFRACCION
     assert "amarillo" in r.motivo.lower()
+
+
+def test_con_margen_cero_foto2_es_el_frame_en_que_despeja():
+    """`foto2` prueba que despejo la bocacalle, y eso ya esta probado en `c_fin`.
+
+    Con margen 2 la foto salia dos frames despues, con el vehiculo mucho mas lejos
+    y mas chico sin agregar nada: en la rafaga 000013 elegia el frame 23 cuando el
+    vehiculo terminaba de cruzar en el 21. A 0.2s por frame y con el auto
+    alejandose, cada frame de mas cuesta tamaño y no suma evidencia.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=6, c_fin=8),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=2,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto2 == 8
+
+
+def test_foto1_es_el_ultimo_frame_antes_de_cruzar():
+    """`foto1` muestra de donde venia el vehiculo, no que el semaforo estaba rojo.
+
+    Eso lo prueba el TIR del frame del CRUCE. La primera foto cumple otra funcion:
+    mostrar al vehiculo sobre la linea o antes, para que se vea que venia desde
+    atras. El frame mas util para eso es el ultimo anterior al cruce, no el
+    primero: en el primero el auto esta lejos o entrando al cuadro.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 7, "el frame justo anterior al cruce"
+
+
+def test_foto1_puede_estar_en_amarillo():
+    """El vehiculo cruzo en rojo; de donde venia se ve mejor un frame antes.
+
+    En la rafaga 000014 el rojo arranco en el mismo frame en que el auto cruzo, asi
+    que exigir rojo dejaba una sola opcion: el frame del cruce, con el auto ya
+    pasado la linea. Permitiendo el amarillo se puede mostrar el frame anterior,
+    que es el que sirve.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,      # R = 4
+        cruce=Cruce(c_inicio=4, c_fin=6),
+        visibilidad=Visibilidad(v_completo=1, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 3, "un frame en amarillo, anterior al cruce"
+
+
+def test_foto1_no_toma_el_primer_frame_donde_aparece():
+    """Antes de `v_completo` el vehiculo esta cortado por el borde del cuadro."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=9, c_fin=10),
+        visibilidad=Visibilidad(v_completo=6, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+    )
+    assert r.evidencia.foto1 == 8
+    assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
+
+
+def test_los_otros_tres_frames_siguen_exigiendo_rojo():
+    """Se relaja `foto1`, no el invariante: `foto2` y el video siguen en rojo.
+
+    Un TIR que vuelve a 0 despues del cruce sigue invalidando la evidencia.
+    """
+    frames = rafaga([0.0, 0.0, 0.5, 1.0, 1.5, 0.0, 2.5, 3.0])
+    r = seleccionar_evidencia(
+        frames=frames,
+        cruce=Cruce(c_inicio=4, c_fin=5),   # `foto2` caeria en el frame 5, TIR 0.0
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+    )
+    assert r.decision is Decision.REVISION
+    assert "rojo" in r.motivo.lower()

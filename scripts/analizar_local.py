@@ -14,8 +14,11 @@ todas las trazas con su identificador, el vehiculo infractor resaltado y el TIR
 del frame. Sirve para auditar una decision mirandola, que es la unica forma de
 saber si el sistema entendio la escena o acerto de casualidad.
 
-NO lee la patente. Eso consume cuota de la API de PlateRecognizer y no aporta a
-verificar la parte que todavia no se probo nunca, que es la geometria del cruce.
+Con `--patente` lee ademas el dominio del vehiculo infractor: ubica la chapa con
+el detector, la recorta, la lee con PlateRecognizer y, si la lectura trae alguna
+letra que el formato no puede desempatar (D, O, Q), pide una segunda opinion al
+OCR local. Solo se carga si las dos coinciden. Va apagado por defecto porque gasta
+cuota y las claves salen del `.env`.
 """
 
 import argparse
@@ -25,16 +28,30 @@ import sys
 from pathlib import Path
 
 import cv2
+from dotenv import load_dotenv
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+load_dotenv()
 
 from triage.camaras import (  # noqa: E402
     CamaraNoCalibrada,
     RepositorioCamaras,
     clave_camara,
 )
+from triage.chapa import (  # noqa: E402
+    detector_del_entorno,
+    leer_con_ocr,
+    recortes,
+    ubicar,
+)
 from triage.cruce import analizar_cruces  # noqa: E402
 from triage.dominio import Decision, Frame, Visibilidad  # noqa: E402
+from triage.patente import leer_patente  # noqa: E402
+from triage.patente_local import (  # noqa: E402
+    SCORE_OBJETIVO,
+    resolver,
+    tiene_ambiguos,
+)
 from triage.emergencia import (  # noqa: E402
     cargar_vocabulario,
     detectar as detectar_emergencia,
@@ -61,6 +78,8 @@ def main() -> int:
     ap.add_argument("--datos", default="datos")
     ap.add_argument("--clave", help="por defecto sale de metadata.json")
     ap.add_argument("--salida", help="carpeta donde guardar los frames anotados")
+    ap.add_argument("--patente", action="store_true",
+                    help="lee el dominio del infractor (gasta cuota de la API)")
     args = ap.parse_args()
 
     carpeta = Path(args.rafaga)
@@ -127,6 +146,7 @@ def main() -> int:
     )
     tir = {f.indice: f.tir for f in frames}
     resumen: dict[int, str] = {}
+    patentes: dict[int, str] = {}
 
     def guardar_frames():
         # Se dibuja SIEMPRE, tambien cuando no se detecto nada: esos son
@@ -135,8 +155,79 @@ def main() -> int:
         if not args.salida:
             return
         n = dibujar(Path(args.salida), imagenes, trazas, config, tir,
-                    {i.traza.track_id: i for i in infractores}, resumen)
+                    {i.traza.track_id: i for i in infractores}, resumen, patentes)
         print(f"{n} frames anotados en {args.salida}")
+
+    def leer_dominio(traza, preferido=None) -> str:
+        """Ubica la chapa, la lee, y solo la da por buena si no queda duda.
+
+        Prueba hasta INTENTOS frames distintos: la chapa se lee bien cuando el
+        vehiculo esta sobre la linea o justo antes, y un frame suelto puede salir
+        movido o con un reflejo. Se arranca por `preferido` —normalmente `foto1`— y
+        se sigue por cercania a el.
+
+        Devuelve el texto para el canvas: la patente, o el motivo por el que no se
+        pudo cargar. Que falle nunca tumba el analisis del semaforo.
+        """
+        import os
+
+        import httpx
+
+        # Se prueban varios frames hasta conseguir una lectura confiable. Un frame
+        # suelto puede salir movido, con un reflejo o con la chapa sucia, y el
+        # siguiente resolverlo: como la chapa ya esta ubicada, cada intento mas es
+        # una llamada barata sobre un recorte chico.
+        INTENTOS = 5
+        ubic = ubicar(imagenes, traza, detector_del_entorno(), httpx.Client())
+        if ubic is None:
+            print("    patente SIN CARGAR: el detector no ubico la chapa en "
+                  "ningun frame del vehiculo")
+            return "sin ubicar la chapa"
+        trozos = recortes(imagenes, traza, ubic.ventana, ubic.frames, preferido)
+        if not trozos:
+            print("    patente SIN CARGAR: la ventana de la chapa quedo vacia")
+            return "sin recorte de chapa"
+
+        print(f"    chapa ubicada en los frames {ubic.frames}; se lee desde el "
+              f"{trozos[0][0]}" + (f" (foto1={preferido})" if preferido is not None
+                                   else ""))
+        intentadas = []
+        with httpx.Client() as cliente:
+            for frame, trozo in trozos[:INTENTOS]:
+                lectura = leer_patente(
+                    cv2.imencode(".jpg", trozo)[1].tobytes(),
+                    api_key=os.environ.get("PLATE_RECOGNIZER_TOKEN", ""),
+                    client=cliente,
+                )
+                intentadas.append((frame, trozo, lectura))
+                # Se corta al conseguir una lectura que ya alcanza para cargarse.
+                if lectura.formato_valido and lectura.score >= SCORE_OBJETIVO:
+                    break
+
+        # De lo intentado, la de mayor score entre las de formato valido.
+        validas = [t for t in intentadas if t[2].formato_valido]
+        frame, trozo, lectura = (max(validas, key=lambda t: t[2].score)
+                                 if validas else intentadas[-1])
+        segunda = leer_con_ocr(trozo) if tiene_ambiguos(lectura.texto or "") else None
+        final = resolver(principal=lectura.texto, segunda=segunda,
+                         score=lectura.score)
+        probados = ", ".join(f"frame {f}: {l.texto or 'vacia'} ({l.score:.2f})"
+                             for f, _t, l in intentadas)
+        if final:
+            floja = "  BAJA CONFIANZA" if lectura.score < SCORE_OBJETIVO else ""
+            print(f"    patente: {final.texto}  (frame {frame}, score "
+                  f"{lectura.score:.2f}"
+                  + (", confirmada por el OCR local" if final.apoyo > 1 else "")
+                  + f"){floja}   [{probados}]")
+            # El canvas marca la baja confianza para que el revisor la mire.
+            return final.texto + (" (?)" if lectura.score < SCORE_OBJETIVO else "")
+        if lectura.texto and segunda and lectura.texto != segunda:
+            print(f"    patente SIN CARGAR: la API leyo {lectura.texto} y el OCR "
+                  f"local {segunda}; discrepan en una letra que el formato no "
+                  f"desempata   [{probados}]")
+            return f"? {lectura.texto} / {segunda}"
+        print(f"    patente SIN CARGAR: [{probados}]")
+        return "patente sin leer"
 
     if not infractores:
         print("\nNO_INFRACCION: ningun vehiculo atraveso la senda")
@@ -175,13 +266,19 @@ def main() -> int:
             print(f"    foto1={e.foto1} (TIR {tir.get(e.foto1)})   "
                   f"foto2={e.foto2} (TIR {tir.get(e.foto2)})   "
                   f"video={e.video_desde}..{e.video_hasta}   {e.calidad_foto1.value}")
+            if args.patente:
+                # `foto1` es el frame del acta: el vehiculo con el rojo iniciado y
+                # todavia sin terminar de cruzar. Es donde la camara enfrenta mejor
+                # la chapa.
+                patentes[inf.traza.track_id] = leer_dominio(inf.traza, e.foto1)
         print()
 
     guardar_frames()
     return 0
 
 
-def dibujar(salida, imagenes, trazas, config, tir, infractores, resumen):
+def dibujar(salida, imagenes, trazas, config, tir, infractores, resumen,
+            patentes=None):
     """Guarda cada frame con lo que el sistema vio y lo que decidio."""
     salida.mkdir(parents=True, exist_ok=True)
     verde, gris, rojo, amarillo = (90, 220, 90), (150, 150, 150), (60, 60, 235), (0, 200, 235)
@@ -218,6 +315,13 @@ def dibujar(salida, imagenes, trazas, config, tir, infractores, resumen):
                 texto += f" {estado or ''}"
             cv2.putText(img, texto, (int(d.x1), max(44, int(d.y1) - 14)),
                         cv2.FONT_HERSHEY_SIMPLEX, 1.4, color, 4)
+            # El dominio va DEBAJO de la caja, para no taparse con la etiqueta de
+            # estado y para quedar del lado donde esta la chapa.
+            dominio = (patentes or {}).get(traza.track_id)
+            if dominio:
+                cv2.putText(img, dominio, (int(d.x1), min(int(d.y2) + 48,
+                                                          img.shape[0] - 10)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 1.3, color, 4)
 
         valor = tir.get(indice)
         cabecera = (f"frame {indice}   TIR "

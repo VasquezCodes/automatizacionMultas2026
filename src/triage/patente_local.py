@@ -110,6 +110,38 @@ MARGEN_VERTICAL = 0.25
 # PlateRecognizer devolvió con score 1.00.
 APOYO_MINIMO = 2
 
+# Letras que la corrección por posición NO puede desempatar. El formato resuelve
+# las confusiones letra-contra-dígito —`AG202F0` se arregla solo, porque en esa
+# posición va una letra— pero cuando la duda es entre dos LETRAS se queda sin
+# información. `D`, `O` y `Q` son las tres letras y se parecen entre sí.
+#
+# Medido: PlateRecognizer devolvió `AG202FD` sobre el recorte de la chapa y
+# `AG202FO` sobre el vehículo entero. Un carácter, y es el que va al acta.
+#
+# Sobre una patente Mercosur, con cuatro letras, esto se dispara en el 39% de los
+# casos. Agregar `I` y `L` lo llevaría al 57%: se dejaron afuera porque cada
+# disparo cuesta una segunda lectura y esas dos se confunden menos entre sí.
+CARACTERES_AMBIGUOS = frozenset("DOQ")
+
+# La confianza de la API se usa en DOS niveles, porque cumple dos funciones.
+#
+# `SCORE_OBJETIVO` es lo que se busca: mientras la mejor lectura no llegue ahí, se
+# siguen probando frames. Una chapa se lee distinto según el frame —movida, con un
+# reflejo, con el ángulo abierto— y a menudo el siguiente resuelve lo que el
+# anterior no.
+#
+# `SCORE_MINIMO` es el piso duro. Si después de agotar los intentos lo mejor que
+# hay está entre los dos, se carga igual y se marca como baja confianza: perderla
+# es peor. Medido: `AA297EN` salió con 0.83 y era correcta, y ninguno de los otros
+# cuatro frames dio nada mejor.
+#
+# El formato es una condición aparte y no reemplaza a esto: `IE842NH` es un
+# Mercosur válido leído con 0.845 sobre una chapa borrosa. Forma correcta y lectura
+# dudosa es justo la combinación que produce un acta contra otra persona, y por eso
+# lo que va por debajo del objetivo se muestra marcado y no como una lectura firme.
+SCORE_OBJETIVO = 0.90
+SCORE_MINIMO = 0.70
+
 # Frames que se miran en la pasada de localización. No son los de caja más grande:
 # esos son los PEORES para leer la chapa, porque el vehículo está tan cerca que la
 # cámara lo mira desde arriba y el cuadro suele cortarlo. Se reparten a lo largo de
@@ -277,6 +309,41 @@ def votar(por_frame: dict[int, str], minimo: int = APOYO_MINIMO) -> LecturaPaten
     if len(frames) < minimo:
         return LecturaPatente(texto=None, apoyo=len(frames), frames=frames)
     return LecturaPatente(texto=ganador, apoyo=len(frames), frames=frames)
+
+
+def tiene_ambiguos(texto: str) -> bool:
+    """Si la lectura contiene alguna letra que el formato no puede desempatar."""
+    return any(c in CARACTERES_AMBIGUOS for c in (texto or "").upper())
+
+
+def resolver(
+    principal: str | None, segunda: str | None, score: float
+) -> LecturaPatente:
+    """La patente que se carga, o ninguna si el caso necesita ojo humano.
+
+    Tres condiciones, independientes entre sí y todas necesarias:
+
+    1. FORMATO. Tiene que ser una patente argentina. Descarta la basura.
+    2. CONFIANZA. El lector tiene que estar seguro de lo que leyó. Es una escala
+       distinta del formato: `IE842NH` es un Mercosur válido leído con 0.845 sobre
+       una chapa borrosa, y esa combinación —forma correcta, lectura dudosa— es
+       justo la que produce un acta contra otra persona.
+    3. AMBIGÜEDAD. Si aparece una letra que el formato no puede desempatar, hace
+       falta que una segunda lectura independiente diga lo mismo. Un score alto no
+       exime: la API puede estar muy segura de una letra que se parece a otra.
+
+    Cuando dos lecturas difieren no se elige la de mayor confianza —eso sería
+    inventar un criterio—: el caso va a revisión.
+    """
+    if not principal or not formato_valido(principal):
+        return LecturaPatente(texto=None)
+    if score < SCORE_MINIMO:
+        return LecturaPatente(texto=None, apoyo=1)
+    if not tiene_ambiguos(principal):
+        return LecturaPatente(texto=principal, apoyo=1)
+    if segunda and principal == segunda:
+        return LecturaPatente(texto=principal, apoyo=2)
+    return LecturaPatente(texto=None, apoyo=1)
 
 
 def leer(imagenes, traza, frames_a_mirar: int = FRAMES_A_MIRAR) -> LecturaPatente:
