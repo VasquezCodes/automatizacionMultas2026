@@ -38,9 +38,9 @@ def test_caso_limpio_elige_los_cuatro_frames():
     assert r.decision is Decision.INFRACCION
     # video_desde = R = 4 (solo restricción de rojo)
     assert r.evidencia.video_desde == 4
-    # foto1 = el ULTIMO frame en rojo antes del cruce (c_inicio=6), o sea el 5:
-    # muestra al vehiculo sobre la linea, no al fondo de la cuadra.
-    assert r.evidencia.foto1 == 5
+    # foto1 = el ultimo frame en rojo hasta `c_inicio - margen_foto1` = 6-2 = 4.
+    # Muestra al vehiculo acercandose, ni pegado a la linea ni al fondo de la cuadra.
+    assert r.evidencia.foto1 == 4
     # foto2 = c_fin + margen_acta = 9
     assert r.evidencia.foto2 == 9
     # video_hasta = foto2 + margen_video = 11
@@ -64,7 +64,9 @@ def test_vehiculo_que_aparece_despues_del_rojo_corre_foto1():
     )
     assert r.decision is Decision.INFRACCION
     assert r.evidencia.video_desde == 4   # el video sí puede arrancar en R
-    assert r.evidencia.foto1 == 7         # el ultimo antes de cruzar en el 8
+    # El margen pediria el frame 6, pero `v_completo` tambien es 6 y el margen es
+    # una preferencia: queda el ultimo disponible.
+    assert r.evidencia.foto1 == 6
     assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
@@ -271,6 +273,7 @@ def test_foto1_es_el_ultimo_frame_antes_de_cruzar():
         visibilidad=Visibilidad(v_completo=2, v_parcial=0),
         margen_acta=0,
         margen_video=1,
+        margen_foto1=1,
     )
     assert r.decision is Decision.INFRACCION
     assert r.evidencia.foto1 == 7, "el frame justo anterior al cruce"
@@ -304,7 +307,7 @@ def test_foto1_no_toma_el_primer_frame_donde_aparece():
         margen_acta=0,
         margen_video=1,
     )
-    assert r.evidencia.foto1 == 8
+    assert r.evidencia.foto1 == 7
     assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
@@ -323,3 +326,39 @@ def test_los_otros_tres_frames_siguen_exigiendo_rojo():
     )
     assert r.decision is Decision.REVISION
     assert "rojo" in r.motivo.lower()
+
+
+def test_el_margen_de_foto1_corre_la_foto_hacia_atras():
+    """Un frame antes del cruce deja al vehiculo casi encima de la linea.
+
+    Con dos, se ve venir desde atras, que es lo que la foto tiene que mostrar.
+    Medido en la rafaga 000006: cruza en el frame 14, con margen 1 la foto salia
+    del 13 —pegada a la linea— y el frame util era el 12.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_foto1=2,
+    )
+    assert r.evidencia.foto1 == 6
+
+
+def test_el_margen_de_foto1_no_puede_dejar_el_caso_sin_foto():
+    """Si el margen no entra, se usa lo que haya: mejor pegada que ninguna.
+
+    El vehiculo aparece en escena dos frames antes de cruzar, asi que un margen de
+    cuatro no tiene donde caer.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9),
+        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
+        margen_acta=0,
+        margen_video=1,
+        margen_foto1=4,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 7, "el ultimo disponible antes del cruce"

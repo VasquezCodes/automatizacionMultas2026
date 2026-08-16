@@ -120,6 +120,7 @@ class ConfigCamara:
     salida: tuple[tuple[int, int], ...] = ()
     margen_acta: int = 0
     margen_video: int = 5
+    margen_foto1: int = 2
 
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
@@ -165,6 +166,7 @@ class RepositorioCamaras:
             linea=LineaDetencion(**datos["linea"]),
             salida=_salida_de(datos),
             margen_acta=datos["margen_acta"],
+            margen_foto1=datos.get("margen_foto1", 2),
             margen_video=datos["margen_video"],
         )
 

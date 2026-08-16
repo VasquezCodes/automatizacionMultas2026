@@ -9,7 +9,7 @@ Regla (ver spec §6):
                 C_inicio ≥ R  →  INFRACCION
 
     video_desde = R                     ← solo restricción de rojo
-    foto1       = último frame en rojo ANTERIOR al cruce, con el vehículo visible
+    foto1       = último frame en rojo hasta `C_inicio − margen_foto1`, visible
                 = R − 1 si no hay ninguno (cruce pegado al arranque del rojo)
                 = REVISION si tampoco
     foto2       = C_fin + margen_acta
@@ -46,7 +46,8 @@ def _primer_frame_rojo(frames: list[Frame]) -> int | None:
 
 
 def _frame_del_acta(
-    indices: list[int], visibilidad: Visibilidad, c_inicio: int, r: int
+    indices: list[int], visibilidad: Visibilidad, c_inicio: int, r: int,
+    margen: int = 2,
 ) -> tuple[int, CalidadFoto1] | None:
     """El mejor frame ANTERIOR al cruce para documentar de dónde venía el vehículo.
 
@@ -55,6 +56,12 @@ def _frame_del_acta(
     el vehículo venía desde atrás y cruzó la línea. Para eso sirve el frame que lo
     muestra sobre la línea o justo antes, no el primero de la ráfaga, donde está
     lejos o entrando al cuadro. Por eso se toma el ÚLTIMO anterior al cruce.
+
+    `margen` es cuántos frames antes del cruce se busca. Con 1 el vehículo queda
+    casi encima de la línea y no se ve de dónde venía; medido en la ráfaga 000006,
+    que cruza en el frame 14, el frame útil era el 12. Si el margen no entra
+    —porque el vehículo aparece en escena poco antes de cruzar— se usa el último
+    disponible: una foto pegada a la línea es mejor que ninguna.
 
     Se prefiere siempre un frame con el rojo ya corriendo. Sólo cuando no existe
     ninguno se acepta `r - 1`, el frame inmediatamente anterior al arranque del
@@ -82,7 +89,9 @@ def _frame_del_acta(
         anteriores = [i for i in indices if v <= i < c_inicio]
         en_rojo = [i for i in anteriores if i >= r]
         if en_rojo:
-            return en_rojo[-1], calidad
+            # El margen es una preferencia: si no entra, se usa lo que haya.
+            holgados = [i for i in en_rojo if i <= c_inicio - margen]
+            return (holgados or en_rojo)[-1], calidad
         # Sin ningún frame en rojo antes del cruce: se admite el de la transición.
         if r - 1 in anteriores:
             return r - 1, calidad
@@ -96,6 +105,7 @@ def seleccionar_evidencia(
     margen_acta: int,
     margen_video: int,
     salida_confirmada: bool = True,
+    margen_foto1: int = 2,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")
@@ -140,7 +150,8 @@ def seleccionar_evidencia(
     # que corresponda, en vez de rechazar el caso por un hueco.
     determinados = sorted(tir_por_indice)
 
-    del_acta = _frame_del_acta(determinados, visibilidad, cruce.c_inicio, r)
+    del_acta = _frame_del_acta(determinados, visibilidad, cruce.c_inicio, r,
+                               margen_foto1)
     if del_acta is None:
         return ResultadoEvidencia(
             Decision.REVISION,

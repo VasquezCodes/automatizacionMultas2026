@@ -276,6 +276,7 @@ def analizar_rafaga(
         margen_acta=config.margen_acta,
         margen_video=config.margen_video,
         salida_confirmada=salida_confirmada,
+        margen_foto1=config.margen_foto1,
     )
 
     veredicto = Veredicto(decision=resultado.decision, motivo=resultado.motivo)
