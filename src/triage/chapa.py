@@ -48,7 +48,6 @@ from triage.patente_local import (
     ALTO_MAXIMO_REL,
     ALTO_MINIMO_REL,
     Ventana,
-    candidato,
     ventana_propagada,
 )
 
@@ -299,23 +298,3 @@ def recortes(imagenes, traza, ventana: Ventana, vistos=(), preferido=None):
     ))
 
 
-def leer_con_ocr(chapa) -> str | None:
-    """Segunda opinión local sobre el recorte de la chapa. No gasta cuota.
-
-    Se usa CON el detector de texto, al revés que para el TIR. Ese truco —pasarle
-    el recorte directo al reconocedor— funciona cuando la imagen es una sola línea
-    limpia, y una chapa no lo es: tiene la franja del Mercosur arriba, el número al
-    medio y a veces la provincia abajo. Sin detector el reconocedor intenta leer
-    todo como un renglón y devuelve vacío; con detector, sobre la chapa de la
-    ráfaga 000019, leyó el número con 0.97.
-    """
-    from triage.overlay.ocr import motor
-
-    if chapa is None or chapa.size == 0:
-        return None
-    ampliada = cv2.resize(chapa, None, fx=3.0, fy=3.0, interpolation=cv2.INTER_CUBIC)
-    resultado, _ = motor()(ampliada)
-    for _caja, texto, _score in (resultado or []):
-        if (patente := candidato(texto)) is not None:
-            return patente
-    return None

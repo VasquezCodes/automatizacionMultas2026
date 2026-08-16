@@ -16,9 +16,9 @@ saber si el sistema entendio la escena o acerto de casualidad.
 
 Con `--patente` lee ademas el dominio del vehiculo infractor: ubica la chapa con
 el detector, la recorta, la lee con PlateRecognizer y, si la lectura trae alguna
-letra que el formato no puede desempatar (D, O, Q), pide una segunda opinion al
-OCR local. Solo se carga si las dos coinciden. Va apagado por defecto porque gasta
-cuota y las claves salen del `.env`.
+letra que el formato no puede desempatar (D, O, Q), exige que otro frame de la
+misma rafaga la lea igual. Va apagado por defecto porque gasta cuota y las claves
+salen del `.env`.
 """
 
 import argparse
@@ -40,7 +40,6 @@ from triage.camaras import (  # noqa: E402
 )
 from triage.chapa import (  # noqa: E402
     detector_del_entorno,
-    leer_con_ocr,
     recortes,
     ubicar,
 )
@@ -201,14 +200,25 @@ def main() -> int:
                 )
                 intentadas.append((frame, trozo, lectura))
                 # Se corta al conseguir una lectura que ya alcanza para cargarse.
+                # Si trae una letra ambigua no alcanza con una: hace falta otra
+                # lectura, de OTRO frame, que diga lo mismo.
                 if lectura.formato_valido and lectura.score >= SCORE_OBJETIVO:
-                    break
+                    if not tiene_ambiguos(lectura.texto):
+                        break
+                    if sum(1 for _f, _t, l in intentadas if l.formato_valido) >= 2:
+                        break
 
         # De lo intentado, la de mayor score entre las de formato valido.
         validas = [t for t in intentadas if t[2].formato_valido]
         frame, trozo, lectura = (max(validas, key=lambda t: t[2].score)
                                  if validas else intentadas[-1])
-        segunda = leer_con_ocr(trozo) if tiene_ambiguos(lectura.texto or "") else None
+        # La segunda opinion sale de OTRO frame leido por la misma API. Son dos
+        # lecturas independientes del mismo objeto —imagenes distintas—, que es lo
+        # que hace que coincidir signifique algo. El OCR local ocupaba este lugar y
+        # se saco: sobre 30 rafagas opino 2 veces, el resto se callo.
+        otras = [l.texto for f, _t, l in intentadas
+                 if f != frame and l.formato_valido and l.texto]
+        segunda = otras[0] if otras and tiene_ambiguos(lectura.texto or "") else None
         final = resolver(principal=lectura.texto, segunda=segunda,
                          score=lectura.score)
         probados = ", ".join(f"frame {f}: {l.texto or 'vacia'} ({l.score:.2f})"
@@ -217,14 +227,14 @@ def main() -> int:
             floja = "  BAJA CONFIANZA" if lectura.score < SCORE_OBJETIVO else ""
             print(f"    patente: {final.texto}  (frame {frame}, score "
                   f"{lectura.score:.2f}"
-                  + (", confirmada por el OCR local" if final.apoyo > 1 else "")
+                  + (", confirmada en otro frame" if final.apoyo > 1 else "")
                   + f"){floja}   [{probados}]")
             # El canvas marca la baja confianza para que el revisor la mire.
             return final.texto + (" (?)" if lectura.score < SCORE_OBJETIVO else "")
         if lectura.texto and segunda and lectura.texto != segunda:
-            print(f"    patente SIN CARGAR: la API leyo {lectura.texto} y el OCR "
-                  f"local {segunda}; discrepan en una letra que el formato no "
-                  f"desempata   [{probados}]")
+            print(f"    patente SIN CARGAR: un frame leyo {lectura.texto} y otro "
+                  f"{segunda}; discrepan en una letra que el formato no desempata"
+                  f"   [{probados}]")
             return f"? {lectura.texto} / {segunda}"
         print(f"    patente SIN CARGAR: [{probados}]")
         return "patente sin leer"
