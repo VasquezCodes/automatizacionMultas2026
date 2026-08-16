@@ -328,12 +328,17 @@ def resolver(
        distinta del formato: `IE842NH` es un Mercosur válido leído con 0.845 sobre
        una chapa borrosa, y esa combinación —forma correcta, lectura dudosa— es
        justo la que produce un acta contra otra persona.
-    3. AMBIGÜEDAD. Si aparece una letra que el formato no puede desempatar, hace
-       falta que una segunda lectura independiente diga lo mismo. Un score alto no
-       exime: la API puede estar muy segura de una letra que se parece a otra.
+    3. AMBIGÜEDAD. Si aparece una letra que el formato no puede desempatar, se pide
+       una segunda lectura independiente. Y ahí importa distinguir dos cosas que no
+       son lo mismo:
 
-    Cuando dos lecturas difieren no se elige la de mayor confianza —eso sería
-    inventar un criterio—: el caso va a revisión.
+       - CONTRADICE: las dos lecturas difieren en esa letra. No hay forma de saber
+         cuál es, y elegir la de mayor confianza sería inventar un criterio. Va a
+         revisión, sin importar el score.
+       - SE CALLA: la segunda lectura no devuelve nada. Eso no es evidencia en
+         contra, así que decide el score, al que se le exige el objetivo y no el
+         piso. Tratarlo como un desacuerdo tiraba lecturas correctas: `NOZ276`
+         salió con 0.966 y el OCR local no dijo nada.
     """
     if not principal or not formato_valido(principal):
         return LecturaPatente(texto=None)
@@ -341,8 +346,12 @@ def resolver(
         return LecturaPatente(texto=None, apoyo=1)
     if not tiene_ambiguos(principal):
         return LecturaPatente(texto=principal, apoyo=1)
-    if segunda and principal == segunda:
+    if segunda:
+        if segunda != principal:
+            return LecturaPatente(texto=None, apoyo=1)
         return LecturaPatente(texto=principal, apoyo=2)
+    if score >= SCORE_OBJETIVO:
+        return LecturaPatente(texto=principal, apoyo=1)
     return LecturaPatente(texto=None, apoyo=1)
 
 

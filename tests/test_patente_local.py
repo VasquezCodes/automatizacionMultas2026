@@ -244,7 +244,6 @@ def test_una_lectura_ambigua_que_discrepa_va_a_revision():
     que lo mire una persona.
     """
     assert resolver(principal="AG202FD", segunda="AG202FO", score=0.99).texto is None
-    assert resolver(principal="AG202FD", segunda=None, score=0.99).texto is None
 
 
 def test_sin_lectura_principal_no_hay_patente():
@@ -274,12 +273,25 @@ def test_una_lectura_de_score_muy_bajo_no_se_carga():
     assert resolver(principal="IE842NH", segunda=None, score=0.55).texto is None
 
 
-def test_el_score_alto_no_alcanza_si_la_lectura_es_ambigua():
-    """Las dos reglas son independientes y se exigen las dos.
+def test_solo_el_desacuerdo_bloquea_una_lectura_ambigua():
+    """Callarse no es contradecir.
 
-    Un score de 0.99 sobre una lectura con `D`, `O` o `Q` sigue necesitando la
-    segunda opinion: la API puede estar muy segura de una letra que se parece a
-    otra.
+    `NOZ276` salio con 0.966 y el OCR local no devolvio nada. Tratar ese silencio
+    como un desacuerdo tiraba una lectura correcta y casi perfecta. Ahora, sin
+    segunda opinion, decide el score.
+
+    El desacuerdo real sigue bloqueando: `AG202FD` contra `AG202FO` difieren en la
+    letra que el formato no puede desempatar, y ahi no hay score que valga porque
+    no se puede saber cual de las dos es.
     """
-    assert resolver(principal="AG202FD", segunda=None, score=0.99).texto is None
+    assert resolver(principal="NOZ276", segunda=None, score=0.966).texto == "NOZ276"
+    assert resolver(principal="AG202FD", segunda="AG202FO", score=0.99).texto is None
     assert resolver(principal="AG202FD", segunda="AG202FD", score=0.99).texto == "AG202FD"
+
+
+def test_una_lectura_ambigua_sin_confirmar_y_con_score_flojo_no_se_carga():
+    """Sin segunda opinion, el score es lo unico que queda: se le exige el objetivo.
+
+    Es mas estricto que para una lectura sin letras dudosas, donde alcanza el piso.
+    """
+    assert resolver(principal="NOZ276", segunda=None, score=0.83).texto is None
