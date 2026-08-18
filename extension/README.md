@@ -29,6 +29,21 @@ Ambos paneles conviven en la misma pantalla. Mientras mirás las fotos, el asist
 trabaja en segundo plano; cuando abrís el panel ves si se anima a decidir. El botón
 de TIR está disponible si necesitás más contexto.
 
+## Cámaras nuevas: se calibran solas, cuando aparecen
+
+Cada cámara necesita que alguien marque una vez por dónde pasa su línea de
+detención y por dónde se despeja la bocacalle. Son 20-100 cámaras y no hace falta
+sentarse a marcarlas todas: **la primera vez que aparece una, el panel se abre
+solo y te la pide**.
+
+Marcás dos clics para la línea de detención, dos o más para la salida —encadenada,
+para que el que cruza en rojo y dobla también la atraviese—, guardás, y el
+análisis arranca solo con el panel plegado como siempre.
+
+Se pregunta **antes** de analizar, no después: analizar primero sería gastar 20-30
+segundos y cuota de dos APIs para terminar diciendo "cámara sin calibrar". Si
+cancelás, el pedido queda en pantalla — sin línea no hay análisis.
+
 ## Instalar
 
 1. Levantá el servicio local:

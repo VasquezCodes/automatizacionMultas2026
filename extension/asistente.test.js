@@ -15,6 +15,7 @@ const {
   textoPatente,
   destinoDecision,
   htmlBotonCompletar,
+  arranque,
   SELECTOR_DESENLACES,
   DESENLACES
 } = require("./asistente.js")
@@ -174,4 +175,28 @@ test("el boton siempre conserva su id, que es de donde lo agarra el panel", () =
   for (const enCurso of [true, false]) {
     assert.ok(htmlBotonCompletar(enCurso).includes('id="triage-completar"'))
   }
+})
+
+test("arranque: una camara calibrada va derecho al analisis", () => {
+  assert.deepStrictEqual(arranque({ clave: "eva-peron-3089", calibrada: true }), {
+    accion: "analizar"
+  })
+})
+
+test("arranque: una camara sin calibrar pide los clics antes de analizar", () => {
+  // Analizar primero seria gastar 20-30 s y cuota de dos APIs para terminar en
+  // "camara sin calibrar". La calibracion es perezosa a proposito: se pide en el
+  // momento en que aparece una camara nueva.
+  assert.deepStrictEqual(arranque({ clave: "9-de-julio-1200", calibrada: false }), {
+    accion: "calibrar",
+    clave: "9-de-julio-1200"
+  })
+})
+
+test("arranque: si no se pudo preguntar, se analiza igual", () => {
+  // Sin respuesta la causa es casi siempre el servicio caido, y entonces el
+  // analisis falla solo y muestra el aviso de siempre con cómo levantarlo.
+  // Bloquear con "calibrá" mandaria al operador a marcar lineas que no se van a
+  // poder guardar.
+  assert.deepStrictEqual(arranque(null), { accion: "analizar" })
 })

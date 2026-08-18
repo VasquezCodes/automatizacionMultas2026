@@ -143,14 +143,24 @@ function cargarImagen(url) {
   })
 }
 
+/**
+ * Pide los clics de la línea de detención y la salida, y guarda la cámara.
+ *
+ * Devuelve `true` si quedó guardada. El asistente encadena el análisis con eso:
+ * calibrar es el paso que hace que el análisis exista, así que quien lo llama
+ * necesita saber si ocurrió y no solo dispararlo.
+ */
 async function calibrar(url) {
   let img
   try {
     img = await cargarImagen(url)
   } catch (e) {
     mostrar(`<div class="triage-aviso triage-error">${e.message}</div>`)
-    return
+    return false
   }
+
+  let avisar
+  const guardada = new Promise((resolver) => { avisar = resolver })
 
   const fondo = document.createElement("div")
   fondo.id = "triage-modal"
@@ -246,6 +256,7 @@ async function calibrar(url) {
       const datos = await r.json()
       fondo.remove()
       mostrar(`<div class="triage-aviso">Cámara <b>${datos.clave}</b> calibrada.</div>`)
+      avisar(true)
     } catch (e) {
       ayuda.textContent = `No se pudo guardar: ${e.message}`
     }
@@ -262,12 +273,16 @@ async function calibrar(url) {
 
   const cancelar = document.createElement("button")
   cancelar.textContent = "Cancelar"
-  cancelar.addEventListener("click", () => fondo.remove())
+  cancelar.addEventListener("click", () => {
+    fondo.remove()
+    avisar(false)
+  })
 
   acciones.append(guardar, rehacer, cancelar)
   fondo.append(lienzo, ayuda, acciones)
   document.body.appendChild(fondo)
   repintar()
+  return guardada
 }
 
 async function calibrarActual() {

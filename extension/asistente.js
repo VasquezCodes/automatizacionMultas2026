@@ -85,6 +85,34 @@ function cuandoCargue(alListo) {
   mirar()
 }
 
+/** Pregunta al servicio si la cámara de esta ráfaga ya tiene línea de detención. */
+async function consultarCamara(url) {
+  try {
+    const r = await fetch(`${SERVICIO}/camara?url=${encodeURIComponent(url)}`)
+    return r.ok ? await r.json() : null
+  } catch (e) {
+    return null
+  }
+}
+
+/** Punto de entrada: calibrar si hace falta, y recién después analizar. */
+async function arrancar() {
+  const urls = miniaturas().map((m) => m.url)
+  if (!urls.length) {
+    esperandoFilaId = false
+    return
+  }
+  const decision = arranque(await consultarCamara(urls[0]))
+  if (decision.accion === "calibrar") {
+    // El panel se abre solo: acá no hay veredicto que pueda anclar el criterio,
+    // hay una tarea que el operador tiene que hacer para que el análisis exista.
+    estado = { sinCalibrar: true, clave: decision.clave, url: urls[0] }
+    abrirPanel()
+    return
+  }
+  await analizar()
+}
+
 async function analizar() {
   const urls = miniaturas().map((m) => m.url)
   if (!urls.length) {
@@ -172,6 +200,23 @@ function textoPatente(v) {
   return `<span class="triage-patente-dudosa">⚠ ${valor}${renglones}</span>`
 }
 
+/**
+ * Qué hacer cuando la ráfaga terminó de cargar, según lo que dijo `/camara`.
+ *
+ * La calibración es perezosa a propósito: en vez de una sesión dedicada a marcar
+ * las 20-100 cámaras, la herramienta pide los dos clics la primera vez que
+ * aparece una. Preguntar ANTES de analizar evita gastar 20-30 s y cuota de dos
+ * APIs para terminar en "cámara sin calibrar".
+ *
+ * Si la pregunta falla no se bloquea: la causa es casi siempre el servicio
+ * caído, y el análisis lo dice con esas palabras. Mandar a calibrar ahí sería
+ * hacer marcar líneas que después no se van a poder guardar.
+ */
+function arranque(respuesta) {
+  if (!respuesta || respuesta.calibrada) return { accion: "analizar" }
+  return { accion: "calibrar", clave: respuesta.clave }
+}
+
 /** El botón que completa el formulario, según haya o no un llenado en curso. */
 function htmlBotonCompletar(enCurso) {
   return enCurso
@@ -187,6 +232,14 @@ function cuerpo() {
       No pude hablar con el servicio local (${escaparHtml(estado.error)}).<br>
       Levantalo con <code>uv run python -m triage</code>.
     </div>`
+  }
+  if (estado.sinCalibrar) {
+    return `<div class="triage-aviso">
+      <b>Cámara sin calibrar.</b> Esta es la primera vez que aparece
+      <b>${escaparHtml(estado.clave)}</b>, así que todavía no sé por dónde pasa su
+      línea de detención. Marcala una vez y el análisis arranca solo.
+    </div>
+    <button id="triage-calibrar-ahora">Calibrar esta cámara</button>`
   }
   if (estado.ciego) {
     return `<div class="triage-aviso">
@@ -229,6 +282,16 @@ function mostrarResultado(texto) {
   if (salida) salida.textContent = texto
 }
 
+/** Despliega el panel y lo pinta. Para lo que el operador TIENE que ver. */
+function abrirPanel() {
+  pintar()
+  const caja = document.getElementById("triage-asistente")
+  if (caja && !caja.classList.contains("triage-abierto")) {
+    caja.classList.add("triage-abierto")
+    pintar()
+  }
+}
+
 function pintar() {
   let caja = document.getElementById("triage-asistente")
   if (!caja) {
@@ -238,9 +301,12 @@ function pintar() {
   }
   const abierto = caja.classList.contains("triage-abierto")
   const listo = estado && !estado.cargando
+  const titulo = estado && estado.sinCalibrar
+    ? "Falta calibrar"
+    : `Veredicto ${listo ? "listo" : "…"}`
   caja.innerHTML = `
     <div class="triage-cabecera" id="triage-titulo">
-      Veredicto ${listo ? "listo" : "…"} ${abierto ? "▾" : "▸"}
+      ${titulo} ${abierto ? "▾" : "▸"}
     </div>
     ${abierto ? cuerpo() : ""}`
 
@@ -248,6 +314,26 @@ function pintar() {
     caja.classList.toggle("triage-abierto")
     pintar()
   })
+
+  const calibrarAhora = caja.querySelector("#triage-calibrar-ahora")
+  if (calibrarAhora) {
+    calibrarAhora.addEventListener("click", async () => {
+      calibrarAhora.disabled = true
+      const guardada = await calibrar(estado.url)
+      if (!guardada) {
+        // Canceló. Se deja el pedido en pantalla: sin línea no hay análisis, y
+        // decirlo es más honesto que dejar el panel mudo.
+        calibrarAhora.disabled = false
+        return
+      }
+      // Se repliega antes de analizar. El panel estaba abierto porque el
+      // operador vino a calibrar, no a ver un veredicto, y dejarlo abierto haría
+      // que el resultado le aparezca antes de mirar las fotos — que es
+      // exactamente el anclaje que el panel plegado evita.
+      caja.classList.remove("triage-abierto")
+      await analizar()
+    })
+  }
 
   const completar = caja.querySelector("#triage-completar")
   if (completar) {
@@ -367,6 +453,7 @@ if (typeof module !== "undefined" && module.exports) {
     textoPatente,
     destinoDecision,
     htmlBotonCompletar,
+    arranque,
     SELECTOR_DESENLACES,
     DESENLACES
   }
@@ -381,5 +468,5 @@ if (typeof module !== "undefined" && module.exports) {
     },
     true
   )
-  cuandoCargue(analizar)
+  cuandoCargue(arrancar)
 }
