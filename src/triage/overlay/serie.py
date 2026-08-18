@@ -33,6 +33,21 @@ TOLERANCIA = 0.05
 # Cuantos frames se miran para ubicar el renglon del TIR de la camara.
 MUESTRAS_PARA_UBICAR = 5
 
+# Techo de plausibilidad para un TIR despejado por resta, en segundos.
+#
+# Las fases rojas medidas en este proyecto van de 75 a 88 segundos, asi que 200 da
+# margen de sobra para una esquina mas lenta sin dejar pasar basura. Existe porque
+# la constante T0 se apoya en la lectura de la FECHA, y en Berazategui ese renglon
+# sale mal seguido: se leyo `18h 00min 30.6s` donde el overlay decia `18h 15min
+# 13.8s`. Con la constante corrompida el despeje devolvia TIRs de cinco cifras
+# —12523.6, 12525.0, 12290.0— y se aceptaban como validos, mientras frames de la
+# misma rafaga leidos directo daban 56.4 y 57.6.
+#
+# La cota exacta por camara la aplica `_tir_imposible` mas arriba, con la duracion
+# del rojo votada sobre la rafaga. Esta es la red gruesa, para que un valor absurdo
+# no llegue nunca a competir con una lectura directa buena.
+TIR_MAXIMO_PLAUSIBLE = 200.0
+
 
 class RafagaIlegible(Exception):
     """No se pudo determinar el TIR de ningún frame de la ráfaga."""
@@ -71,6 +86,21 @@ def _constante(directas: dict[int, tuple[float, float]]) -> float | None:
     if len(valores) >= 3 and len(de_acuerdo) * 2 <= len(valores):
         return None    # ni la mitad coincide: la ráfaga no es confiable
     return sum(de_acuerdo) / len(de_acuerdo)
+
+
+def despejar(instante: float, constante: float) -> float | None:
+    """El TIR de un frame a partir de su timestamp, o None si no es plausible.
+
+    `None` es "no se sabe", y no se traduce a cero. Cero es un valor con
+    significado propio —el contador clavado en amarillo, o sea que NO corresponde
+    multa— asi que devolverlo cuando la resta da negativo convertiria un dato
+    ilegible en una absolucion. Es el peor error posible en este proyecto: nadie se
+    entera de una infraccion que cae en el balde de descarte.
+    """
+    tir = round(instante - constante, 1)
+    if tir < 0 or tir > TIR_MAXIMO_PLAUSIBLE:
+        return None
+    return tir
 
 
 def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
@@ -115,19 +145,32 @@ def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
         # Una lectura directa que contradice la constante del evento es una lectura
         # mala: la constante la sostienen muchos frames y ella uno solo. Se
         # descarta y se deja que el despeje la reponga.
+        despejado = (
+            despejar(instante, constante)
+            if constante is not None and instante is not None
+            else None
+        )
+        # Una lectura directa que contradice la constante del evento es una lectura
+        # mala: la constante la sostienen muchos frames y ella uno solo. Se
+        # descarta y se deja que el despeje la reponga.
+        #
+        # Pero solo si el despeje tiene algo plausible con que reponerla. Si la
+        # constante esta corrompida —pasa cuando el renglon de la fecha se lee
+        # mal— la sospechosa es la constante, no la lectura: tirar la directa
+        # dejaria la rafaga sin ningun TIR o, peor, con puros valores absurdos.
         if (
             directo is not None
             and constante is not None
             and instante is not None
             and directo > 0
+            and despejado is not None
             and abs(instante - directo - constante) > TOLERANCIA
         ):
             directo = None
         if directo is not None:
             lecturas.append(LecturaFrame(indice, directo, instante, recuperado=False))
-        elif constante is not None and instante is not None:
-            tir = round(instante - constante, 1)
-            lecturas.append(LecturaFrame(indice, max(tir, 0.0), instante, recuperado=True))
+        elif despejado is not None:
+            lecturas.append(LecturaFrame(indice, despejado, instante, recuperado=True))
 
     if not lecturas:
         raise RafagaIlegible(

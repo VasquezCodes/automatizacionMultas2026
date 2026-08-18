@@ -208,6 +208,11 @@ def test_salida_sin_confirmar_con_el_rojo_puesto_va_a_revision():
     NO_INFRACCION, o sea un falso negativo silencioso en el balde de descarte.
     Una revision de mas cuesta un minuto; una infraccion tragada no se entera
     nadie.
+
+    Va a revision PERO con lo que se sabe. Lo unico que falta cuando no se vio
+    despejar son los dos campos que cuelgan de ese frame: foto2 y el fin del
+    video. foto1 y el inicio no dependen de la salida, y descartarlos obligaba a
+    tipear los cuatro campos en vez de dos.
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
@@ -218,8 +223,14 @@ def test_salida_sin_confirmar_con_el_rojo_puesto_va_a_revision():
         salida_confirmada=False,
     )
     assert r.decision is Decision.REVISION
-    assert r.evidencia is None
     assert "seguimiento" in r.motivo.lower()
+    assert r.evidencia is not None, "foto1 y el inicio del video si se conocen"
+    assert r.evidencia.foto1 is not None
+    assert r.evidencia.video_desde is not None
+    # Rellenar foto2 con el ultimo frame en que se lo vio certificaria un despeje
+    # que nadie observo: ahi el vehiculo estaba todavia sobre la senda.
+    assert r.evidencia.foto2 is None
+    assert r.evidencia.video_hasta is None
 
 
 def test_salida_sin_confirmar_en_amarillo_sigue_sin_ser_infraccion():

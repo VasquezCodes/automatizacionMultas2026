@@ -135,14 +135,6 @@ def seleccionar_evidencia(
     # Después del amarillo a propósito: si cruzó antes del rojo no hay multa, y por
     # dónde salió de la bocacalle es irrelevante. Mandar eso a revisión sería
     # trabajo humano al pedo.
-    if not salida_confirmada:
-        return ResultadoEvidencia(
-            Decision.REVISION,
-            f"cruzó la línea de detención en el frame {cruce.c_inicio} con el rojo "
-            f"iniciado, pero se perdió el seguimiento en el frame {cruce.c_fin} sin "
-            f"llegar a verlo despejar la bocacalle",
-        )
-
     # No todos los frames de la ráfaga tienen TIR determinado: quedan huecos. Los
     # márgenes se cuentan en frames, así que caen en un hueco a menudo, y un frame
     # sin TIR no sirve para el acta —no se puede afirmar que ahí el semáforo
@@ -152,6 +144,35 @@ def seleccionar_evidencia(
 
     del_acta = _frame_del_acta(determinados, visibilidad, cruce.c_inicio, r,
                                margen_foto1)
+
+    if not salida_confirmada:
+        # Revisión, pero con lo que sí se sabe. Lo único que falta cuando no se vio
+        # despejar son los dos campos que cuelgan de ese frame: `foto2` y el fin
+        # del video. `foto1` y el inicio no dependen de la salida, así que
+        # descartarlos era tirar trabajo hecho y obligar a tipear los cuatro.
+        #
+        # Lo que NO se hace es rellenar `foto2` con el último frame en que se lo
+        # vio: ahí el vehículo estaba todavía sobre la senda, y esa foto
+        # certificaría un despeje que nadie observó.
+        parcial = None
+        if del_acta is not None:
+            foto1, calidad = del_acta
+            parcial = Evidencia(
+                foto1=foto1,
+                foto2=None,
+                video_desde=r,
+                video_hasta=None,
+                calidad_foto1=calidad,
+            )
+        return ResultadoEvidencia(
+            Decision.REVISION,
+            f"cruzó la línea de detención en el frame {cruce.c_inicio} con el rojo "
+            f"iniciado, pero se perdió el seguimiento en el frame {cruce.c_fin} sin "
+            f"llegar a verlo despejar la bocacalle: falta elegir a mano el frame "
+            f"donde despeja y el fin del video",
+            parcial,
+        )
+
     if del_acta is None:
         return ResultadoEvidencia(
             Decision.REVISION,

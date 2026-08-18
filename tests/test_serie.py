@@ -101,13 +101,23 @@ def test_rafaga_sin_ninguna_lectura_levanta(monkeypatch):
         leer_rafaga(imagenes)
 
 
-def test_el_tir_recuperado_nunca_es_negativo(monkeypatch):
-    """En amarillo el contador vale 0.0; la resta no debe dar valores negativos."""
+def test_un_despeje_negativo_deja_el_frame_afuera_en_vez_de_ponerlo_en_cero(monkeypatch):
+    """Este test afirmaba lo contrario y estaba equivocado.
+
+    Antes se hacia `max(tir, 0.0)`, con el argumento de que el contador nunca es
+    negativo. Es cierto que no lo es, y por eso mismo una resta negativa no es un
+    contador: es una lectura corrompida, casi siempre del renglon de la fecha.
+
+    Convertirla en 0.0 no la corrige, la disfraza — y le pone el unico valor que
+    significa "cruzo en amarillo", o sea que NO corresponde multa. Un timestamp mal
+    leido terminaba absolviendo, en silencio, en el balde de descarte. El frame
+    queda afuera y el llamador decide si con el resto alcanza.
+    """
     imagenes = montar(monkeypatch,
                       tir={0: 0.0, 1: 1.0, 2: None},
                       fecha={0: 100.0, 1: 101.0, 2: 99.0})
     lecturas = leer_rafaga(imagenes)
-    assert {l.indice: l.tir for l in lecturas}[2] == 0.0
+    assert 2 not in {l.indice for l in lecturas}
 
 
 def test_ordena_por_tiempo_y_no_por_indice():
@@ -164,3 +174,40 @@ def test_el_tramo_amarillo_no_corrompe_la_constante(monkeypatch):
     lecturas = leer_rafaga(imagenes)
     # Los frames en rojo fijan la constante en 100.0; el 4 se despeja a 4.0.
     assert {l.indice: l.tir for l in lecturas}[4] == pytest.approx(4.0)
+
+
+# --- Cota de plausibilidad del TIR despejado --------------------------------
+#
+# Medido sobre Berazategui: el renglon de la fecha se lee mal en varios frames
+# —`18h 00min 30.6s` donde el overlay dice `18h 15min 13.8s`— y eso corrompe la
+# constante T0. Con la constante mala, el despeje devolvia TIRs de CINCO cifras
+# (12523.6, 12525.0, 12290.0) y se aceptaban como validos. Frames de la misma
+# rafaga leidos directo daban 56.4 y 57.6.
+#
+# Las dos reglas que faltaban:
+#   1. Un TIR despejado tiene que ser plausible. Las fases rojas medidas van de 75
+#      a 88 segundos; 12523.6 no es un TIR, es una lectura corrompida.
+#   2. Un despeje negativo NO es cero. `max(tir, 0.0)` convertia un dato ilegible
+#      en 0.0, y 0.0 significa "cruzo en amarillo": un timestamp mal leido
+#      absolvia una infraccion. Es el peor error posible en este proyecto.
+
+from triage.overlay.serie import TIR_MAXIMO_PLAUSIBLE, despejar  # noqa: E402
+
+
+def test_un_tir_despejado_absurdo_se_descarta():
+    """12523.6 sale de leer `12h 52min 3.6s` como si fuera el contador."""
+    assert despejar(instante=12530.0, constante=6.4) is None
+
+
+def test_un_tir_despejado_negativo_no_se_convierte_en_cero():
+    """Cero significa amarillo, o sea absolucion. Un ilegible no absuelve."""
+    assert despejar(instante=100.0, constante=150.0) is None
+
+
+def test_un_tir_despejado_plausible_pasa():
+    assert despejar(instante=1056.4, constante=1000.0) == 56.4
+
+
+def test_el_limite_es_inclusivo():
+    assert despejar(instante=TIR_MAXIMO_PLAUSIBLE, constante=0.0) == TIR_MAXIMO_PLAUSIBLE
+    assert despejar(instante=TIR_MAXIMO_PLAUSIBLE + 0.1, constante=0.0) is None

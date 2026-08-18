@@ -52,9 +52,16 @@ class Visibilidad:
 
 @dataclass(frozen=True)
 class Evidencia:
-    """Los cuatro frames que van al formulario."""
+    """Los cuatro frames que van al formulario.
+
+    `foto2` y `video_hasta` pueden faltar. Los dos cuelgan del frame en que el
+    vehiculo despeja la bocacalle, y hay un caso donde ese frame no se conoce: se
+    perdio el seguimiento antes de verlo salir. Ahi el caso va a REVISION, pero
+    foto1 y el inicio del video si se pueden calcular y se entregan igual — tirar
+    lo que se sabe obliga al operador a tipear cuatro campos en vez de dos.
+    """
     foto1: int
-    foto2: int
+    foto2: int | None
     video_desde: int
-    video_hasta: int
+    video_hasta: int | None
     calidad_foto1: CalidadFoto1

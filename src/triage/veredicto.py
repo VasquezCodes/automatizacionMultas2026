@@ -403,11 +403,16 @@ def _analizar_con_cajas(
     )
 
     veredicto = Veredicto(decision=resultado.decision, motivo=resultado.motivo)
-    if resultado.decision is not Decision.INFRACCION or resultado.evidencia is None:
+    if resultado.evidencia is None:
         return veredicto
 
     ev = resultado.evidencia
     camara = frames_url[0].camara
+    # Una revisión que ya trae evidencia calculada la entrega. Hoy la única que
+    # llega acá es la de salida sin confirmar, que trae `foto1` y el inicio del
+    # video: el operador elige los otros dos y no los cuatro.
+    if resultado.decision is not Decision.INFRACCION:
+        return con_formulario(veredicto, ev, camara)
     # El veredicto se apoya en el TIR del frame donde el frente cruzó la línea. Si
     # ese frame quedó sin TIR determinado, no hay con qué afirmar que cruzó en rojo.
     if cruce.c_inicio not in tir_por_indice:
