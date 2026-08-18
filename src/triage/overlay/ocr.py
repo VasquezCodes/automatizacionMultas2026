@@ -130,6 +130,15 @@ _motor = None
 _candado = threading.Lock()
 
 
+# El motor es uno solo para todo el proceso y por dentro es codigo nativo. Dos
+# inferencias a la vez sobre el mismo objeto tumban el proceso con SIGSEGV, y eso
+# es alcanzable de sobra: uvicorn atiende cada request en su propio hilo, y el
+# analisis corre la deteccion en un hilo aparte para solaparla con el OCR.
+#
+# `_candado` protege la CREACION; este protege el USO, que es lo que faltaba.
+_en_uso = threading.Lock()
+
+
 def motor():
     """Devuelve el motor de OCR, construyendolo la primera vez.
 
@@ -168,7 +177,8 @@ def _ocr_bloque(imagen: np.ndarray, bloque_y, bloque_x) -> list[dict]:
     ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
                           interpolation=cv2.INTER_CUBIC)
 
-    resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR))
+    with _en_uso:
+        resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR))
     return [
         {
             "x": min(p[0] for p in caja) / ESCALA + x0,
@@ -271,10 +281,11 @@ def leer_tir(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> float:
     gris = cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY) if recorte.ndim == 3 else recorte
     ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
                           interpolation=cv2.INTER_CUBIC)
-    resultado, _ = motor()(
-        cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
-        use_det=False, use_cls=False, use_rec=True,
-    )
+    with _en_uso:
+        resultado, _ = motor()(
+            cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
+            use_det=False, use_cls=False, use_rec=True,
+        )
     texto = "".join(r[0] for r in (resultado or []))
 
     valor = _numero(texto)
@@ -316,8 +327,9 @@ def leer_fecha(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> Marca:
                 if recorte.ndim == 3 else recorte)
         ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
                               interpolation=cv2.INTER_CUBIC)
-        resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
-                               use_det=False, use_cls=False, use_rec=True)
+        with _en_uso:
+            resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
+                                   use_det=False, use_cls=False, use_rec=True)
         texto = "".join(r[0] for r in (resultado or []))
     else:
         cajas = _renglon(imagen, BLOQUE_FECHA_Y, BLOQUE_FECHA_X, CENTRO_FECHA_Y)

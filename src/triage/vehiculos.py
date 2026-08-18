@@ -7,6 +7,7 @@ cola y correría el veredicto sistemáticamente hacia "hay infracción".
 """
 
 import os
+import threading
 from functools import cache
 
 import numpy as np
@@ -49,6 +50,13 @@ CONFIANZA_MINIMA = 0.30
 # 30 frames son 8 segundos, irrelevante al lado de una revision humana. Perder un
 # vehiculo, en cambio, significa atribuirle la infraccion a otro.
 MODELO = os.environ.get("TRIAGE_MODELO_YOLO", "yolo11l.pt")
+
+
+# Igual que el motor de OCR: un solo modelo para todo el proceso, codigo nativo
+# por dentro, y dos `predict` a la vez lo tumban con SIGSEGV. Se serializa la
+# inferencia. No cuesta rendimiento real —dos analisis simultaneos se pelearian la
+# misma CPU de todos modos— y evita que el servicio se caiga entero.
+_en_uso = threading.Lock()
 
 
 @cache
@@ -105,12 +113,13 @@ def detectar_cajas(
     modelo = _modelo()
     cajas_por_frame: dict[int, list[tuple[float, ...]]] = {}
     for indice in sorted(imagenes):
-        resultado = modelo.predict(
-            imagenes[indice],
-            classes=list(CLASES_VEHICULO),
-            conf=CONFIANZA_MINIMA,
-            verbose=False,
-        )[0]
+        with _en_uso:
+            resultado = modelo.predict(
+                imagenes[indice],
+                classes=list(CLASES_VEHICULO),
+                conf=CONFIANZA_MINIMA,
+                verbose=False,
+            )[0]
         cajas = resultado.boxes
         cajas_por_frame[indice] = [] if cajas is None else [
             (float(x1), float(y1), float(x2), float(y2), float(confianza))
