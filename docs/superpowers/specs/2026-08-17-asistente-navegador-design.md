@@ -52,16 +52,39 @@ las URLs de las miniaturas traen su propio token SAS.
 
 1. El operador abre el caso. La extensión detecta las miniaturas
    (`img[id^="img-"]`).
-2. Cuando la ráfaga terminó de cargar, la extensión llama a `/analizar` **sola**,
-   con el panel plegado. El análisis tarda 20-30 s y así esa espera se superpone
-   con el rato en que el operador mira las fotos.
+2. Apenas la ráfaga terminó de cargar, la extensión llama a `/analizar` **sola**,
+   con el panel plegado. El análisis tarda 20-30 s y arrancarlo cuanto antes hace
+   que esa espera se superponga con el rato en que el operador mira las fotos, en
+   vez de ser tiempo muerto. El panel plegado evita el anclaje: no se ve nada
+   hasta que se lo abre.
 3. Si el caso salió ciego, el panel dice sólo eso y no muestra nada más.
 4. Si no, al abrir el panel se ve: decisión y motivo, TIR del frame del cruce, los
    cuatro frames elegidos, y la patente con su score — señalada si vino por debajo
    de 0.90.
-5. El botón **Completar formulario** carga los seis campos.
+5. El botón **Completar formulario** carga los seis campos. Está disponible
+   también cuando el veredicto es REVISIÓN — ver abajo.
 6. El operador aprueba, anula o saltea en el portal. La extensión lo detecta y
    manda `/decision`.
+
+## Qué pasa cuando el veredicto es REVISIÓN
+
+El panel **igual ofrece completar el formulario**, con lo que el motor haya podido
+calcular. Una revisión no significa que el motor no sepa nada: significa que no se
+anima a resolverlo solo. Obligar a tipear todo a mano en esos casos sería tirar
+trabajo ya hecho.
+
+Pero no todas las revisiones son iguales, y el panel tiene que distinguirlas
+porque son los casos que el operador va a mirar con más atención:
+
+**Revisiones con evidencia calculada.** El motor encontró el cruce, eligió los
+cuatro frames, y la revisión vino de otra cosa: posible vehículo de emergencia,
+patente no reconocida, o falta el token de PlateRecognizer. Acá se completa igual
+y el panel muestra el motivo bien visible.
+
+**Revisiones sin evidencia.** No hay cruce que documentar: la ráfaga era ilegible,
+la cámara no está calibrada, el TIR supera la duración del rojo, se perdió el
+seguimiento antes de ver despejar, o cruzaron varios vehículos. Acá no hay nada
+que completar y el panel lo dice con el motivo.
 
 ## Mecánica del portal
 
@@ -117,6 +140,13 @@ en que despeja. Los dos salen de la geometría del cruce, medida, y no de un +15
 ## Cambios en el motor
 
 Chicos y acotados.
+
+**El veredicto conserva el formulario en las revisiones que lo tienen.** Hoy
+`analizar_rafaga` construye el `Formulario` sólo en la rama de INFRACCIÓN y sale
+antes en cualquier revisión, así que se pierden los cuatro frames aunque estén
+calculados. Los casos afectados son los que hoy salen por vehículo de emergencia,
+patente inválida o falta de token: en todos ellos `seleccionar_evidencia` ya
+devolvió evidencia. El cambio es adjuntarla también en esa salida.
 
 **`registro.registrar_decision` acepta un tercer desenlace: SALTEADO.** Hoy el
 campo es texto libre, así que ya lo acepta; lo que falta es que la métrica lo
