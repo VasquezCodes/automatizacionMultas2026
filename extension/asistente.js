@@ -175,10 +175,48 @@ function pintar() {
   }
 }
 
+/**
+ * Qué hizo el operador. Es lo que alimenta la métrica: sin esto, el muestreo
+ * ciego no mide nada.
+ *
+ * Son TRES desenlaces, no dos. `Siguiente` no rechaza: saltea, y saltear no es
+ * decidir. Guardarlo como si lo fuera contaría cada salteo como un desacuerdo del
+ * motor y hundiría la tasa de aciertos sobre un número falso.
+ */
+const DESENLACES = {
+  aprobarBtn: "APROBADO",
+  aprobar_next_Btn: "APROBADO",
+  anularFotoBtn: "RECHAZADO",
+  siguienteBtn: "SALTEADO"
+}
+
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
 // rama no existe (no hay `module`) y el archivo arranca el análisis como siempre.
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { escaparHtml, claseDecision, textoPatente }
 } else {
+  document.addEventListener(
+    "click",
+    (ev) => {
+      const boton = ev.target.closest("input[id], button[id]")
+      const desenlace = boton && DESENLACES[boton.id]
+      // Sin `fila_id` no hay caso registrado contra el cual anotar la decisión: es
+      // lo que pasa si el servicio estaba caído cuando se abrió el caso.
+      if (!desenlace || !estado || !estado.fila_id) return
+      // `keepalive` porque estos botones navegan: sin él, el pedido se cancela al
+      // irse la página y la decisión se pierde justo en el momento en que ocurre.
+      fetch(`${SERVICIO}/decision`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          fila_id: estado.fila_id,
+          decision_humana: desenlace
+        }),
+        keepalive: true
+      }).catch(() => {})
+      estado = null
+    },
+    true
+  )
   cuandoCargue(analizar)
 }
