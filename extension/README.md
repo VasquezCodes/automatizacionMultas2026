@@ -14,19 +14,20 @@ te muestra nada y lo trabajás a mano. Es a propósito. Es la única medición d
 el motor acierta que no está contaminada por haberte mostrado antes su opinión, y
 es lo que va a decidir si algún día se le puede confiar el balde de descarte.
 
-## Dos paneles
+## Dos paneles: uno automático, otro a pedido
 
-La extensión corre dos análisis en paralelo:
+La extensión corre dos herramientas:
 
-- **Escalón 1 (contenido.js)**: Lee el TIR del overlay, por frame. Muestra una tira
-  de datos sin decidir nada. Es lo que describe la tabla de "Qué significa cada cosa".
+- **Escalón 1 (contenido.js)**: Lee el TIR del overlay, por frame, **a pedido**. Cuando
+  apretás el botón "Leer ráfaga" muestra una tira de datos sin decidir nada. Es lo
+  que describe la tabla de "Qué significa cada cosa".
 - **Escalón 2 (asistente.js)**: Detecta el vehículo, encuentra dónde cruza, lee la
-  patente y emite un veredicto. Muestra el resultado en un panel plegado. Es lo que
-  describe la introducción.
+  patente y emite un veredicto. **Arranca automático** apenas la ráfaga termina de
+  cargar y muestra el resultado en un panel plegado. Es lo que describe la introducción.
 
-Ambos paneles conviven en la misma pantalla. El primero te da contexto mientras
-mirás las fotos; el segundo, después, te ofrece completar el formulario si su
-criterio te parece bien.
+Ambos paneles conviven en la misma pantalla. Mientras mirás las fotos, el asistente
+trabaja en segundo plano; cuando abrís el panel ves si se anima a decidir. El botón
+de TIR está disponible si necesitás más contexto.
 
 ## Instalar
 
