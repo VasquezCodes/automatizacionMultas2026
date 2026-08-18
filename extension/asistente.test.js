@@ -14,6 +14,7 @@ const {
   claseDecision,
   textoPatente,
   destinoDecision,
+  htmlBotonCompletar,
   SELECTOR_DESENLACES,
   DESENLACES
 } = require("./asistente.js")
@@ -114,8 +115,9 @@ test("destinoDecision: con la fila abierta, la decision va al registro", () => {
 })
 
 test("destinoDecision: decidido durante el analisis, se recuerda", () => {
-  // El analisis tarda 20-30s y la fila ya existe del lado del servicio con
-  // `decision_humana` NULL. Los casos que se deciden antes no son cualquiera:
+  // El analisis tarda 20-30s y la fila del registro recien se crea cuando
+  // `/analizar` responde: hasta entonces la decision no tiene contra que
+  // anotarse. Los casos que se deciden en ese rato no son cualquiera:
   // son los obvios y los CIEGOS, donde el operador no tiene ningun motivo para
   // esperar un panel que no le va a mostrar nada. Descartarlos se come justo la
   // parte facil de la muestra ciega, que es la unica medicion sin contaminar.
@@ -147,5 +149,28 @@ test("el filtro de desenlaces mira los ids, no los tags", () => {
   assert.ok(!/input|button/i.test(SELECTOR_DESENLACES))
   for (const id of Object.keys(DESENLACES)) {
     assert.ok(SELECTOR_DESENLACES.includes(`#${id}`), `falta ${id}`)
+  }
+})
+
+test("el boton de completar se dibuja deshabilitado si hay un llenado en curso", () => {
+  // `pintar()` reescribe el panel entero, asi que el `disabled` que se pone al
+  // hacer clic se pierde en el siguiente repintado. Plegar y desplegar el panel
+  // mientras se espera la recarga de los desplegables --hasta 5s, y es un gesto
+  // natural mientras se espera-- devolvia un boton habilitado y permitia una
+  // segunda corrida encima de la primera: la misma carrera de dos llenados
+  // pisandose, con el panel reportando exito y los selects vacios. El estado
+  // vive en el modulo y el render lo consulta.
+  assert.ok(htmlBotonCompletar(true).includes("disabled"))
+  assert.ok(!htmlBotonCompletar(false).includes("disabled"))
+})
+
+test("el boton en curso dice que esta trabajando", () => {
+  assert.ok(htmlBotonCompletar(true).includes("Completando"))
+  assert.ok(htmlBotonCompletar(false).includes("Completar formulario"))
+})
+
+test("el boton siempre conserva su id, que es de donde lo agarra el panel", () => {
+  for (const enCurso of [true, false]) {
+    assert.ok(htmlBotonCompletar(enCurso).includes('id="triage-completar"'))
   }
 })

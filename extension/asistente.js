@@ -18,14 +18,27 @@ let estado = null
 /**
  * Desenlace que ocurrió antes de que el análisis devolviera su `fila_id`.
  *
- * El análisis tarda 20-30 segundos y la fila ya existe del lado del servicio con
- * `decision_humana` NULL. Los casos que el operador resuelve en ese rato no son
- * una muestra al azar: son los obvios y los CIEGOS, donde no tiene ningún motivo
- * para esperar un panel que no le va a mostrar nada. Descartarlos se comía justo
- * la parte fácil de la muestra ciega, que es la única medición no contaminada
- * del acierto del motor.
+ * El análisis tarda 20-30 segundos y la fila del registro recién se crea cuando
+ * `/analizar` responde: hasta entonces no hay contra qué anotar la decisión, y
+ * por eso hace falta guardarla en algún lado. Los casos que el operador resuelve
+ * en ese rato no son una muestra al azar: son los obvios y los CIEGOS, donde no
+ * tiene ningún motivo para esperar un panel que no le va a mostrar nada.
+ * Descartarlos se comía justo la parte fácil de la muestra ciega, que es la
+ * única medición no contaminada del acierto del motor.
  */
 let desenlacePendiente = null
+
+/**
+ * Si hay un llenado del formulario corriendo ahora mismo.
+ *
+ * Vive en el módulo y no en el DOM porque `pintar()` reescribe el panel entero:
+ * plegarlo y desplegarlo mientras se espera la recarga de los desplegables
+ * —hasta 5 s, y es lo que uno hace justo mientras espera— volvía a emitir el
+ * botón sin `disabled` y habilitaba una segunda corrida encima de la primera.
+ * Eso es la carrera de dos llenados pisándose, con el panel reportando éxito y
+ * los selects vacíos.
+ */
+let completando = false
 
 /**
  * Si todavía puede llegar un `fila_id` para el caso que está en pantalla.
@@ -158,6 +171,13 @@ function textoPatente(v) {
   return `<span class="triage-patente-dudosa">⚠ ${valor}${renglones}</span>`
 }
 
+/** El botón que completa el formulario, según haya o no un llenado en curso. */
+function htmlBotonCompletar(enCurso) {
+  return enCurso
+    ? `<button id="triage-completar" disabled>Completando…</button>`
+    : `<button id="triage-completar">Completar formulario</button>`
+}
+
 function cuerpo() {
   if (!estado) return ""
   if (estado.cargando) return `<div class="triage-aviso">Analizando…</div>`
@@ -183,7 +203,7 @@ function cuerpo() {
        <div class="triage-fila"><span>video</span>
          <span>${escaparHtml(f.fotoVideoDesde)}..${escaparHtml(f.fotoVideoHasta)}</span></div>
        <div class="triage-fila"><span>dominio</span><span>${textoPatente(v)}</span></div>
-       <button id="triage-completar">Completar formulario</button>`
+       ${htmlBotonCompletar(completando)}`
     : `<div class="triage-aviso">No hay frames que completar.</div>`
 
   const clase = claseDecision(v.decision)
@@ -195,6 +215,17 @@ function cuerpo() {
       : ""}
     ${frames}
     <div class="triage-aviso" id="triage-resultado"></div>`
+}
+
+/** Escribe el resultado del llenado en el panel que esté en pantalla ahora.
+ *
+ * Se busca al momento de escribir porque entre el clic y la respuesta el panel
+ * pudo repintarse, y el nodo capturado antes ya estaría fuera del documento: el
+ * informe de qué se escribió y qué no es justo lo que no se puede perder.
+ */
+function mostrarResultado(texto) {
+  const salida = document.querySelector("#triage-resultado")
+  if (salida) salida.textContent = texto
 }
 
 function pintar() {
@@ -220,25 +251,38 @@ function pintar() {
   const completar = caja.querySelector("#triage-completar")
   if (completar) {
     completar.addEventListener("click", async () => {
-      const salida = caja.querySelector("#triage-resultado")
-      // Deshabilitado mientras corre. Un segundo clic encima del primero compite
-      // con la recarga de los desplegables del portal y termina escribiendo
-      // frames que el portal borra un instante después. Se rehabilita pase lo
-      // que pase: un botón muerto también deja al operador sin la herramienta.
+      // La bandera es la guarda de verdad: el `disabled` del elemento se pierde
+      // en cuanto `pintar()` vuelve a escribir el panel, y el botón que quede
+      // después de eso puede ser otro. El elemento se deshabilita igual, para
+      // que se vea, pero lo que impide la segunda corrida es esto.
+      if (completando) return
+      completando = true
       completar.disabled = true
       try {
         const { escritos, faltantes } = await completarFormulario(
           estado.veredicto.formulario
         )
-        salida.textContent = faltantes.length
-          ? `Completé ${escritos.join(", ")}. NO pude: ${faltantes.join(", ")}.`
-          : `Completé ${escritos.join(", ")}.`
+        mostrarResultado(
+          faltantes.length
+            ? `Completé ${escritos.join(", ")}. NO pude: ${faltantes.join(", ")}.`
+            : `Completé ${escritos.join(", ")}.`
+        )
       } catch (e) {
         // Igual que con el análisis: el error se muestra y ahí termina. El
         // operador nunca queda sin saber si el formulario quedó a medio llenar.
-        salida.textContent = `No pude completar el formulario (${e.message}). Cargalo a mano.`
+        mostrarResultado(
+          `No pude completar el formulario (${e.message}). Cargalo a mano.`
+        )
       } finally {
-        completar.disabled = false
+        // Se rehabilita pase lo que pase —un botón muerto también deja al
+        // operador sin la herramienta— y sobre el botón que esté vivo ahora,
+        // que no tiene por qué ser el mismo de recién.
+        completando = false
+        const vivo = document.querySelector("#triage-completar")
+        if (vivo) {
+          vivo.disabled = false
+          vivo.textContent = "Completar formulario"
+        }
       }
     })
   }
@@ -307,7 +351,10 @@ function registrarDesenlace(desenlace) {
   desenlacePendiente = destino.pendiente
   if (!destino.fila_id) return
   enviarDecision(destino.fila_id, desenlace)
-  estado = null
+  // Se borra el `fila_id` y nada más: alcanza para que un segundo clic no vuelva
+  // a anotar la misma decisión, y deja el panel mostrando lo que mostraba en vez
+  // de vaciarse en la cara del operador.
+  estado = { ...estado, fila_id: null }
 }
 
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
@@ -318,6 +365,7 @@ if (typeof module !== "undefined" && module.exports) {
     claseDecision,
     textoPatente,
     destinoDecision,
+    htmlBotonCompletar,
     SELECTOR_DESENLACES,
     DESENLACES
   }
