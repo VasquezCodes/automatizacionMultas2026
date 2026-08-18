@@ -8,3 +8,6 @@ registro.db
 img/
 datos/
 .env
+
+# Andamiaje de ejecucion de planes: es scratch, no historia.
+.superpowers/
