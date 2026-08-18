@@ -22,8 +22,12 @@ es lo que va a decidir si algún día se le puede confiar el balde de descarte.
    uv run python -m triage
    ```
 
-   El servicio lee patentes y otros datos del overlay, sin necesidad de
-   PlateRecognizer. Comprobá que anda en <http://127.0.0.1:8000/salud>. Si en
+   El servicio lee el TIR del overlay localmente. Para leer patentes necesita dos
+   servicios externos: PlateRecognizer (variable `PLATE_RECOGNIZER_TOKEN`) y un
+   detector de Roboflow (`ROBOFLOW_API_KEY`, `ROBOFLOW_WORKSPACE`, `ROBOFLOW_WORKFLOW`).
+   Las claves van en un archivo `.env` en la raíz del proyecto, que carga automáticamente
+   al arrancar. Si faltan claves, el análisis devuelve REVISION con un motivo
+   explicativo. Comprobá que anda en <http://127.0.0.1:8000/salud>. Si en
    `proveedores_ocr` aparece `DmlExecutionProvider`, está usando la GPU
    (~0,3 s por frame); si sólo aparece `CPUExecutionProvider`, funciona igual
    pero unas 15 veces más lento.
