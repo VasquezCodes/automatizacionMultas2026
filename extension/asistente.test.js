@@ -9,7 +9,14 @@
  */
 const { test } = require("node:test")
 const assert = require("node:assert")
-const { escaparHtml, claseDecision, textoPatente } = require("./asistente.js")
+const {
+  escaparHtml,
+  claseDecision,
+  textoPatente,
+  destinoDecision,
+  SELECTOR_DESENLACES,
+  DESENLACES
+} = require("./asistente.js")
 
 test("escaparHtml deja intacto el texto sin caracteres especiales", () => {
   assert.strictEqual(escaparHtml("AB123CD"), "AB123CD")
@@ -98,4 +105,47 @@ test("textoPatente: sin la bandera marca igual, que es el lado seguro", () => {
   // nadie valido. Marcar de mas cuesta una mirada; marcar de menos, una multa.
   const html = textoPatente({ patente: "AB123CD", patente_score: 0.99 })
   assert.ok(html.includes("triage-patente-dudosa"))
+})
+
+test("destinoDecision: con la fila abierta, la decision va al registro", () => {
+  const destino = destinoDecision({ fila_id: 7 }, "APROBADO", true)
+  assert.strictEqual(destino.fila_id, 7)
+  assert.strictEqual(destino.pendiente, null)
+})
+
+test("destinoDecision: decidido durante el analisis, se recuerda", () => {
+  // El analisis tarda 20-30s y la fila ya existe del lado del servicio con
+  // `decision_humana` NULL. Los casos que se deciden antes no son cualquiera:
+  // son los obvios y los CIEGOS, donde el operador no tiene ningun motivo para
+  // esperar un panel que no le va a mostrar nada. Descartarlos se come justo la
+  // parte facil de la muestra ciega, que es la unica medicion sin contaminar.
+  const destino = destinoDecision({ cargando: true }, "APROBADO", true)
+  assert.strictEqual(destino.fila_id, null)
+  assert.strictEqual(destino.pendiente, "APROBADO")
+})
+
+test("destinoDecision: sin analisis en curso ni fila, se descarta", () => {
+  // El analisis termino en error: nunca va a haber `fila_id` para este caso.
+  // Recordarlo lo anotaria contra el caso siguiente, que es peor que perderlo.
+  const destino = destinoDecision({ error: "no respondio" }, "APROBADO", false)
+  assert.strictEqual(destino.fila_id, null)
+  assert.strictEqual(destino.pendiente, null)
+})
+
+test("destinoDecision: saltear se recuerda igual que decidir", () => {
+  // SALTEADO tambien se registra: el servicio lo cuenta aparte, no como
+  // desacuerdo. Perderlo seria perder que el caso no era obvio para nadie.
+  assert.strictEqual(
+    destinoDecision({ cargando: true }, "SALTEADO", true).pendiente, "SALTEADO")
+})
+
+test("el filtro de desenlaces mira los ids, no los tags", () => {
+  // El diseno del portal solo garantiza los ids. En `multas-copilot`
+  // `#aprobar_next_Btn` se castea a HTMLElement, no a HTMLButtonElement: si
+  // alguno es un <a> o un <div>, un filtro por tag no registra nada y no da
+  // ninguna senal de que dejo de registrar.
+  assert.ok(!/input|button/i.test(SELECTOR_DESENLACES))
+  for (const id of Object.keys(DESENLACES)) {
+    assert.ok(SELECTOR_DESENLACES.includes(`#${id}`), `falta ${id}`)
+  }
 })

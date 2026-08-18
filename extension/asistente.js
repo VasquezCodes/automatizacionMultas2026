@@ -15,6 +15,28 @@
 
 let estado = null
 
+/**
+ * Desenlace que ocurrió antes de que el análisis devolviera su `fila_id`.
+ *
+ * El análisis tarda 20-30 segundos y la fila ya existe del lado del servicio con
+ * `decision_humana` NULL. Los casos que el operador resuelve en ese rato no son
+ * una muestra al azar: son los obvios y los CIEGOS, donde no tiene ningún motivo
+ * para esperar un panel que no le va a mostrar nada. Descartarlos se comía justo
+ * la parte fácil de la muestra ciega, que es la única medición no contaminada
+ * del acierto del motor.
+ */
+let desenlacePendiente = null
+
+/**
+ * Si todavía puede llegar un `fila_id` para el caso que está en pantalla.
+ *
+ * Arranca en `true` porque el operador puede decidir antes de que el análisis
+ * siquiera empiece. Pasa a `false` cuando el análisis termina, con veredicto o
+ * con error: a partir de ahí un desenlace sin `fila_id` no corresponde a ninguna
+ * fila, y recordarlo lo anotaría contra el caso siguiente.
+ */
+let esperandoFilaId = true
+
 // El análisis normal tarda 20-30s. 120s cubre ese margen de sobra sin dejar la
 // promesa colgada para siempre si el servicio acepta la conexión y se cuelga:
 // sin esto "Analizando…" queda fijo en pantalla sin ningún aviso.
@@ -52,7 +74,11 @@ function cuandoCargue(alListo) {
 
 async function analizar() {
   const urls = miniaturas().map((m) => m.url)
-  if (!urls.length) return
+  if (!urls.length) {
+    // Sin ráfaga no hay análisis, así que tampoco va a llegar ningún `fila_id`.
+    esperandoFilaId = false
+    return
+  }
   estado = { cargando: true }
   pintar()
 
@@ -73,9 +99,21 @@ async function analizar() {
     const mensaje =
       e.name === "AbortError" ? "no respondió a tiempo (120s)" : e.message
     estado = { error: mensaje }
+    // Nunca hubo `fila_id` y ya no va a haberlo: lo que el operador haya
+    // decidido mientras tanto se descarta sin ruido, que es la regla del
+    // proyecto — un error termina en que trabaja como hoy, no en otra cosa.
+    desenlacePendiente = null
   } finally {
     clearTimeout(venceTimeout)
   }
+
+  // Antes de pintar: si el operador ya decidió, la decisión se anota ahora que
+  // hay fila donde anotarla.
+  const pendiente = desenlacePendiente
+  desenlacePendiente = null
+  esperandoFilaId = false
+  if (pendiente) registrarDesenlace(pendiente)
+
   pintar()
 }
 
@@ -221,31 +259,76 @@ const DESENLACES = {
   siguienteBtn: "SALTEADO"
 }
 
+/**
+ * Por ID, no por tag.
+ *
+ * El diseño del portal garantiza los identificadores, no los elementos: en
+ * `multas-copilot`, `#aprobar_next_Btn` se castea a `HTMLElement` y no a
+ * `HTMLButtonElement`. Con un filtro por tag, un `<a>` o un `<div>` no registra
+ * nada y no queda ninguna señal de que dejó de registrar: el modo sombra
+ * recolectaría cero y se vería igual que si funcionara.
+ */
+const SELECTOR_DESENLACES = Object.keys(DESENLACES)
+  .map((id) => `#${id}`)
+  .join(", ")
+
+/**
+ * Adónde va un desenlace: a la fila del registro, a la memoria, o a ningún lado.
+ *
+ * Es pura para poder probar los tres caminos, que es donde se decide si la
+ * medición del modo sombra tiene agujeros.
+ */
+function destinoDecision(estadoActual, desenlace, puedeLlegarFila) {
+  if (estadoActual && estadoActual.fila_id) {
+    return { fila_id: estadoActual.fila_id, pendiente: null }
+  }
+  if (puedeLlegarFila) return { fila_id: null, pendiente: desenlace }
+  return { fila_id: null, pendiente: null }
+}
+
+function enviarDecision(fila_id, desenlace) {
+  // `keepalive` porque estos botones navegan: sin él, el pedido se cancela al
+  // irse la página y la decisión se pierde justo en el momento en que ocurre.
+  fetch(`${SERVICIO}/decision`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ fila_id, decision_humana: desenlace }),
+    keepalive: true
+  }).catch((e) => {
+    // Tragado en silencio, el modo sombra puede recolectar cero y verse igual
+    // que si funcionara. No molesta al operador —su trabajo sigue igual— pero
+    // deja rastro de por qué el registro quedó vacío.
+    console.warn("triage: no pude registrar la decisión del operador", e)
+  })
+}
+
+function registrarDesenlace(desenlace) {
+  const destino = destinoDecision(estado, desenlace, esperandoFilaId)
+  desenlacePendiente = destino.pendiente
+  if (!destino.fila_id) return
+  enviarDecision(destino.fila_id, desenlace)
+  estado = null
+}
+
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
 // rama no existe (no hay `module`) y el archivo arranca el análisis como siempre.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { escaparHtml, claseDecision, textoPatente }
+  module.exports = {
+    escaparHtml,
+    claseDecision,
+    textoPatente,
+    destinoDecision,
+    SELECTOR_DESENLACES,
+    DESENLACES
+  }
 } else {
   document.addEventListener(
     "click",
     (ev) => {
-      const boton = ev.target.closest("input[id], button[id]")
+      const boton = ev.target.closest(SELECTOR_DESENLACES)
       const desenlace = boton && DESENLACES[boton.id]
-      // Sin `fila_id` no hay caso registrado contra el cual anotar la decisión: es
-      // lo que pasa si el servicio estaba caído cuando se abrió el caso.
-      if (!desenlace || !estado || !estado.fila_id) return
-      // `keepalive` porque estos botones navegan: sin él, el pedido se cancela al
-      // irse la página y la decisión se pierde justo en el momento en que ocurre.
-      fetch(`${SERVICIO}/decision`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          fila_id: estado.fila_id,
-          decision_humana: desenlace
-        }),
-        keepalive: true
-      }).catch(() => {})
-      estado = null
+      if (!desenlace) return
+      registrarDesenlace(desenlace)
     },
     true
   )
