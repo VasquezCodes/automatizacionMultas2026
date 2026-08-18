@@ -54,3 +54,23 @@ def test_muestreo_ciego_es_estable_para_el_mismo_evento():
 def test_muestreo_ciego_toma_aproximadamente_uno_de_cada_diez():
     ciegos = sum(es_ciego(f"evt-{i}") for i in range(1000))
     assert 60 <= ciegos <= 140
+
+
+def test_un_caso_salteado_no_cuenta_como_desacuerdo(tmp_path):
+    """Saltear no es decidir, y contarlo como decision hunde la tasa de aciertos.
+
+    `metricas` compara la decision del motor contra la humana. Si un salteo
+    entrara en esa cuenta, el motor diria INFRACCION, el humano no diria APROBADO,
+    y la metrica lo leeria como error del motor. Con suficientes salteos la
+    decision de automatizar se tomaria sobre un numero falso.
+    """
+    r = Registro(tmp_path / "registro.db")
+    f1 = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=True)
+    r.registrar_decision(f1, "APROBADO")
+    f2 = r.registrar_veredicto("evt-2", veredicto_ok(), ciego=True)
+    r.registrar_decision(f2, "SALTEADO")
+
+    m = r.metricas()
+    assert m["ciegos"] == 1, "el salteado no entra en la comparacion"
+    assert m["coincidencias"] == 1
+    assert m["salteados"] == 1, "pero se cuenta aparte: el caso no era obvio"

@@ -15,6 +15,10 @@ from triage.veredicto import Veredicto
 
 VERSION_CODIGO = "0.1.0"
 
+# `SALTEADO` no es una decision: es la ausencia de una, y por eso queda fuera de
+# la comparacion contra el motor.
+SALTEADO = "SALTEADO"
+
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS eventos (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,16 +112,28 @@ class Registro:
         return dict(fila) if fila else {}
 
     def metricas(self) -> dict:
-        """Las dos preguntas del spec: falsos negativos y tasa de abstención."""
+        """Las dos preguntas del spec: falsos negativos y tasa de abstención.
+
+        Los salteados quedan afuera de la comparación. El humano no decidió, así
+        que no hay contra qué comparar; meterlos contaría cada salteo como un
+        error del motor. Se cuentan aparte porque dicen algo distinto y también
+        útil: que el caso no era obvio tampoco para la persona.
+        """
         equivalente = {"INFRACCION": "APROBADO", "NO_INFRACCION": "RECHAZADO"}
         with self._conexion() as con:
             filas = con.execute(
                 "SELECT decision, decision_humana FROM eventos "
-                "WHERE ciego = 1 AND decision_humana IS NOT NULL"
+                "WHERE ciego = 1 AND decision_humana IS NOT NULL "
+                "AND decision_humana != ?",
+                (SALTEADO,),
             ).fetchall()
             total = con.execute("SELECT COUNT(*) AS n FROM eventos").fetchone()["n"]
             abstenciones = con.execute(
                 "SELECT COUNT(*) AS n FROM eventos WHERE decision = 'REVISION'"
+            ).fetchone()["n"]
+            salteados = con.execute(
+                "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
+                (SALTEADO,),
             ).fetchone()["n"]
 
         coincidencias = sum(
@@ -133,5 +149,6 @@ class Registro:
             "ciegos": len(filas),
             "coincidencias": coincidencias,
             "falsos_negativos": falsos_negativos,
+            "salteados": salteados,
             "tasa_abstencion": abstenciones / total if total else 0.0,
         }
