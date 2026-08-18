@@ -19,6 +19,9 @@ from triage.emergencia import (
     detectar as detectar_emergencia,
     motivo as motivo_emergencia,
 )
+from concurrent.futures import ThreadPoolExecutor
+
+from triage.asociacion import asociar
 from triage.chapa import detector_del_entorno
 from triage.evidencia import seleccionar_evidencia
 from triage.overlay.ocr import leer_fases
@@ -30,7 +33,7 @@ from triage.overlay.serie import (
 )
 from triage.lector_dominio import leer_dominio
 from triage.rafaga import es_multicarril, parsear_rafaga
-from triage.vehiculos import detectar_trazas
+from triage.vehiculos import detectar_cajas
 
 # Tolerancia de la guarda de coherencia, en segundos. El overlay tiene resolución
 # de décimas, así que una diferencia mayor no es redondeo: es una lectura mala.
@@ -260,6 +263,27 @@ def analizar_rafaga(
     # diez frames. `leer_rafaga` despeja los que faltan desde su timestamp, y
     # `ordenar_temporalmente` los pone en orden real: en el tramo amarillo todos
     # valen TIR 0.0 y solo el timestamp los distingue.
+    # El detector arranca YA, en paralelo con el OCR. No depende del overlay: sólo
+    # la asociación necesita los instantes, y eso es aritmética. El OCR usa la GPU
+    # por DirectML y el detector la CPU, así que solaparlos ahorra ~7 s de 17 en
+    # una ráfaga de 22 frames, con las mismas cajas.
+    #
+    # `shutdown(wait=False)` en el `finally`: si el overlay resulta ilegible se
+    # sale sin esperar a un detector cuyo resultado ya no le importa a nadie.
+    detector_cpu = ThreadPoolExecutor(max_workers=1)
+    try:
+        cajas_futuro = detector_cpu.submit(detectar_cajas, imagenes)
+        return _analizar_con_cajas(
+            imagenes, frames_url, config, repo_camaras, api_key, cajas_futuro
+        )
+    finally:
+        detector_cpu.shutdown(wait=False)
+
+
+def _analizar_con_cajas(
+    imagenes, frames_url, config, repo_camaras, api_key, cajas_futuro
+) -> Veredicto:
+    """El resto del análisis, con la detección de vehículos ya en vuelo."""
     try:
         lecturas = ordenar_temporalmente(leer_rafaga(imagenes))
     except RafagaIlegible as e:
@@ -281,7 +305,7 @@ def analizar_rafaga(
     # la asociacion entre frames extrapola por tiempo, no por indice de rafaga.
     instantes = {l.indice: l.instante for l in lecturas if l.instante is not None}
     infractores = analizar_cruces(
-        trazas=detectar_trazas(imagenes, instantes),
+        trazas=asociar(cajas_futuro.result(), instantes),
         entrada=config.linea,
         salidas=config.tramos_salida or [config.linea],
         tamano=(ancho, alto),

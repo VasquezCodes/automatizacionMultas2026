@@ -5,6 +5,7 @@ Los SAS tokens vencen en horas. Un 404 puede significar "el token venció" o
 `se=` de la query string ANTES de pedir.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -46,7 +47,22 @@ def descargar(url: str, client: httpx.Client) -> bytes:
     return respuesta.content
 
 
+# Una ráfaga son 10-25 imágenes de varios MB contra Azure. En fila eran otros
+# tantos round-trips completos, y medía casi tanto como el OCR y el detector
+# juntos. No es cómputo: es latencia, y la latencia se solapa.
+DESCARGAS_EN_PARALELO = 8
+
+
 def descargar_rafaga(frames: list[FrameURL]) -> dict[int, bytes]:
-    """Descarga toda la ráfaga de una. No se encolan URLs para después."""
-    with httpx.Client() as client:
-        return {f.indice: descargar(f.url, client) for f in frames}
+    """Descarga toda la ráfaga de una. No se encolan URLs para después.
+
+    Si un frame falla, falla la ráfaga entera: analizar media ráfaga daría un
+    veredicto sobre evidencia incompleta, que es peor que no dar ninguno.
+    """
+    if not frames:
+        return {}
+    with httpx.Client() as client, ThreadPoolExecutor(
+        max_workers=min(DESCARGAS_EN_PARALELO, len(frames))
+    ) as pool:
+        pedidos = {f.indice: pool.submit(descargar, f.url, client) for f in frames}
+        return {indice: futuro.result() for indice, futuro in pedidos.items()}

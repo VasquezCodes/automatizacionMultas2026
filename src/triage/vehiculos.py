@@ -85,6 +85,23 @@ def detectar_trazas(
     frames de una ráfaga no están igualmente espaciados —hay intervalos de 0.2 s y
     de 1.0 s en la misma ráfaga— y sin el dato la extrapolación asume que sí.
     """
+    return asociar(detectar_cajas(imagenes), instantes)
+
+
+def detectar_cajas(
+    imagenes: dict[int, np.ndarray],
+) -> dict[int, list[tuple[float, ...]]]:
+    """Las cajas de vehículos de cada frame, sin asociarlas entre sí.
+
+    Está separado de la asociación porque no depende del overlay: se puede correr
+    mientras el OCR todavía está leyendo los TIR. El detector usa la CPU y el OCR
+    la GPU por DirectML, así que solaparlos ahorró 7 s de 17 en una ráfaga de 22
+    frames, sin cambiar una sola caja.
+
+    Se detecta frame por frame y no en lote: medido, el lote es MÁS lento acá
+    (x0.8 con lotes de 4, 8 y 16), porque el modelo corre en CPU y ahí no hay
+    paralelismo de lote que ganar.
+    """
     modelo = _modelo()
     cajas_por_frame: dict[int, list[tuple[float, ...]]] = {}
     for indice in sorted(imagenes):
@@ -101,5 +118,4 @@ def detectar_trazas(
                 cajas.xyxy.tolist(), cajas.conf.tolist(), strict=True
             )
         ]
-
-    return asociar(cajas_por_frame, instantes)
+    return cajas_por_frame

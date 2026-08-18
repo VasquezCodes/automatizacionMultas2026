@@ -50,6 +50,17 @@ let completando = false
  */
 let esperandoFilaId = true
 
+/**
+ * Qué caso es el vigente. Sube con cada ráfaga nueva.
+ *
+ * El análisis tarda 20-30 s y el operador puede apretar `Siguiente` en el medio.
+ * Sin esto, la respuesta del caso viejo llegaba después y se pintaba sobre el
+ * nuevo: un veredicto que parece de la ráfaga que estás mirando y es de otra.
+ * Cada tarea se queda con el número que le tocó y se descarta si ya no es el
+ * vigente.
+ */
+let generacion = 0
+
 // El análisis normal tarda 20-30s. 120s cubre ese margen de sobra sin dejar la
 // promesa colgada para siempre si el servicio acepta la conexión y se cuelga:
 // sin esto "Analizando…" queda fijo en pantalla sin ningún aviso.
@@ -125,6 +136,7 @@ async function consultarCamara(url) {
 
 /** Punto de entrada: calibrar si hace falta, y recién después analizar. */
 async function arrancar() {
+  const mio = ++generacion
   // Caso nuevo: nada del anterior sobrevive. El veredicto viejo en pantalla sería
   // el de otra ráfaga, un desenlace pendiente se anotaría contra la fila
   // equivocada, y el panel tiene que volver a estar plegado — el operador todavía
@@ -143,6 +155,7 @@ async function arrancar() {
     return
   }
   const decision = arranque(await consultarCamara(urls[0]))
+  if (mio !== generacion) return
   if (decision.accion === "calibrar") {
     // El panel se abre solo: acá no hay veredicto que pueda anclar el criterio,
     // hay una tarea que el operador tiene que hacer para que el análisis exista.
@@ -153,7 +166,7 @@ async function arrancar() {
   await analizar()
 }
 
-async function analizar() {
+async function analizar(mio = generacion) {
   const urls = miniaturas().map((m) => m.url)
   if (!urls.length) {
     // Sin ráfaga no hay análisis, así que tampoco va a llegar ningún `fila_id`.
@@ -173,12 +186,19 @@ async function analizar() {
       signal: control.signal
     })
     if (!r.ok) throw new Error(`el servicio respondió ${r.status}`)
-    estado = await r.json()
+    const datos = await r.json()
+    // Llegó tarde: mientras se analizaba, el operador pasó a otro caso. Pintar
+    // esto ahora sería mostrar el veredicto de una ráfaga sobre las fotos de otra.
+    if (mio !== generacion) return
+    estado = datos
   } catch (e) {
     // Mismo aviso que "no pude hablar con el servicio": lo que cambia es la
     // causa, no lo que tiene que hacer el operador (seguir a mano).
     const mensaje =
       e.name === "AbortError" ? "no respondió a tiempo (120s)" : e.message
+    // El error también es del caso viejo: mostrarlo sobre el nuevo mandaría a
+    // trabajar a mano una ráfaga que quizá se está analizando bien ahora mismo.
+    if (mio !== generacion) return
     estado = { error: mensaje }
     // Nunca hubo `fila_id` y ya no va a haberlo: lo que el operador haya
     // decidido mientras tanto se descarta sin ruido, que es la regla del

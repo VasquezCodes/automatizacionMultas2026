@@ -1,5 +1,7 @@
 """Endpoint local. No sabe nada del sitio web: recibe URLs, devuelve veredictos."""
 
+import logging
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -52,6 +54,9 @@ class PedidoCalibracion(BaseModel):
     margen_video: int = 5
 
 
+log = logging.getLogger("triage")
+
+
 def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
     app = FastAPI(title="Triage de multas — servicio local")
 
@@ -87,10 +92,21 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
         `fila_id`, así que una decisión ya anotada sigue apuntando adonde
         apuntaba y las métricas se cuentan sobre casos, no sobre visitas.
         """
+        arranque = time.perf_counter()
         veredicto = analizar_rafaga(
             urls=pedido.urls,
             repo_camaras=repo,
             api_key=api_key,
+        )
+        # El log es la unica ventana a por que un caso salio como salio: sin esto,
+        # "me da puro revision" no se puede diagnosticar sin reproducir a mano.
+        # Va con el tiempo porque es tambien la unica medicion de donde se va.
+        log.info(
+            "%s  %.1fs  %s  %s",
+            pedido.evento_id[-28:],
+            time.perf_counter() - arranque,
+            veredicto.decision.value,
+            veredicto.motivo,
         )
         ciego = es_ciego(pedido.evento_id)
         fila_id = registro.registrar_veredicto(pedido.evento_id, veredicto, ciego)
