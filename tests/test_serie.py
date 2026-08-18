@@ -102,20 +102,21 @@ def test_rafaga_sin_ninguna_lectura_levanta(monkeypatch):
 
 
 def test_un_despeje_negativo_deja_el_frame_afuera_en_vez_de_ponerlo_en_cero(monkeypatch):
-    """Este test afirmaba lo contrario y estaba equivocado.
+    """Un negativo enorme no es amarillo: es la fecha leida mal.
 
-    Antes se hacia `max(tir, 0.0)`, con el argumento de que el contador nunca es
-    negativo. Es cierto que no lo es, y por eso mismo una resta negativa no es un
-    contador: es una lectura corrompida, casi siempre del renglon de la fecha.
+    Antes se hacia `max(tir, 0.0)` para todos los negativos. Para los CHICOS esta
+    bien —el frame es anterior al rojo y ahi el contador vale 0.0— pero para uno de
+    novecientos segundos no: convertirlo en 0.0 no lo corrige, lo disfraza, y le
+    pone el unico valor que significa "cruzo en amarillo", o sea que NO corresponde
+    multa. Un timestamp mal leido terminaba absolviendo en silencio, en el balde de
+    descarte.
 
-    Convertirla en 0.0 no la corrige, la disfraza — y le pone el unico valor que
-    significa "cruzo en amarillo", o sea que NO corresponde multa. Un timestamp mal
-    leido terminaba absolviendo, en silencio, en el balde de descarte. El frame
-    queda afuera y el llamador decide si con el resto alcanza.
+    Los separa la duracion de la propia rafaga. Este frame precede al rojo por mil
+    segundos en una rafaga que abarca uno: queda afuera.
     """
     imagenes = montar(monkeypatch,
                       tir={0: 0.0, 1: 1.0, 2: None},
-                      fecha={0: 100.0, 1: 101.0, 2: 99.0})
+                      fecha={0: 100.0, 1: 101.0, 2: -900.0})
     lecturas = leer_rafaga(imagenes)
     assert 2 not in {l.indice for l in lecturas}
 
@@ -195,19 +196,39 @@ from triage.overlay.serie import TIR_MAXIMO_PLAUSIBLE, despejar  # noqa: E402
 
 
 def test_un_tir_despejado_absurdo_se_descarta():
-    """12523.6 sale de leer `12h 52min 3.6s` como si fuera el contador."""
-    assert despejar(instante=12530.0, constante=6.4) is None
+    """12523.6 sale de leer las 12h 52min 3.6s como si fuera el contador."""
+    assert despejar(instante=12530.0, constante=6.4, ventana=6.0) is None
 
 
-def test_un_tir_despejado_negativo_no_se_convierte_en_cero():
-    """Cero significa amarillo, o sea absolucion. Un ilegible no absuelve."""
-    assert despejar(instante=100.0, constante=150.0) is None
+def test_un_frame_anterior_al_rojo_vale_cero_y_eso_es_correcto():
+    """La rafaga arranca en amarillo, y ahi el contador esta clavado en 0.0.
+
+    Es el caso normal y no una excepcion: la rafaga captura la aproximacion antes
+    de que arranque el rojo. Descartar estos frames dejaba la rafaga sin sus
+    primeros y con lecturas directas equivocadas de 0.9 en su lugar, que rompian
+    la constante y mandaban a revision un caso que estaba resuelto.
+    """
+    assert despejar(instante=57816.0, constante=57817.0, ventana=6.0) == 0.0
+
+
+def test_un_negativo_mas_grande_que_la_rafaga_es_basura_y_no_amarillo():
+    """Cero significa que cruzo en amarillo, o sea absolucion: no se regala.
+
+    Un frame no puede preceder al arranque del rojo por mas tiempo del que abarca
+    la rafaga entera. Si la resta da eso, el timestamp se leyo mal: en Berazategui,
+    novecientos segundos de error por confundir los minutos.
+    """
+    assert despejar(instante=57000.0, constante=57900.0, ventana=6.0) is None
 
 
 def test_un_tir_despejado_plausible_pasa():
-    assert despejar(instante=1056.4, constante=1000.0) == 56.4
+    assert despejar(instante=1056.4, constante=1000.0, ventana=60.0) == 56.4
 
 
-def test_el_limite_es_inclusivo():
-    assert despejar(instante=TIR_MAXIMO_PLAUSIBLE, constante=0.0) == TIR_MAXIMO_PLAUSIBLE
-    assert despejar(instante=TIR_MAXIMO_PLAUSIBLE + 0.1, constante=0.0) is None
+def test_el_limite_de_arriba_es_inclusivo():
+    assert despejar(
+        instante=TIR_MAXIMO_PLAUSIBLE, constante=0.0, ventana=6.0
+    ) == TIR_MAXIMO_PLAUSIBLE
+    assert despejar(
+        instante=TIR_MAXIMO_PLAUSIBLE + 0.1, constante=0.0, ventana=6.0
+    ) is None

@@ -88,18 +88,52 @@ def _constante(directas: dict[int, tuple[float, float]]) -> float | None:
     return sum(de_acuerdo) / len(de_acuerdo)
 
 
-def despejar(instante: float, constante: float) -> float | None:
+def _ventana(instantes, constante: float | None) -> float:
+    """Cuanto abarca la rafaga, en segundos, segun los timestamps creibles.
+
+    Es la cota de cuanto puede preceder un frame al arranque del rojo: mas que eso
+    y el timestamp no es de esta rafaga.
+
+    Se mide SOLO sobre los timestamps que caen cerca de la constante. Tomando
+    todos, un timestamp corrompido inflaba la ventana que justamente tenia que
+    atraparlo: un error de novecientos segundos daba una ventana de mil, y despues
+    cualquier disparate entraba comodo.
+    """
+    if constante is None:
+        return 0.0
+    creibles = [
+        t for t in instantes
+        if -TIR_MAXIMO_PLAUSIBLE <= t - constante <= TIR_MAXIMO_PLAUSIBLE
+    ]
+    return max(creibles) - min(creibles) if creibles else 0.0
+
+
+def despejar(instante: float, constante: float, ventana: float) -> float | None:
     """El TIR de un frame a partir de su timestamp, o None si no es plausible.
 
-    `None` es "no se sabe", y no se traduce a cero. Cero es un valor con
-    significado propio —el contador clavado en amarillo, o sea que NO corresponde
-    multa— asi que devolverlo cuando la resta da negativo convertiria un dato
-    ilegible en una absolucion. Es el peor error posible en este proyecto: nadie se
-    entera de una infraccion que cae en el balde de descarte.
+    Una resta NEGATIVA tiene dos significados opuestos y hay que separarlos:
+
+    - Chica: el frame es anterior al rojo. La rafaga empieza antes, capturando la
+      aproximacion durante el amarillo, y ahi el contador esta clavado en 0.0. Ese
+      0.0 es el valor correcto, no una correccion de conveniencia.
+    - Enorme: el timestamp se leyo mal. Pasa en Berazategui, donde el renglon de la
+      fecha sale como las 18h 00min 30.6s en vez de las 18h 15min 13.8s:
+      novecientos segundos de error.
+
+    Los separa `ventana`, que es cuanto dura la propia rafaga. Un frame no puede
+    preceder al arranque del rojo por mas tiempo del que abarca la rafaga entera,
+    porque entonces no seria de esta rafaga. La cota sale del dato y no de una
+    constante elegida a dedo.
+
+    Devolver 0.0 en el segundo caso seria lo peor que puede hacer este sistema:
+    0.0 significa que cruzo en amarillo, o sea que NO corresponde multa, y un
+    timestamp mal leido terminaria absolviendo una infraccion en silencio.
     """
     tir = round(instante - constante, 1)
-    if tir < 0 or tir > TIR_MAXIMO_PLAUSIBLE:
+    if tir > TIR_MAXIMO_PLAUSIBLE:
         return None
+    if tir < 0:
+        return 0.0 if -tir <= ventana + TOLERANCIA else None
     return tir
 
 
@@ -137,6 +171,7 @@ def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
         i: (tir_directo[i], instantes[i]) for i in tir_directo if i in instantes
     }
     constante = _constante(ambas)
+    ventana = _ventana(instantes.values(), constante)
 
     lecturas: list[LecturaFrame] = []
     for indice in sorted(imagenes):
@@ -146,24 +181,20 @@ def leer_rafaga(imagenes: dict[int, np.ndarray]) -> list[LecturaFrame]:
         # mala: la constante la sostienen muchos frames y ella uno solo. Se
         # descarta y se deja que el despeje la reponga.
         despejado = (
-            despejar(instante, constante)
+            despejar(instante, constante, ventana)
             if constante is not None and instante is not None
             else None
         )
         # Una lectura directa que contradice la constante del evento es una lectura
         # mala: la constante la sostienen muchos frames y ella uno solo. Se
-        # descarta y se deja que el despeje la reponga.
-        #
-        # Pero solo si el despeje tiene algo plausible con que reponerla. Si la
-        # constante esta corrompida —pasa cuando el renglon de la fecha se lee
-        # mal— la sospechosa es la constante, no la lectura: tirar la directa
-        # dejaria la rafaga sin ningun TIR o, peor, con puros valores absurdos.
+        # descarta y se deja que el despeje la reponga. Si el despeje tampoco da
+        # algo plausible, el frame queda sin determinar, que es la respuesta
+        # honesta: nunca se conserva un valor que ya se sabe equivocado.
         if (
             directo is not None
             and constante is not None
             and instante is not None
             and directo > 0
-            and despejado is not None
             and abs(instante - directo - constante) > TOLERANCIA
         ):
             directo = None
