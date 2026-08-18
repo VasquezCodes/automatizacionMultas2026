@@ -64,8 +64,13 @@ las URLs de las miniaturas traen su propio token SAS.
    hasta que se lo abre.
 3. Si el caso salió ciego, el panel dice sólo eso y no muestra nada más.
 4. Si no, al abrir el panel se ve: decisión y motivo, TIR del frame del cruce, los
-   cuatro frames elegidos, y la patente con su score — señalada si vino por debajo
-   de 0.90.
+   cuatro frames elegidos, y la patente con su score. La patente lleva hasta **dos
+   marcas independientes**, que pueden aparecer juntas o sueltas: una si el motor
+   no le encontró formato argentino válido (`patente_valida: false`, el mismo
+   motivo por el que el caso sale a REVISIÓN) y otra si el score vino por debajo
+   de 0.90. Son cosas distintas —el formato de la patente y la confianza del
+   lector en los caracteres— y marcar sólo por score dejaba pasar limpia una
+   patente inválida con score alto.
 5. El botón **Completar formulario** carga los seis campos. Está disponible
    también cuando el veredicto es REVISIÓN — ver abajo.
 6. El operador aprueba, anula o saltea en el portal. La extensión lo detecta y
