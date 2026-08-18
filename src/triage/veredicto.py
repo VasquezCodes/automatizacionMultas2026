@@ -76,6 +76,18 @@ class Veredicto(BaseModel):
     formulario: Formulario = Formulario()
 
 
+def cruzo_en_rojo(indice_cruce: int, tir_por_indice: dict[int, float]) -> bool:
+    """Si el vehiculo que cruzo en ese frame lo hizo con el rojo ya iniciado.
+
+    TIR 0.0 es el contador clavado mientras no hay rojo: cruzo en amarillo y no
+    corresponde multa. Un frame sin TIR determinado cuenta como candidato, porque
+    callarse no es absolver: descartarlo dejaria pasar a otro vehiculo como unico
+    infractor y se emitiria un acta sin que nadie mire la duda.
+    """
+    tir = tir_por_indice.get(indice_cruce)
+    return tir is None or tir > 0
+
+
 def _revision(motivo: str) -> Veredicto:
     return Veredicto(decision=Decision.REVISION, motivo=motivo)
 
@@ -299,6 +311,7 @@ def _analizar_con_cajas(
             return _revision(guarda)
 
     frames = [Frame(indice=l.indice, tir=l.tir) for l in lecturas]
+    tir_por_indice = {f.indice: f.tir for f in frames}
 
     alto, ancho = next(iter(imagenes.values())).shape[:2]
     # Los instantes vienen del overlay: los frames no estan igualmente espaciados y
@@ -311,19 +324,30 @@ def _analizar_con_cajas(
         tamano=(ancho, alto),
         ultimo_frame=max(imagenes),
     )
-    if len(infractores) > 1:
+    # Contar los que CRUZARON no es contar los que INFRINGIERON. La rafaga
+    # arranca antes del rojo, asi que es normal que uno cruce legal en amarillo y
+    # otro cruce en rojo despues. Medido sobre las 20 rafagas del dataset del
+    # 14/08: contandolos juntos salian 6 a revision por multiples vehiculos; de
+    # esas, 2 tenian una sola infraccion y la otra habia cruzado en amarillo.
+    # Las 4 restantes tienen dos infractores de verdad y siguen yendo a revision.
+    culpables = [i for i in infractores if cruzo_en_rojo(i.cruce.c_inicio, tir_por_indice)]
+    if len(culpables) > 1:
         # Cada uno tendria su propia acta y su propia patente. El servicio todavia
         # devuelve un veredicto por rafaga, asi que emitir uno solo seria elegir a
         # cual de los dos multar. Va a revision hasta que la respuesta sea una lista.
         return _revision(
-            f"cruzaron la senda {len(infractores)} vehiculos "
-            f"(frames {[i.cruce.c_inicio for i in infractores]}): "
+            f"cruzaron la senda en rojo {len(culpables)} vehiculos "
+            f"(frames {[i.cruce.c_inicio for i in culpables]}): "
             f"cada uno necesita su propia acta"
         )
 
+    # Sin ningun candidato en rojo el caso igual necesita un cruce del que hablar:
+    # se toma el primero para que la evidencia concluya NO_INFRACCION con el frame
+    # y el motivo a la vista, en vez de un veredicto mudo.
+    elegido = (culpables or infractores or [None])[0]
     cruce, visibilidad, salida_confirmada = (
-        (infractores[0].cruce, infractores[0].visibilidad,
-         infractores[0].salida_confirmada) if infractores
+        (elegido.cruce, elegido.visibilidad, elegido.salida_confirmada)
+        if elegido is not None
         else (None, None, True)
     )
     resultado = seleccionar_evidencia(
@@ -342,7 +366,6 @@ def _analizar_con_cajas(
 
     ev = resultado.evidencia
     camara = frames_url[0].camara
-    tir_por_indice = {f.indice: f.tir for f in frames}
     # El veredicto se apoya en el TIR del frame donde el frente cruzó la línea. Si
     # ese frame quedó sin TIR determinado, no hay con qué afirmar que cruzó en rojo.
     if cruce.c_inicio not in tir_por_indice:
@@ -360,7 +383,7 @@ def _analizar_con_cajas(
     # tocar codigo.
     marca = detectar_emergencia(
         imagenes,
-        infractores[0].traza,
+        elegido.traza,
         cargar_vocabulario(repo_camaras.ruta.parent / "vocabulario_emergencia.json"),
     )
     if marca:
@@ -384,7 +407,7 @@ def _analizar_con_cajas(
     with httpx.Client() as client:
         dominio = leer_dominio(
             imagenes,
-            infractores[0].traza,
+            elegido.traza,
             api_key=api_key,
             detector=detector_del_entorno(),
             client=client,

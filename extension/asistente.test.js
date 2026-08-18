@@ -202,37 +202,45 @@ test("arranque: si no se pudo preguntar, se analiza igual", () => {
   assert.deepStrictEqual(arranque(null), { accion: "analizar" })
 })
 
-test("vigia: dispara cuando la rafaga dejo de crecer", () => {
+
+
+
+
+test("vigia: la camara se pregunta apenas aparece la rafaga", () => {
+  // La camara sale de la RUTA de la URL, igual en todos los frames: se sabe con
+  // una sola miniatura. Esperar a que la rafaga termine de cargar para recien ahi
+  // preguntar si hay que calibrar era demora pura.
   const mirar = vigia()
-  assert.strictEqual(mirar(null), false, "sin miniaturas no hay nada que analizar")
-  assert.strictEqual(mirar("caso-a"), false, "recien aparecen, pueden seguir cargando")
-  assert.strictEqual(mirar("caso-a"), false)
-  assert.strictEqual(mirar("caso-a"), true, "quieta dos vueltas: ya cargo")
+  assert.deepStrictEqual(mirar("caso-a"), { nuevo: true, listo: false })
 })
 
-test("vigia: no vuelve a analizar el mismo caso", () => {
-  // Sin esto se re-analizaria cada 700 ms para siempre: 20-30 s de computo y
-  // cuota de dos APIs por vuelta.
+test("vigia: el analisis espera a que la rafaga deje de crecer", () => {
+  const mirar = vigia()
+  assert.strictEqual(mirar("caso-a").listo, false)
+  assert.strictEqual(mirar("caso-a").listo, false)
+  assert.strictEqual(mirar("caso-a").listo, true, "quieta dos vueltas: ya cargo")
+})
+
+test("vigia: ninguna de las dos señales se repite para el mismo caso", () => {
+  // Sin esto se re-analizaria cada vuelta para siempre: 10-20 s de computo y
+  // cuota de dos APIs por vez.
   const mirar = vigia()
   ;["caso-a", "caso-a", "caso-a"].forEach(mirar)
-  assert.strictEqual(mirar("caso-a"), false)
-  assert.strictEqual(mirar("caso-a"), false)
+  assert.deepStrictEqual(mirar("caso-a"), { nuevo: false, listo: false })
+  assert.deepStrictEqual(mirar("caso-a"), { nuevo: false, listo: false })
 })
 
-test("vigia: el caso siguiente se analiza aunque la pagina no recargue", () => {
-  // El portal cambia de caso sin navegar, asi que el arranque de una sola vez
+test("vigia: el caso siguiente dispara las dos aunque la pagina no recargue", () => {
+  // El portal cambia de caso sin navegar, asi que un arranque de una sola vez
   // nunca se volvia a disparar y el operador veia el veredicto del caso anterior.
   const mirar = vigia()
   ;["caso-a", "caso-a", "caso-a"].forEach(mirar)
-  assert.strictEqual(mirar("caso-b"), false, "cambio: vuelve a esperar que se asiente")
-  assert.strictEqual(mirar("caso-b"), false)
-  assert.strictEqual(mirar("caso-b"), true)
+  assert.deepStrictEqual(mirar("caso-b"), { nuevo: true, listo: false })
+  assert.strictEqual(mirar("caso-b").listo, false)
+  assert.strictEqual(mirar("caso-b").listo, true)
 })
 
-test("vigia: una rafaga que todavia crece no dispara", () => {
+test("vigia: sin miniaturas no hay nada que preguntar ni que analizar", () => {
   const mirar = vigia()
-  assert.strictEqual(mirar("caso-a"), false)
-  assert.strictEqual(mirar("caso-b"), false, "cambio el primer frame: sigue cargando")
-  assert.strictEqual(mirar("caso-b"), false)
-  assert.strictEqual(mirar("caso-b"), true)
+  assert.deepStrictEqual(mirar(null), { nuevo: false, listo: false })
 })

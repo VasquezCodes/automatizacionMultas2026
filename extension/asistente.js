@@ -84,41 +84,51 @@ function escaparHtml(valor) {
 
 // Vueltas seguidas con la misma ráfaga antes de darla por cargada.
 const VUELTAS_QUIETAS = 2
-const MS_ENTRE_VUELTAS = 700
+const MS_ENTRE_VUELTAS = 300
 
 /**
- * Decide, vuelta a vuelta, si hay un caso NUEVO y ya cargado para analizar.
+ * Vuelta a vuelta, qué corresponde hacer con lo que hay en pantalla.
  *
- * Se vigila para siempre y no una sola vez, porque el portal cambia de caso **sin
- * recargar la página**: con `Aprobar y Generar otra` o `Siguiente` las miniaturas
- * se reemplazan en el lugar. Un arranque de una sola vez no se volvía a disparar
- * nunca, así que el operador seguía viendo el veredicto del caso anterior.
+ * Son DOS señales y no una, porque las dos cosas que hay que hacer no necesitan
+ * lo mismo:
  *
- * La estabilidad se mide sobre la IDENTIDAD de la ráfaga y no sobre cuántas
- * miniaturas hay: dos casos seguidos suelen tener la misma cantidad, y contando
- * miniaturas el contador nunca se reiniciaba.
+ * - `nuevo`: apareció una ráfaga distinta. Alcanza con UNA miniatura, porque la
+ *   cámara sale de la ruta de la URL y es la misma en todos los frames. Con esto
+ *   se pregunta si hay que calibrar, en el acto.
+ * - `listo`: la ráfaga dejó de crecer. Recién acá se puede analizar, que sí
+ *   necesita todos los frames.
  *
- * Devuelve una función que recibe el id del caso en pantalla (o `null` si no hay
- * ráfaga) y contesta si corresponde analizarlo ahora.
+ * Tenerlas juntas obligaba a esperar la carga entera de la ráfaga para recién ahí
+ * preguntar por la calibración: eso era "tarda un montón en preguntar".
+ *
+ * Se vigila para siempre y no una sola vez, porque el portal cambia de caso sin
+ * recargar la página. La estabilidad se mide sobre la IDENTIDAD de la ráfaga y no
+ * sobre cuántas miniaturas hay: dos casos seguidos suelen tener la misma
+ * cantidad, y contándolas el contador nunca se reiniciaba.
  */
 function vigia() {
   let anterior = null
   let quietas = 0
+  let preguntado = null
   let analizado = null
   return function mirar(id) {
     quietas = id !== null && id === anterior ? quietas + 1 : 0
     anterior = id
-    if (quietas < VUELTAS_QUIETAS || id === analizado) return false
-    analizado = id
-    return true
+    const nuevo = id !== null && id !== preguntado
+    if (nuevo) preguntado = id
+    const listo = quietas >= VUELTAS_QUIETAS && id !== null && id !== analizado
+    if (listo) analizado = id
+    return { nuevo, listo }
   }
 }
 
-/** Vigila la página y llama a `alCambiar` cada vez que hay un caso nuevo cargado. */
-function vigilar(alCambiar) {
+/** Vigila la página y avisa cuando aparece un caso y cuando termina de cargar. */
+function vigilar({ alAparecer, alCargar }) {
   const mirar = vigia()
   const vuelta = () => {
-    if (mirar(idEvento(miniaturas().map((m) => m.url)))) alCambiar()
+    const { nuevo, listo } = mirar(idEvento(miniaturas().map((m) => m.url)))
+    if (nuevo) alAparecer()
+    if (listo) alCargar()
     setTimeout(vuelta, MS_ENTRE_VUELTAS)
   }
   vuelta()
@@ -134,36 +144,54 @@ async function consultarCamara(url) {
   }
 }
 
-/** Punto de entrada: calibrar si hace falta, y recién después analizar. */
-async function arrancar() {
+/**
+ * Si el caso está esperando que alguien calibre la cámara.
+ *
+ * Analizar sin línea de detención devuelve REVISION diciendo justamente eso, así
+ * que sería gastar el análisis entero para repetir lo que el panel ya muestra.
+ */
+let esperandoCalibracion = false
+
+/** La consulta de cámara en vuelo. El análisis la espera antes de arrancar. */
+let chequeoCamara = Promise.resolve()
+
+/** Caso nuevo en pantalla: se limpia lo anterior y se pregunta por la cámara. */
+function alAparecer() {
   const mio = ++generacion
-  // Caso nuevo: nada del anterior sobrevive. El veredicto viejo en pantalla sería
-  // el de otra ráfaga, un desenlace pendiente se anotaría contra la fila
-  // equivocada, y el panel tiene que volver a estar plegado — el operador todavía
-  // no miró estas fotos.
+  // Nada del caso anterior sobrevive. El veredicto viejo en pantalla sería el de
+  // otra ráfaga, un desenlace pendiente se anotaría contra la fila equivocada, y
+  // el panel tiene que volver a estar plegado — el operador no miró estas fotos.
   estado = null
   desenlacePendiente = null
   esperandoFilaId = true
   completando = false
+  esperandoCalibracion = false
   const caja = document.getElementById("triage-asistente")
   if (caja) caja.classList.remove("triage-abierto")
   pintar()
 
-  const urls = miniaturas().map((m) => m.url)
-  if (!urls.length) {
-    esperandoFilaId = false
-    return
-  }
-  const decision = arranque(await consultarCamara(urls[0]))
-  if (mio !== generacion) return
-  if (decision.accion === "calibrar") {
+  chequeoCamara = (async () => {
+    const urls = miniaturas().map((m) => m.url)
+    if (!urls.length) return
+    const decision = arranque(await consultarCamara(urls[0]))
+    if (mio !== generacion || decision.accion !== "calibrar") return
+    esperandoCalibracion = true
     // El panel se abre solo: acá no hay veredicto que pueda anclar el criterio,
     // hay una tarea que el operador tiene que hacer para que el análisis exista.
     estado = { sinCalibrar: true, clave: decision.clave, url: urls[0] }
     abrirPanel()
-    return
-  }
-  await analizar()
+  })()
+  return chequeoCamara
+}
+
+/** La ráfaga terminó de cargar: se analiza, salvo que falte calibrar. */
+async function alCargar() {
+  // Se espera la consulta de cámara aunque haya salido hace un instante: sin eso
+  // una ráfaga que carga rápido arranca el análisis antes de saber si la cámara
+  // está calibrada, y vuelve con "cámara sin calibrar" quince segundos después.
+  await chequeoCamara
+  if (esperandoCalibracion) return
+  await analizar(generacion)
 }
 
 async function analizar(mio = generacion) {
@@ -391,7 +419,8 @@ function pintar() {
       // que el resultado le aparezca antes de mirar las fotos — que es
       // exactamente el anclaje que el panel plegado evita.
       caja.classList.remove("triage-abierto")
-      await analizar()
+      esperandoCalibracion = false
+      await analizar(generacion)
     })
   }
 
@@ -529,5 +558,5 @@ if (typeof module !== "undefined" && module.exports) {
     },
     true
   )
-  vigilar(arrancar)
+  vigilar({ alAparecer, alCargar })
 }
