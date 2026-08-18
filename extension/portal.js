@@ -41,6 +41,23 @@ function decidirCamara(valorFormulario, elementoExiste) {
   return { escrito: "camara", faltante: null }
 }
 
+/** Decide si el campo dominio debe reportarse como escrito o faltante.
+ *
+ * Sin este `else` el campo se omitía en silencio, y `formulario.dominio` viene
+ * `null` en TODA revisión con evidencia: el panel decía "Completé camara,
+ * foto1=4, foto2=9…" sin mencionar que el campo que identifica a quién se multa
+ * había quedado vacío.
+ */
+function decidirDominio(valorFormulario, elementoExiste) {
+  if (!elementoExiste) {
+    return { escrito: null, faltante: "dominio (elemento no encontrado)" }
+  }
+  if (!valorFormulario) {
+    return { escrito: null, faltante: "dominio (el motor no leyó la patente)" }
+  }
+  return { escrito: "dominio", faltante: null }
+}
+
 /** Asigna y avisa. Sin los eventos el portal no se entera del cambio. */
 function asignar(elemento, valor) {
   elemento.value = valor
@@ -51,13 +68,62 @@ function asignar(elemento, valor) {
   setTimeout(() => (elemento.style.backgroundColor = ""), 1200)
 }
 
-/** Espera a que el portal repueble los desplegables después de fijar la cámara. */
-function esperarOpciones(intentos = 10) {
+/** Avisa cuando el navegador reemplaza las opciones de un desplegable.
+ *
+ * Es la única forma de distinguir "el portal repobló" de "las opciones estaban
+ * ahí desde antes": la lista puede quedar idéntica —mismo evento, misma cámara,
+ * segundo clic del botón— y aun así haber sido reemplazada.
+ */
+function observarRepoblado(select, alCambiar) {
+  const observador = new MutationObserver(alCambiar)
+  observador.observe(select, { childList: true })
+  return () => observador.disconnect()
+}
+
+/**
+ * Espera a que el portal repueble el desplegable de frames tras fijar la cámara.
+ *
+ * Devuelve `{ recargo, motivo }`: si la recarga OCURRIÓ, no si hay opciones.
+ * Mirar sólo las opciones daba un falso positivo en los dos casos que más
+ * pasan —el portal que ya trae los desplegables poblados, y el segundo clic del
+ * botón, donde siguen ahí las opciones del llenado anterior—: volvía al
+ * instante, se escribían los cuatro frames y la recarga asíncrona los borraba
+ * después, con el panel informando que los había escrito.
+ *
+ * `observar` y `demorar` se inyectan para poder probar esto sin un navegador.
+ */
+function esperarOpciones({
+  select,
+  intentos = 10,
+  espera = 500,
+  observar = observarRepoblado,
+  demorar = setTimeout
+} = {}) {
+  const sel = select !== undefined ? select : document.querySelector(CAMPOS.foto2)
+  if (!sel) {
+    return Promise.resolve({
+      recargo: false,
+      motivo: "no encontré el desplegable de frames"
+    })
+  }
   return new Promise((listo) => {
+    let repoblado = false
+    const cortar = observar(sel, () => (repoblado = true))
+    const terminar = (resultado) => {
+      cortar()
+      listo(resultado)
+    }
     const mirar = (quedan) => {
-      const sel = document.querySelector(CAMPOS.foto2)
-      if ((sel && sel.options.length > 1) || quedan <= 0) return listo(!!sel)
-      setTimeout(() => mirar(quedan - 1), 500)
+      if (repoblado && sel.options.length > 1) {
+        return terminar({ recargo: true, motivo: null })
+      }
+      if (quedan <= 0) {
+        return terminar({
+          recargo: false,
+          motivo: "el portal no repobló los frames de esta cámara"
+        })
+      }
+      demorar(() => mirar(quedan - 1), espera)
     }
     mirar(intentos)
   })
@@ -75,21 +141,35 @@ async function completarFormulario(formulario) {
 
   const camara = document.querySelector(CAMPOS.camara)
   const resultadoCamara = decidirCamara(formulario.camara, !!camara)
+  // `null` mientras no se haya tocado la cámara: sin cambio de cámara no hay
+  // recarga pendiente que pueda borrar los frames, así que se escriben como
+  // siempre. Cuando sí se tocó, los frames dependen de que la recarga haya
+  // ocurrido de verdad.
+  let recarga = null
   if (resultadoCamara.escrito) {
     asignar(camara, formulario.camara)
-    await esperarOpciones()
+    recarga = await esperarOpciones()
     escritos.push(resultadoCamara.escrito)
   } else {
     faltantes.push(resultadoCamara.faltante)
   }
 
   const dominio = document.querySelector(CAMPOS.dominio)
-  if (dominio && formulario.dominio) {
+  const resultadoDominio = decidirDominio(formulario.dominio, !!dominio)
+  if (resultadoDominio.escrito) {
     asignar(dominio, String(formulario.dominio).toUpperCase())
-    escritos.push("dominio")
+    escritos.push(resultadoDominio.escrito)
+  } else {
+    faltantes.push(resultadoDominio.faltante)
   }
 
   for (const campo of ["foto1", "foto2", "fotoVideoDesde", "fotoVideoHasta"]) {
+    // Escribir sobre opciones que el portal está por reemplazar deja el
+    // formulario vacío y el panel diciendo que lo completó. Va a faltantes.
+    if (recarga && !recarga.recargo) {
+      faltantes.push(`${campo} (${recarga.motivo})`)
+      continue
+    }
     const indice = formulario[campo]
     const select = document.querySelector(CAMPOS[campo])
     if (indice === null || indice === undefined || !select) {
@@ -112,5 +192,11 @@ async function completarFormulario(formulario) {
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
 // rama no existe y el archivo se comporta como un content script normal.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { indiceDeOpcion, decidirCamara }
+  module.exports = {
+    indiceDeOpcion,
+    decidirCamara,
+    decidirDominio,
+    esperarOpciones,
+    completarFormulario
+  }
 }

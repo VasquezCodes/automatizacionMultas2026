@@ -176,6 +176,14 @@
   cursor: pointer;
 }
 
+/* Mientras se está completando el formulario. El segundo clic encima del primero
+   compite con la recarga de los desplegables del portal, así que el botón se
+   apaga hasta que termina. */
+#triage-asistente button:disabled {
+  background: #4b5563;
+  cursor: progress;
+}
+
 /* Color de la decision del escalón 2. A diferencia del escalón 1 (arriba),
    acá no hay un .triage-fase anidado: el color se aplica directo sobre
    .triage-decision. REVISION tiene su propio color, ni rojo ni amarillo,

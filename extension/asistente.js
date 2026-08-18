@@ -183,6 +183,11 @@ function pintar() {
   if (completar) {
     completar.addEventListener("click", async () => {
       const salida = caja.querySelector("#triage-resultado")
+      // Deshabilitado mientras corre. Un segundo clic encima del primero compite
+      // con la recarga de los desplegables del portal y termina escribiendo
+      // frames que el portal borra un instante después. Se rehabilita pase lo
+      // que pase: un botón muerto también deja al operador sin la herramienta.
+      completar.disabled = true
       try {
         const { escritos, faltantes } = await completarFormulario(
           estado.veredicto.formulario
@@ -194,6 +199,8 @@ function pintar() {
         // Igual que con el análisis: el error se muestra y ahí termina. El
         // operador nunca queda sin saber si el formulario quedó a medio llenar.
         salida.textContent = `No pude completar el formulario (${e.message}). Cargalo a mano.`
+      } finally {
+        completar.disabled = false
       }
     })
   }

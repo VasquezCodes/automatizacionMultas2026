@@ -72,6 +72,12 @@ a ojo.
   cargar, para que esa espera transcurra mientras mirás las fotos.
 - Si un frame que el motor eligió no aparece entre las opciones del desplegable,
   ese campo queda sin tocar y el panel te lo dice. No elige uno parecido.
+- Cambiar la cámara hace que el portal vuelva a cargar los desplegables de
+  frames. Si esa recarga no llega a ocurrir, los cuatro frames quedan sin
+  escribir y el panel los lista como faltantes: escribirlos ahí sería llenar
+  campos que el portal borra un instante después. Cargá esos cuatro a mano.
+- El campo `dominio` también se reporta cuando queda vacío, que es lo que pasa
+  en toda revisión sin patente reconocida.
 - La patente se devuelve **incluso cuando ninguna lectura tiene formato
   argentino válido** (`AA123BB`, `AAA123`, `123AAA`). En ese caso el motor manda
   el caso a REVISION con el motivo "no se reconoció una patente con formato
