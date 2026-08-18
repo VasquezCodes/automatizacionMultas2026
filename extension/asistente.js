@@ -71,18 +71,46 @@ function escaparHtml(valor) {
   })[c])
 }
 
-/** La ráfaga terminó de cargar cuando la cantidad de miniaturas deja de crecer. */
-function cuandoCargue(alListo) {
-  let anterior = -1
+// Vueltas seguidas con la misma ráfaga antes de darla por cargada.
+const VUELTAS_QUIETAS = 2
+const MS_ENTRE_VUELTAS = 700
+
+/**
+ * Decide, vuelta a vuelta, si hay un caso NUEVO y ya cargado para analizar.
+ *
+ * Se vigila para siempre y no una sola vez, porque el portal cambia de caso **sin
+ * recargar la página**: con `Aprobar y Generar otra` o `Siguiente` las miniaturas
+ * se reemplazan en el lugar. Un arranque de una sola vez no se volvía a disparar
+ * nunca, así que el operador seguía viendo el veredicto del caso anterior.
+ *
+ * La estabilidad se mide sobre la IDENTIDAD de la ráfaga y no sobre cuántas
+ * miniaturas hay: dos casos seguidos suelen tener la misma cantidad, y contando
+ * miniaturas el contador nunca se reiniciaba.
+ *
+ * Devuelve una función que recibe el id del caso en pantalla (o `null` si no hay
+ * ráfaga) y contesta si corresponde analizarlo ahora.
+ */
+function vigia() {
+  let anterior = null
   let quietas = 0
-  const mirar = () => {
-    const n = miniaturas().length
-    quietas = n === anterior && n > 0 ? quietas + 1 : 0
-    anterior = n
-    if (quietas >= 2) return alListo()
-    setTimeout(mirar, 700)
+  let analizado = null
+  return function mirar(id) {
+    quietas = id !== null && id === anterior ? quietas + 1 : 0
+    anterior = id
+    if (quietas < VUELTAS_QUIETAS || id === analizado) return false
+    analizado = id
+    return true
   }
-  mirar()
+}
+
+/** Vigila la página y llama a `alCambiar` cada vez que hay un caso nuevo cargado. */
+function vigilar(alCambiar) {
+  const mirar = vigia()
+  const vuelta = () => {
+    if (mirar(idEvento(miniaturas().map((m) => m.url)))) alCambiar()
+    setTimeout(vuelta, MS_ENTRE_VUELTAS)
+  }
+  vuelta()
 }
 
 /** Pregunta al servicio si la cámara de esta ráfaga ya tiene línea de detención. */
@@ -97,6 +125,18 @@ async function consultarCamara(url) {
 
 /** Punto de entrada: calibrar si hace falta, y recién después analizar. */
 async function arrancar() {
+  // Caso nuevo: nada del anterior sobrevive. El veredicto viejo en pantalla sería
+  // el de otra ráfaga, un desenlace pendiente se anotaría contra la fila
+  // equivocada, y el panel tiene que volver a estar plegado — el operador todavía
+  // no miró estas fotos.
+  estado = null
+  desenlacePendiente = null
+  esperandoFilaId = true
+  completando = false
+  const caja = document.getElementById("triage-asistente")
+  if (caja) caja.classList.remove("triage-abierto")
+  pintar()
+
   const urls = miniaturas().map((m) => m.url)
   if (!urls.length) {
     esperandoFilaId = false
@@ -454,6 +494,7 @@ if (typeof module !== "undefined" && module.exports) {
     destinoDecision,
     htmlBotonCompletar,
     arranque,
+    vigia,
     SELECTOR_DESENLACES,
     DESENLACES
   }
@@ -468,5 +509,5 @@ if (typeof module !== "undefined" && module.exports) {
     },
     true
   )
-  cuandoCargue(arrancar)
+  vigilar(arrancar)
 }

@@ -16,6 +16,7 @@ const {
   destinoDecision,
   htmlBotonCompletar,
   arranque,
+  vigia,
   SELECTOR_DESENLACES,
   DESENLACES
 } = require("./asistente.js")
@@ -199,4 +200,39 @@ test("arranque: si no se pudo preguntar, se analiza igual", () => {
   // Bloquear con "calibrá" mandaria al operador a marcar lineas que no se van a
   // poder guardar.
   assert.deepStrictEqual(arranque(null), { accion: "analizar" })
+})
+
+test("vigia: dispara cuando la rafaga dejo de crecer", () => {
+  const mirar = vigia()
+  assert.strictEqual(mirar(null), false, "sin miniaturas no hay nada que analizar")
+  assert.strictEqual(mirar("caso-a"), false, "recien aparecen, pueden seguir cargando")
+  assert.strictEqual(mirar("caso-a"), false)
+  assert.strictEqual(mirar("caso-a"), true, "quieta dos vueltas: ya cargo")
+})
+
+test("vigia: no vuelve a analizar el mismo caso", () => {
+  // Sin esto se re-analizaria cada 700 ms para siempre: 20-30 s de computo y
+  // cuota de dos APIs por vuelta.
+  const mirar = vigia()
+  ;["caso-a", "caso-a", "caso-a"].forEach(mirar)
+  assert.strictEqual(mirar("caso-a"), false)
+  assert.strictEqual(mirar("caso-a"), false)
+})
+
+test("vigia: el caso siguiente se analiza aunque la pagina no recargue", () => {
+  // El portal cambia de caso sin navegar, asi que el arranque de una sola vez
+  // nunca se volvia a disparar y el operador veia el veredicto del caso anterior.
+  const mirar = vigia()
+  ;["caso-a", "caso-a", "caso-a"].forEach(mirar)
+  assert.strictEqual(mirar("caso-b"), false, "cambio: vuelve a esperar que se asiente")
+  assert.strictEqual(mirar("caso-b"), false)
+  assert.strictEqual(mirar("caso-b"), true)
+})
+
+test("vigia: una rafaga que todavia crece no dispara", () => {
+  const mirar = vigia()
+  assert.strictEqual(mirar("caso-a"), false)
+  assert.strictEqual(mirar("caso-b"), false, "cambio el primer frame: sigue cargando")
+  assert.strictEqual(mirar("caso-b"), false)
+  assert.strictEqual(mirar("caso-b"), true)
 })
