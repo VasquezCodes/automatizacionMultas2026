@@ -72,6 +72,34 @@ def _revision(motivo: str) -> Veredicto:
     return Veredicto(decision=Decision.REVISION, motivo=motivo)
 
 
+def con_formulario(
+    veredicto: Veredicto,
+    evidencia,
+    camara: str | None,
+    dominio: str | None = None,
+) -> Veredicto:
+    """Adjunta al veredicto los campos del formulario del portal.
+
+    Se usa también en las salidas por REVISIÓN. Una revisión no significa que el
+    motor no sepa nada: significa que no se anima a resolverla solo. Cuando sale
+    por vehículo de emergencia, por patente no reconocida o por falta de token, el
+    cruce ya se encontró y los cuatro frames ya se eligieron; descartarlos obliga
+    al operador a tipear a mano algo que estaba calculado.
+    """
+    return veredicto.model_copy(
+        update={
+            "formulario": Formulario(
+                dominio=dominio,
+                camara=camara,
+                foto1=evidencia.foto1,
+                foto2=evidencia.foto2,
+                fotoVideoDesde=evidencia.video_desde,
+                fotoVideoHasta=evidencia.video_hasta,
+            )
+        }
+    )
+
+
 def _incoherencia(lecturas: list[LecturaFrame]) -> str | None:
     """Verifica que `timestamp - TIR` sea constante a lo largo de la ráfaga.
 
@@ -283,15 +311,19 @@ def analizar_rafaga(
     if resultado.decision is not Decision.INFRACCION or resultado.evidencia is None:
         return veredicto
 
+    ev = resultado.evidencia
+    camara = frames_url[0].camara
     tir_por_indice = {f.indice: f.tir for f in frames}
     # El veredicto se apoya en el TIR del frame donde el frente cruzó la línea. Si
     # ese frame quedó sin TIR determinado, no hay con qué afirmar que cruzó en rojo.
     if cruce.c_inicio not in tir_por_indice:
-        return _revision(
-            f"no se pudo determinar el TIR del frame donde el vehículo cruzó la "
-            f"línea (frame {cruce.c_inicio})"
+        return con_formulario(
+            _revision(
+                f"no se pudo determinar el TIR del frame donde el vehículo cruzó "
+                f"la línea (frame {cruce.c_inicio})"
+            ),
+            ev, camara,
         )
-    ev = resultado.evidencia
 
     # Antes de la patente, que gasta cuota de PlateRecognizer: una ambulancia no se
     # multa nunca, vaya o no a un llamado, y leerle el dominio no aporta nada. El
@@ -303,12 +335,16 @@ def analizar_rafaga(
         cargar_vocabulario(repo_camaras.ruta.parent / "vocabulario_emergencia.json"),
     )
     if marca:
-        return _revision(motivo_emergencia(marca))
+        return con_formulario(_revision(motivo_emergencia(marca)), ev, camara)
 
     if not api_key:
-        return _revision(
-            "falta el token de PlateRecognizer (variable PLATE_RECOGNIZER_TOKEN): "
-            "el overlay se leyó bien, pero no se puede reconocer la patente"
+        return con_formulario(
+            _revision(
+                "falta el token de PlateRecognizer (variable "
+                "PLATE_RECOGNIZER_TOKEN): el overlay se leyó bien, pero no se "
+                "puede reconocer la patente"
+            ),
+            ev, camara,
         )
 
     with httpx.Client() as client:
@@ -331,7 +367,7 @@ def analizar_rafaga(
             "calidad_foto1": ev.calidad_foto1.value,
             "formulario": Formulario(
                 dominio=patente.texto,
-                camara=frames_url[0].camara,
+                camara=camara,
                 foto1=ev.foto1,
                 foto2=ev.foto2,
                 fotoVideoDesde=ev.video_desde,

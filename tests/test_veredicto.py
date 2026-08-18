@@ -195,3 +195,29 @@ def test_una_duracion_de_rojo_absurda_no_dispara_la_guarda():
     assert _tir_imposible(lecturas, {"rojo": 75}) is None
     # Con un rojo plausible y un TIR que si lo supera, la guarda habla.
     assert _tir_imposible([_lectura(0, 91.0, 100.0)], {"rojo": 75}) is not None
+
+
+def test_una_revision_conserva_los_frames_que_el_motor_ya_calculo():
+    """Una revision no significa que el motor no sepa nada.
+
+    Cuando sale por vehiculo de emergencia o por patente no reconocida, el cruce
+    ya se encontro y los cuatro frames ya se eligieron. Tirarlos obligaria al
+    operador a tipear a mano algo que estaba calculado.
+    """
+    from triage.dominio import CalidadFoto1, Decision, Evidencia
+    from triage.veredicto import Veredicto, con_formulario
+
+    ev = Evidencia(foto1=4, foto2=9, video_desde=3, video_hasta=11,
+                   calidad_foto1=CalidadFoto1.COMPLETO)
+    revision = Veredicto(decision=Decision.REVISION, motivo="posible ambulancia")
+
+    salida = con_formulario(revision, ev, camara="A")
+
+    assert salida.decision is Decision.REVISION, "no cambia el veredicto"
+    assert salida.motivo == "posible ambulancia"
+    assert salida.formulario.foto1 == 4
+    assert salida.formulario.foto2 == 9
+    assert salida.formulario.fotoVideoDesde == 3
+    assert salida.formulario.fotoVideoHasta == 11
+    assert salida.formulario.camara == "A"
+    assert salida.formulario.dominio is None, "sin patente leida no se inventa una"
