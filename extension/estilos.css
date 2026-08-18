@@ -20,13 +20,20 @@
   background: #374151;
 }
 
+/* Cuánto puede crecer el panel del escalón 1. Es una variable porque el panel
+   del escalón 2 tiene que saberla para apilarse arriba sin taparlo, y porque
+   cede lugar cuando el otro está desplegado (ver más abajo). */
+:root {
+  --triage-alto-escalon1: 60vh;
+}
+
 #triage-panel {
   position: fixed;
   right: 16px;
   bottom: 64px;
   z-index: 2147483647;
   width: 260px;
-  max-height: 60vh;
+  max-height: var(--triage-alto-escalon1);
   overflow-y: auto;
   border-radius: 8px;
   background: #111827;
@@ -145,17 +152,21 @@
 }
 
 /* Panel del escalón 2. Arranca plegado: analizar no muestra nada.
-   #triage-panel (escalón 1) se ancla en bottom:64px y puede crecer hasta
-   60vh: si este panel arrancara en bottom:96px sin techo, terminarían
-   tapándose justo sobre la información que decide una multa. Se apila
-   arriba de la altura máxima del otro, con su propio límite y scroll. */
+   Se apoya arriba de los botones y sólo se corre cuando hay algo que esquivar.
+
+   Antes se anclaba en `64px + 60vh + 12px` fijo, o sea que le reservaba 60vh
+   al panel del escalón 1 incluso cuando ese panel no existía en la página, que
+   es casi siempre (el escalón 1 es a pedido). En 1366x768 eso dejaba 231px de
+   alto útil para un cuerpo de 447px: la cabecera —el único control para
+   plegarlo— quedaba 153px por encima del borde de la pantalla, junto con la
+   línea de la decisión. Medido en Chrome, no a ojo. */
 #triage-asistente {
   position: fixed;
   right: 12px;
-  bottom: calc(64px + 60vh + 12px);
+  bottom: 64px;
   z-index: 2147483646;
   width: 280px;
-  max-height: 50vh;
+  max-height: calc(100vh - 76px);
   overflow-x: hidden;
   overflow-y: auto;
   background: #111827;
@@ -163,7 +174,32 @@
   border-radius: 6px;
   font: 13px/1.5 system-ui, sans-serif;
 }
-#triage-asistente .triage-cabecera { cursor: pointer; }
+
+/* Con el escalón 1 en pantalla se apilan, dejando 12px entre uno y otro y 12px
+   contra el borde de arriba. Sólo cuando está: `:empty` lo esconde y `:has`
+   hace que tampoco se le reserve el lugar. */
+body:has(#triage-panel:not(:empty)) #triage-asistente {
+  bottom: calc(64px + var(--triage-alto-escalon1) + 12px);
+  max-height: calc(100vh - var(--triage-alto-escalon1) - 88px);
+}
+
+/* Con los dos desplegados no entran los dos enteros, así que el que cede es el
+   escalón 1: es una tira de frames que ya venía con scroll, mientras que el
+   otro trae la decisión y el botón que completa el formulario. Con 30vh acá, el
+   asistente queda con 70vh − 88px = 450px en 1366x768, contra los 447px que
+   mide su cuerpo más largo. */
+body:has(#triage-asistente.triage-abierto) {
+  --triage-alto-escalon1: 30vh;
+}
+
+/* La cabecera es el único control para plegar el panel: si el cuerpo no entra
+   en la pantalla y hay que scrollear, tiene que seguir a la vista. */
+#triage-asistente .triage-cabecera {
+  position: sticky;
+  top: 0;
+  cursor: pointer;
+  background: #111827;
+}
 #triage-asistente button {
   width: 100%;
   margin: 8px 0 0;
