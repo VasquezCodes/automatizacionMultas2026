@@ -18,9 +18,14 @@ contra decisiones humanas todavía, y un lote que pre-clasifica invita a confiar
 él antes de tener con qué. El asistente no puede hacer daño — nada ocurre sin que
 el operador lo vea.
 
-**Muestra y completa al apretar un botón.** No completa solo al abrir el caso. Dos
-razones: el sitio carga las miniaturas de a poco, y ver el formulario ya cargado
-antes de mirar las fotos ancla el criterio.
+**Completa al apretar un botón, nunca solo.** Ver el formulario ya cargado antes
+de mirar las fotos ancla el criterio, y en algo que termina en una multa el
+criterio del operador es la última garantía.
+
+El ANÁLISIS es otra cosa y sí arranca solo, apenas las miniaturas terminaron de
+cargar. Analizar no escribe nada ni muestra nada: el panel queda plegado. Lo que
+se gana es que los 20-30 s de cómputo transcurran mientras el operador mira las
+fotos, en vez de después.
 
 **Se mantiene el muestreo ciego de 1 de cada 10.** `registro.es_ciego` ya lo
 implementa de forma determinística sobre el `evento_id`. En esos casos el panel no
