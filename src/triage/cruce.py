@@ -56,8 +56,17 @@ def _cruzo(linea: LineaDetencion, punto: tuple[float, float], referencia: float)
     return (linea.lado(punto) * referencia) < 0
 
 
-def _primer_frame_cruzando(traza: Traza, linea: LineaDetencion) -> int | None:
-    """Frame en que las ruedas del vehículo pasan al otro lado de la línea."""
+def _primer_frame_cruzando(
+    traza: Traza, linea: LineaDetencion, desde: int | None = None
+) -> int | None:
+    """Frame en que las ruedas del vehículo pasan al otro lado de la línea.
+
+    `desde` acota que frames se pueden REPORTAR, no de dónde sale la referencia.
+    La referencia sigue saliendo de la primera detección de la traza, que es de
+    dónde venía el vehículo: tomarla en `desde` rompería el caso en que la línea
+    de salida está tan cerca de la de entrada que el vehículo pasa las dos entre
+    dos frames consecutivos, y ahí ya estaría del otro lado al llegar a `desde`.
+    """
     detecciones = traza.detecciones
     if not detecciones:
         return None
@@ -65,6 +74,8 @@ def _primer_frame_cruzando(traza: Traza, linea: LineaDetencion) -> int | None:
     if referencia == 0:
         return detecciones[0].frame
     for d in detecciones:
+        if desde is not None and d.frame < desde:
+            continue
         punto = d.centro_inferior()
         if _cruzo(linea, punto, referencia) and linea.dentro_del_tramo(punto):
             return d.frame
@@ -83,11 +94,19 @@ def _primer_frame_saliendo(
     por el cordón llega más abajo que la senda, así que un vehículo que se corre de
     carril al acercarse lo cruza sin haber entrado todavía; tomar esa cruzada
     dejaría la salida antes que la entrada y descartaría una infracción real.
+
+    La búsqueda ARRANCA en `entra` en vez de buscar la primera cruzada y descartar
+    las tempranas después. La diferencia importa cuando el vehículo sale por el
+    mismo tramo que rozó al acercarse: con el descarte a posteriori, la única
+    cruzada que se calculaba de ese tramo era la temprana, se tiraba, y el tramo
+    dejaba de aportar aunque el vehículo lo cruzara de verdad al despejar. El caso
+    terminaba en REVISION diciendo "sin llegar a verlo despejar" sobre un vehículo
+    que sí despejó.
     """
     frames = [
         f
         for salida in salidas
-        if (f := _primer_frame_cruzando(traza, salida)) is not None and f >= entra
+        if (f := _primer_frame_cruzando(traza, salida, desde=entra)) is not None
     ]
     return min(frames, default=None)
 

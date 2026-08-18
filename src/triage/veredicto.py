@@ -19,6 +19,7 @@ from triage.emergencia import (
     detectar as detectar_emergencia,
     motivo as motivo_emergencia,
 )
+import logging
 from concurrent.futures import ThreadPoolExecutor
 
 from triage.asociacion import asociar
@@ -74,6 +75,44 @@ class Veredicto(BaseModel):
     patente_valida: bool = False
     calidad_foto1: str | None = None
     formulario: Formulario = Formulario()
+
+
+def _log_seguimiento(imagenes, cajas, infractores) -> None:
+    """Deja en el log por donde anduvo cada infractor y cuanto vio el detector.
+
+    Es lo unico que distingue las dos causas de "se perdio el seguimiento", que
+    piden arreglos opuestos:
+
+    - el detector dejo de encontrar al vehiculo (oclusion, recorte por el borde,
+      confianza baja): en los frames que faltan no hay ninguna caja, y lo que hay
+      que tocar es la deteccion.
+    - el detector lo seguia viendo pero la asociacion no se lo atribuyo a esa
+      traza: hay cajas en esos frames y la traza igual se corta, y lo que hay que
+      tocar son los umbrales de `asociacion.py`.
+
+    Sin esto, un caso del portal no se puede diagnosticar: las URLs traen un token
+    que vence en horas, asi que no se puede reproducir despues.
+    """
+    ultimo = max(imagenes) if imagenes else 0
+    for i in infractores:
+        frames = sorted(d.frame for d in i.traza.detecciones)
+        if not frames:
+            continue
+        faltan = [f for f in range(frames[0], ultimo + 1) if f not in set(frames)]
+        log.info(
+            "seguimiento traza %s: entra %s, %s %s, vista en %s..%s de 0..%s; "
+            "sin atribuir %s; cajas del detector en esos frames: %s",
+            i.traza.track_id,
+            i.cruce.c_inicio,
+            "despeja en" if i.salida_confirmada else "SE PIERDE en",
+            i.cruce.c_fin,
+            frames[0], frames[-1], ultimo,
+            faltan or "ninguno",
+            {f: len(cajas.get(f, [])) for f in faltan} or "-",
+        )
+
+
+log = logging.getLogger("triage")
 
 
 def cruzo_en_rojo(indice_cruce: int, tir_por_indice: dict[int, float]) -> bool:
@@ -317,13 +356,16 @@ def _analizar_con_cajas(
     # Los instantes vienen del overlay: los frames no estan igualmente espaciados y
     # la asociacion entre frames extrapola por tiempo, no por indice de rafaga.
     instantes = {l.indice: l.instante for l in lecturas if l.instante is not None}
+    cajas = cajas_futuro.result()
+    trazas = asociar(cajas, instantes)
     infractores = analizar_cruces(
-        trazas=asociar(cajas_futuro.result(), instantes),
+        trazas=trazas,
         entrada=config.linea,
         salidas=config.tramos_salida or [config.linea],
         tamano=(ancho, alto),
         ultimo_frame=max(imagenes),
     )
+    _log_seguimiento(imagenes, cajas, infractores)
     # Contar los que CRUZARON no es contar los que INFRINGIERON. La rafaga
     # arranca antes del rojo, asi que es normal que uno cruce legal en amarillo y
     # otro cruce en rojo despues. Medido sobre las 20 rafagas del dataset del

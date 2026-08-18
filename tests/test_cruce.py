@@ -226,3 +226,37 @@ def test_lo_que_cruza_la_prolongacion_de_la_linea_no_cuenta():
         for f, y in ((0, 900.0), (1, 700.0), (2, 500.0))
     ])
     assert len(analizar_cruces([enfrente], entrada, [salida], TAMANO)) == 1
+
+
+def test_un_tramo_de_salida_rozado_antes_de_entrar_sigue_contando_al_salir():
+    """El bug: un tramo cruzado antes de entrar quedaba quemado para siempre.
+
+    La polilinea de salida encadena tramos, y el que baja por el cordon llega mas
+    abajo que la senda. Un vehiculo que se corre de carril mientras se acerca lo
+    cruza SIN haber entrado todavia.
+
+    Se buscaba la PRIMERA cruzada de cada tramo y despues se descartaban las
+    anteriores a la entrada. Con eso, la unica cruzada calculada para ese tramo era
+    la temprana, se tiraba, y el tramo dejaba de aportar aunque el vehiculo lo
+    cruzara de verdad al despejar la bocacalle. El caso terminaba en REVISION
+    diciendo "sin llegar a verlo despejar" sobre un vehiculo que si despejo.
+
+    Ahora la busqueda arranca en el frame de entrada, asi que ve la cruzada real.
+    """
+    # Tramo corto y bajo: el centro inferior del vehiculo cae dentro de sus
+    # extremos en x, asi que lo cruza cada vez que su base pasa y=900.
+    cordon = LineaDetencion(x1=900, y1=900, x2=1400, y2=900)
+    t = traza_avanzando([
+        (0, 700.0, 880.0),      # arranca ARRIBA del tramo del cordon
+        (1, 800.0, 950.0),      # lo cruza ANTES de entrar: la cruzada temprana
+        (2, 700.0, 860.0),      # vuelve arriba
+        (3, 620.0, 790.0),      # ruedas pasan la ENTRADA (800): entra aca
+        (4, 600.0, 770.0),
+        (5, 760.0, 930.0),      # vuelve a cruzar el cordon, ya despejando
+    ])
+    infractores = analizar_cruces([t], ENTRADA, [cordon], TAMANO, ultimo_frame=9)
+    assert len(infractores) == 1
+    assert infractores[0].salida_confirmada is True, (
+        "cruzo el tramo de salida en el frame 5, despues de entrar en el 3"
+    )
+    assert infractores[0].cruce.c_fin == 5
