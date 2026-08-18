@@ -144,18 +144,24 @@
   background: #4b5563;
 }
 
-/* Panel del escalón 2. Arranca plegado: analizar no muestra nada. */
+/* Panel del escalón 2. Arranca plegado: analizar no muestra nada.
+   #triage-panel (escalón 1) se ancla en bottom:64px y puede crecer hasta
+   60vh: si este panel arrancara en bottom:96px sin techo, terminarían
+   tapándose justo sobre la información que decide una multa. Se apila
+   arriba de la altura máxima del otro, con su propio límite y scroll. */
 #triage-asistente {
   position: fixed;
   right: 12px;
-  bottom: 96px;
+  bottom: calc(64px + 60vh + 12px);
   z-index: 2147483646;
   width: 280px;
+  max-height: 50vh;
+  overflow-x: hidden;
+  overflow-y: auto;
   background: #111827;
   color: #e5e7eb;
   border-radius: 6px;
   font: 13px/1.5 system-ui, sans-serif;
-  overflow: hidden;
 }
 #triage-asistente .triage-cabecera { cursor: pointer; }
 #triage-asistente button {
@@ -168,4 +174,28 @@
   color: #fff;
   font: 600 13px system-ui;
   cursor: pointer;
+}
+
+/* Color de la decision del escalón 2. A diferencia del escalón 1 (arriba),
+   acá no hay un .triage-fase anidado: el color se aplica directo sobre
+   .triage-decision. REVISION tiene su propio color, ni rojo ni amarillo,
+   porque son los casos que el operador tiene que mirar con más atención —
+   confundirla con NO_INFRACCION haría pasar por "sin infracción" un caso que
+   en realidad nadie terminó de decidir. El texto de la decisión (la palabra
+   misma) es la marca principal; el color es un refuerzo, no la única señal. */
+.triage-rojo .triage-decision {
+  color: #f87171;
+}
+.triage-amarillo .triage-decision {
+  color: #fbbf24;
+}
+.triage-revision .triage-decision {
+  color: #60a5fa;
+}
+
+/* Patente leída con menos confianza que el objetivo del motor (0.90): se
+   carga igual, pero necesita que alguien la mire antes de confiar en ella. */
+.triage-patente-dudosa {
+  color: #fbbf24;
+  font-weight: 700;
 }

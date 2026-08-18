@@ -7,10 +7,34 @@
  * mirar las fotos anclaría el criterio.
  *
  * COMPLETAR el formulario siempre necesita un clic. En algo que termina en una
- * multa, el criterio del operador es la última garantía.
+ * multa, el criterio del operador es la última garantía. Y si ese clic tirara un
+ * error, la regla no negociable del proyecto es que el operador siga pudiendo
+ * trabajar como si la extensión no existiera: por eso está en try/catch más
+ * abajo, no sólo el análisis.
  */
 
 let estado = null
+
+// El análisis normal tarda 20-30s. 120s cubre ese margen de sobra sin dejar la
+// promesa colgada para siempre si el servicio acepta la conexión y se cuelga:
+// sin esto "Analizando…" queda fijo en pantalla sin ningún aviso.
+const TIMEOUT_ANALIZAR_MS = 120000
+
+// El motor apunta a 0.90 de confianza en la patente (`SCORE_OBJETIVO` en
+// `patente_local.py`). Por debajo de eso la lectura se carga igual, pero
+// conviene que alguien la mire antes de confiar en ella.
+const UMBRAL_CONFIANZA_PATENTE = 0.9
+
+/** Escapa texto antes de interpolarlo en innerHTML. Nada del servicio entra sin pasar por acá. */
+function escaparHtml(valor) {
+  return String(valor).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[c])
+}
 
 /** La ráfaga terminó de cargar cuando la cantidad de miniaturas deja de crecer. */
 function cuandoCargue(alListo) {
@@ -31,18 +55,45 @@ async function analizar() {
   if (!urls.length) return
   estado = { cargando: true }
   pintar()
+
+  const control = new AbortController()
+  const venceTimeout = setTimeout(() => control.abort(), TIMEOUT_ANALIZAR_MS)
   try {
     const r = await fetch(`${SERVICIO}/analizar`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ evento_id: idEvento(urls), urls })
+      body: JSON.stringify({ evento_id: idEvento(urls), urls }),
+      signal: control.signal
     })
     if (!r.ok) throw new Error(`el servicio respondió ${r.status}`)
     estado = await r.json()
   } catch (e) {
-    estado = { error: e.message }
+    // Mismo aviso que "no pude hablar con el servicio": lo que cambia es la
+    // causa, no lo que tiene que hacer el operador (seguir a mano).
+    const mensaje =
+      e.name === "AbortError" ? "no respondió a tiempo (120s)" : e.message
+    estado = { error: mensaje }
+  } finally {
+    clearTimeout(venceTimeout)
   }
   pintar()
+}
+
+function claseDecision(decision) {
+  if (decision === "INFRACCION") return "triage-rojo"
+  if (decision === "REVISION") return "triage-revision"
+  return "triage-amarillo"
+}
+
+/** Texto de la patente, marcado si vino con menos confianza que el objetivo del motor. */
+function textoPatente(v) {
+  if (!v.patente) return "sin leer"
+  const porcentaje = (v.patente_score * 100).toFixed(0)
+  const valor = `${escaparHtml(v.patente)} (${porcentaje}%)`
+  if (v.patente_score < UMBRAL_CONFIANZA_PATENTE) {
+    return `<span class="triage-patente-dudosa">⚠ ${valor} — revisar</span>`
+  }
+  return valor
 }
 
 function cuerpo() {
@@ -50,7 +101,7 @@ function cuerpo() {
   if (estado.cargando) return `<div class="triage-aviso">Analizando…</div>`
   if (estado.error) {
     return `<div class="triage-aviso triage-error">
-      No pude hablar con el servicio local (${estado.error}).<br>
+      No pude hablar con el servicio local (${escaparHtml(estado.error)}).<br>
       Levantalo con <code>uv run python -m triage</code>.
     </div>`
   }
@@ -64,21 +115,18 @@ function cuerpo() {
   const v = estado.veredicto
   const f = v.formulario || {}
   const hayFrames = f.foto1 !== null && f.foto1 !== undefined
-  const patente = v.patente
-    ? `${v.patente} (${(v.patente_score * 100).toFixed(0)}%)`
-    : "sin leer"
   const frames = hayFrames
-    ? `<div class="triage-fila"><span>foto1</span><span>${f.foto1}</span></div>
-       <div class="triage-fila"><span>foto2</span><span>${f.foto2}</span></div>
+    ? `<div class="triage-fila"><span>foto1</span><span>${escaparHtml(f.foto1)}</span></div>
+       <div class="triage-fila"><span>foto2</span><span>${escaparHtml(f.foto2)}</span></div>
        <div class="triage-fila"><span>video</span>
-         <span>${f.fotoVideoDesde}..${f.fotoVideoHasta}</span></div>
-       <div class="triage-fila"><span>dominio</span><span>${patente}</span></div>
+         <span>${escaparHtml(f.fotoVideoDesde)}..${escaparHtml(f.fotoVideoHasta)}</span></div>
+       <div class="triage-fila"><span>dominio</span><span>${textoPatente(v)}</span></div>
        <button id="triage-completar">Completar formulario</button>`
     : `<div class="triage-aviso">No hay frames que completar.</div>`
 
-  const clase = v.decision === "INFRACCION" ? "triage-rojo" : "triage-amarillo"
-  return `<div class="triage-fila ${clase}"><b>${v.decision}</b></div>
-    <div class="triage-aviso">${v.motivo}</div>
+  const clase = claseDecision(v.decision)
+  return `<div class="triage-fila ${clase}"><b class="triage-decision">${escaparHtml(v.decision)}</b></div>
+    <div class="triage-aviso">${escaparHtml(v.motivo)}</div>
     ${v.tir !== null && v.tir !== undefined
       ? `<div class="triage-fila"><span>TIR del cruce</span>
            <span>${v.tir.toFixed(1)}s</span></div>`
@@ -110,15 +158,27 @@ function pintar() {
   const completar = caja.querySelector("#triage-completar")
   if (completar) {
     completar.addEventListener("click", async () => {
-      const { escritos, faltantes } = await completarFormulario(
-        estado.veredicto.formulario
-      )
       const salida = caja.querySelector("#triage-resultado")
-      salida.textContent = faltantes.length
-        ? `Completé ${escritos.join(", ")}. NO pude: ${faltantes.join(", ")}.`
-        : `Completé ${escritos.join(", ")}.`
+      try {
+        const { escritos, faltantes } = await completarFormulario(
+          estado.veredicto.formulario
+        )
+        salida.textContent = faltantes.length
+          ? `Completé ${escritos.join(", ")}. NO pude: ${faltantes.join(", ")}.`
+          : `Completé ${escritos.join(", ")}.`
+      } catch (e) {
+        // Igual que con el análisis: el error se muestra y ahí termina. El
+        // operador nunca queda sin saber si el formulario quedó a medio llenar.
+        salida.textContent = `No pude completar el formulario (${e.message}). Cargalo a mano.`
+      }
     })
   }
 }
 
-cuandoCargue(analizar)
+// Para poder testear las funciones puras con `node --test`. En el navegador esta
+// rama no existe (no hay `module`) y el archivo arranca el análisis como siempre.
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { escaparHtml, claseDecision, textoPatente }
+} else {
+  cuandoCargue(analizar)
+}
