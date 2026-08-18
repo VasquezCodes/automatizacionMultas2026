@@ -193,8 +193,9 @@
   color: #60a5fa;
 }
 
-/* Patente leída con menos confianza que el objetivo del motor (0.90): se
-   carga igual, pero necesita que alguien la mire antes de confiar en ella. */
+/* Patente con alguna advertencia: sin formato argentino válido, o leída con
+   menos confianza que el objetivo del motor (0.90). Se carga igual, pero
+   necesita que alguien la mire antes de confiar en ella. */
 .triage-patente-dudosa {
   color: #fbbf24;
   font-weight: 700;

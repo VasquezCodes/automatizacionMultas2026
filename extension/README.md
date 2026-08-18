@@ -72,6 +72,14 @@ a ojo.
   cargar, para que esa espera transcurra mientras mirás las fotos.
 - Si un frame que el motor eligió no aparece entre las opciones del desplegable,
   ese campo queda sin tocar y el panel te lo dice. No elige uno parecido.
-- La patente se devuelve siempre que PlateRecognizer encuentre un candidato con
-  formato argentino válido. Si el score es menor a 0.9, el panel la marca
-  visualmente para que la revises antes de usar.
+- La patente se devuelve **incluso cuando ninguna lectura tiene formato
+  argentino válido** (`AA123BB`, `AAA123`, `123AAA`). En ese caso el motor manda
+  el caso a REVISION con el motivo "no se reconoció una patente con formato
+  argentino válido" y el panel la muestra marcada, con la advertencia *"no tiene
+  formato argentino — verificá contra la foto"*. Se ofrece igual porque corregir
+  un carácter es más rápido que tipear la patente entera, pero nunca se muestra
+  como si estuviera confirmada.
+- La confianza es una advertencia **aparte**: si el score es menor a 0.9 el panel
+  lo dice en su propio renglón. Las dos marcas pueden aparecer juntas y son cosas
+  distintas: una es el formato, la otra es cuánta fe le tiene el lector a los
+  caracteres que leyó.

@@ -48,20 +48,54 @@ test("textoPatente: sin patente leída", () => {
 })
 
 test("textoPatente: por debajo del objetivo del motor (0.90) se marca para revisar", () => {
-  const html = textoPatente({ patente: "AB123CD", patente_score: 0.75 })
+  const html = textoPatente({
+    patente: "AB123CD", patente_score: 0.75, patente_valida: true
+  })
   assert.ok(html.includes("triage-patente-dudosa"))
   assert.ok(html.includes("revisar"))
   assert.ok(html.includes("AB123CD (75%)"))
 })
 
 test("textoPatente: en el objetivo o por encima no se marca", () => {
-  const html = textoPatente({ patente: "AB123CD", patente_score: 0.9 })
+  const html = textoPatente({
+    patente: "AB123CD", patente_score: 0.9, patente_valida: true
+  })
   assert.ok(!html.includes("triage-patente-dudosa"))
   assert.strictEqual(html, "AB123CD (90%)")
 })
 
 test("textoPatente escapa el texto de la patente", () => {
-  const html = textoPatente({ patente: "<b>AB123CD</b>", patente_score: 0.95 })
+  const html = textoPatente({
+    patente: "<b>AB123CD</b>", patente_score: 0.95, patente_valida: true
+  })
   assert.ok(!html.includes("<b>AB123CD</b>"))
   assert.ok(html.includes("&lt;b&gt;"))
+})
+
+test("textoPatente: formato invalido se marca aunque el score sea alto", () => {
+  // El motor la dio por invalida y el caso salio a REVISION con el motivo "no se
+  // reconocio una patente con formato argentino valido". Si el panel la muestra
+  // limpia porque el score es alto, la advertencia del motor no llega a nadie.
+  const html = textoPatente({
+    patente: "AB12CD", patente_score: 0.94, patente_valida: false
+  })
+  assert.ok(html.includes("triage-patente-dudosa"))
+  assert.ok(html.includes("formato argentino"))
+  assert.ok(html.includes("AB12CD (94%)"))
+})
+
+test("textoPatente: formato invalido y score bajo son dos advertencias distintas", () => {
+  const html = textoPatente({
+    patente: "AB12CD", patente_score: 0.4, patente_valida: false
+  })
+  assert.ok(html.includes("formato argentino"), "falta la marca de formato")
+  assert.ok(html.includes("revisar"), "falta la marca de confianza baja")
+  assert.strictEqual(html.split("<br>").length, 3, "son dos renglones, no uno solo")
+})
+
+test("textoPatente: sin la bandera marca igual, que es el lado seguro", () => {
+  // Si el campo dejara de viajar, callarse mostraria como buena una patente que
+  // nadie valido. Marcar de mas cuesta una mirada; marcar de menos, una multa.
+  const html = textoPatente({ patente: "AB123CD", patente_score: 0.99 })
+  assert.ok(html.includes("triage-patente-dudosa"))
 })

@@ -85,15 +85,39 @@ function claseDecision(decision) {
   return "triage-amarillo"
 }
 
-/** Texto de la patente, marcado si vino con menos confianza que el objetivo del motor. */
+/**
+ * Texto de la patente, con sus advertencias.
+ *
+ * Son DOS cosas distintas y pueden aparecer juntas o sueltas:
+ *
+ * - **Formato**: si ningún candidato tenía formato argentino, el motor devuelve
+ *   igual el de mayor score —cargar una patente imperfecta ahorra tipearla
+ *   entera— pero marcado con `patente_valida: false`, y el caso sale a REVISION
+ *   con ese motivo. Marcar sólo por score dejaba pasar limpia una patente
+ *   inválida con score 0.94, al lado de un motivo que decía lo contrario.
+ * - **Confianza**: el score de PlateRecognizer contra el objetivo del motor.
+ *
+ * Ante la duda se marca: el campo se compara contra `true`, no contra `false`,
+ * así que si la bandera dejara de viajar la patente aparece marcada en vez de
+ * aparecer validada por omisión. Marcar de más cuesta una mirada; de menos,
+ * una multa al vehículo equivocado.
+ */
 function textoPatente(v) {
   if (!v.patente) return "sin leer"
   const porcentaje = (v.patente_score * 100).toFixed(0)
   const valor = `${escaparHtml(v.patente)} (${porcentaje}%)`
-  if (v.patente_score < UMBRAL_CONFIANZA_PATENTE) {
-    return `<span class="triage-patente-dudosa">⚠ ${valor} — revisar</span>`
+
+  const advertencias = []
+  if (v.patente_valida !== true) {
+    advertencias.push("no tiene formato argentino — verificá contra la foto")
   }
-  return valor
+  if (v.patente_score < UMBRAL_CONFIANZA_PATENTE) {
+    advertencias.push("confianza por debajo de 0.90 — revisar contra la foto")
+  }
+  if (!advertencias.length) return valor
+
+  const renglones = advertencias.map((a) => `<br>· ${a}`).join("")
+  return `<span class="triage-patente-dudosa">⚠ ${valor}${renglones}</span>`
 }
 
 function cuerpo() {
