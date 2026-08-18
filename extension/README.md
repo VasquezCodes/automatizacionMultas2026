@@ -1,9 +1,18 @@
-# Extensión: lector de overlay (escalón 1)
+# Extensión: asistente de triage
 
-Muestra, por cada frame de la ráfaga que tenés en pantalla, si el semáforo ya
-estaba en rojo y hacía cuánto. **No decide ni completa nada**: la elección de
-foto1 y foto2 sigue siendo tuya. Sirve para no equivocarse de fase, que es el
-error caro — un cruce en amarillo convertido en multa.
+Analiza la ráfaga que tenés en pantalla y te dice si hubo infracción, con qué TIR
+cruzó el vehículo, qué cuatro frames sirven de evidencia y qué patente leyó. Con
+un botón completa el formulario del portal.
+
+**Vos seguís decidiendo.** Nada se escribe sin tu clic, y el veredicto no se
+muestra hasta que abrís el panel.
+
+## Casos ciegos
+
+Uno de cada diez casos sale **ciego**: el motor lo analiza y lo registra, pero no
+te muestra nada y lo trabajás a mano. Es a propósito. Es la única medición de si
+el motor acierta que no está contaminada por haberte mostrado antes su opinión, y
+es lo que va a decidir si algún día se le puede confiar el balde de descarte.
 
 ## Instalar
 
@@ -13,8 +22,8 @@ error caro — un cruce en amarillo convertido en multa.
    uv run python -m triage
    ```
 
-   No hace falta el token de PlateRecognizer para esto; el escalón 1 no lee
-   patentes. Comprobá que anda en <http://127.0.0.1:8000/salud>. Si en
+   El servicio lee patentes y otros datos del overlay, sin necesidad de
+   PlateRecognizer. Comprobá que anda en <http://127.0.0.1:8000/salud>. Si en
    `proveedores_ocr` aparece `DmlExecutionProvider`, está usando la GPU
    (~0,3 s por frame); si sólo aparece `CPUExecutionProvider`, funciona igual
    pero unas 15 veces más lento.
@@ -26,12 +35,6 @@ error caro — un cruce en amarillo convertido en multa.
 
 No hay login: la extensión corre dentro de tu sesión del navegador y las URLs de
 las miniaturas ya traen su propio token de acceso.
-
-## Por qué es a pedido y no automático
-
-El sitio carga las miniaturas de a poco. Disparando solo, la lectura saldría con
-la ráfaga a medio cargar y mostraría una tira incompleta, que es peor que no
-mostrar nada. El botón también deja claro cuándo el bot opinó y cuándo no.
 
 ## Qué significa cada cosa
 
@@ -47,6 +50,9 @@ a ojo.
 
 ## Límites conocidos
 
-- Sólo lee el overlay. No detecta el vehículo ni dónde cruza la línea; eso es el
-  escalón 2 y vive en el endpoint `/analizar`.
-- Si la ráfaga mezcla dos carriles, lo dice y se saltea, como quedó acordado.
+- El análisis tarda 20-30 segundos. Arranca solo apenas la ráfaga termina de
+  cargar, para que esa espera transcurra mientras mirás las fotos.
+- Si un frame que el motor eligió no aparece entre las opciones del desplegable,
+  ese campo queda sin tocar y el panel te lo dice. No elige uno parecido.
+- La patente se carga sólo si supera el piso de confianza; si viene por debajo del
+  objetivo, se muestra igual pero marcada.
