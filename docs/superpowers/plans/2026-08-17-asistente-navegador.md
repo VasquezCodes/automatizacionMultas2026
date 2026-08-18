@@ -69,9 +69,8 @@ Expected: FAIL con `assert 2 == 1` en `ciegos` (hoy el salteado entra en la cuen
 En `src/triage/registro.py`, arriba del todo junto a `VERSION_CODIGO`:
 
 ```python
-# Desenlaces posibles de un caso. `SALTEADO` no es una decision: es la ausencia
-# de una, y por eso queda fuera de la comparacion contra el motor.
-DECIDIDOS = ("APROBADO", "RECHAZADO")
+# `SALTEADO` no es una decision: es la ausencia de una, y por eso queda fuera de
+# la comparacion contra el motor.
 SALTEADO = "SALTEADO"
 ```
 
