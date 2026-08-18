@@ -82,7 +82,7 @@ async function leerRafaga() {
     // palabras ahorra buscar el problema en la extensión, que es donde no está.
     mostrar(`<div class="triage-aviso triage-error">
       No pude hablar con el servicio local (${e.message}).<br>
-      Levantalo con <code>uv run uvicorn triage.__main__:app</code>.
+      Levantalo con <code>uv run python -m triage</code>.
     </div>`)
     return
   }

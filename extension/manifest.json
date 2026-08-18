@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Triage de multas — lector de overlay",
+  "name": "Triage de multas — asistente de revisión",
   "version": "0.1.0",
-  "description": "Lee el TIR de cada frame de la ráfaga contra el servicio local y muestra en qué fase estaba el semáforo.",
+  "description": "Analiza la ráfaga contra el servicio local, dice si hubo infracción y con qué evidencia, y completa el formulario del portal cuando se lo pedís. La decisión final la tomás vos.",
   "content_scripts": [
     {
       "matches": [
