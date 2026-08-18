@@ -30,6 +30,17 @@ function indiceDeOpcion(valor) {
   return m ? parseInt(m[1], 10) : -1
 }
 
+/** Decide si el campo camara debe reportarse como escrito o faltante. */
+function decidirCamara(valorFormulario, elementoExiste) {
+  if (!elementoExiste) {
+    return { escrito: null, faltante: "camara (elemento no encontrado)" }
+  }
+  if (valorFormulario === null || valorFormulario === undefined) {
+    return { escrito: null, faltante: "camara" }
+  }
+  return { escrito: "camara", faltante: null }
+}
+
 /** Asigna y avisa. Sin los eventos el portal no se entera del cambio. */
 function asignar(elemento, valor) {
   elemento.value = valor
@@ -63,9 +74,13 @@ async function completarFormulario(formulario) {
   const faltantes = []
 
   const camara = document.querySelector(CAMPOS.camara)
-  if (camara && formulario.camara) {
+  const resultadoCamara = decidirCamara(formulario.camara, !!camara)
+  if (resultadoCamara.escrito) {
     asignar(camara, formulario.camara)
     await esperarOpciones()
+    escritos.push(resultadoCamara.escrito)
+  } else {
+    faltantes.push(resultadoCamara.faltante)
   }
 
   const dominio = document.querySelector(CAMPOS.dominio)
@@ -97,5 +112,5 @@ async function completarFormulario(formulario) {
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
 // rama no existe y el archivo se comporta como un content script normal.
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { indiceDeOpcion }
+  module.exports = { indiceDeOpcion, decidirCamara }
 }

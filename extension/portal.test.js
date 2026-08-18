@@ -8,7 +8,7 @@
  */
 const { test } = require("node:test")
 const assert = require("node:assert")
-const { indiceDeOpcion } = require("./portal.js")
+const { indiceDeOpcion, decidirCamara } = require("./portal.js")
 
 test("saca el indice de frame del nombre del archivo", () => {
   assert.strictEqual(
@@ -23,4 +23,22 @@ test("tolera el token de acceso pegado al nombre", () => {
 test("devuelve -1 cuando el valor no es una ruta de frame", () => {
   assert.strictEqual(indiceDeOpcion(""), -1)
   assert.strictEqual(indiceDeOpcion("Seleccione..."), -1)
+})
+
+test("decidirCamara: elemento no existe", () => {
+  const resultado = decidirCamara("Berazategui", false)
+  assert.strictEqual(resultado.escrito, null)
+  assert.strictEqual(resultado.faltante, "camara (elemento no encontrado)")
+})
+
+test("decidirCamara: valor no viene en formulario", () => {
+  const resultado = decidirCamara(undefined, true)
+  assert.strictEqual(resultado.escrito, null)
+  assert.strictEqual(resultado.faltante, "camara")
+})
+
+test("decidirCamara: ambas cosas existen", () => {
+  const resultado = decidirCamara("Berazategui", true)
+  assert.strictEqual(resultado.escrito, "camara")
+  assert.strictEqual(resultado.faltante, null)
 })
