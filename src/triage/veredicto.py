@@ -19,6 +19,7 @@ from triage.emergencia import (
     detectar as detectar_emergencia,
     motivo as motivo_emergencia,
 )
+from triage.chapa import detector_del_entorno
 from triage.evidencia import seleccionar_evidencia
 from triage.overlay.ocr import leer_fases
 from triage.overlay.serie import (
@@ -27,7 +28,7 @@ from triage.overlay.serie import (
     leer_rafaga,
     ordenar_temporalmente,
 )
-from triage.patente import leer_patente
+from triage.lector_dominio import leer_dominio
 from triage.rafaga import es_multicarril, parsear_rafaga
 from triage.vehiculos import detectar_trazas
 
@@ -63,6 +64,10 @@ class Veredicto(BaseModel):
     coincide: bool | None = None
     patente: str | None = None
     patente_score: float = 0.0
+    # No es solo "tiene formato argentino": es que la lectura pasó las tres
+    # condiciones para cargarse sin que la mire una persona —formato, confianza y
+    # ninguna letra ambigua sin confirmar—. Con `False` el `patente` que viaja
+    # sirve para mostrarlo marcado, no para darlo por bueno.
     patente_valida: bool = False
     calidad_foto1: str | None = None
     formulario: Formulario = Formulario()
@@ -347,26 +352,35 @@ def analizar_rafaga(
             ev, camara,
         )
 
+    # La chapa se ubica ANTES de leerla. Mandar el frame entero a leer no falla
+    # poco, falla mal: en una ráfaga del dataset devolvió `KGY604` con 0.99 de
+    # confianza mientras el otro lector decía `GOS421` — no era una patente mal
+    # leída, era la de otro auto. Un score alto no protege de eso, porque la
+    # lectura es buena y lo que está mal es de quién.
     with httpx.Client() as client:
-        patente = leer_patente(crudos[ev.foto1], api_key=api_key, client=client)
-    if not patente.formato_valido:
+        dominio = leer_dominio(
+            imagenes,
+            infractores[0].traza,
+            api_key=api_key,
+            detector=detector_del_entorno(),
+            client=client,
+            preferido=ev.foto1,
+        )
+    if not dominio.confiable:
         veredicto = veredicto.model_copy(
-            update={
-                "decision": Decision.REVISION,
-                "motivo": "no se reconoció una patente con formato argentino válido",
-            }
+            update={"decision": Decision.REVISION, "motivo": dominio.motivo}
         )
 
     return veredicto.model_copy(
         update={
             "frame_cruce": cruce.c_inicio,
             "tir": tir_por_indice[cruce.c_inicio],
-            "patente": patente.texto,
-            "patente_score": patente.score,
-            "patente_valida": patente.formato_valido,
+            "patente": dominio.texto,
+            "patente_score": dominio.score,
+            "patente_valida": dominio.confiable,
             "calidad_foto1": ev.calidad_foto1.value,
             "formulario": Formulario(
-                dominio=patente.texto,
+                dominio=dominio.texto,
                 camara=camara,
                 foto1=ev.foto1,
                 foto2=ev.foto2,

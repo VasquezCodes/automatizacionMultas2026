@@ -141,11 +141,12 @@ function claseDecision(decision) {
  *
  * Son DOS cosas distintas y pueden aparecer juntas o sueltas:
  *
- * - **Formato**: si ningún candidato tenía formato argentino, el motor devuelve
- *   igual el de mayor score —cargar una patente imperfecta ahorra tipearla
- *   entera— pero marcado con `patente_valida: false`, y el caso sale a REVISION
- *   con ese motivo. Marcar sólo por score dejaba pasar limpia una patente
- *   inválida con score 0.94, al lado de un motivo que decía lo contrario.
+ * - **No confiable**: el motor ubicó la chapa y la leyó, pero la lectura no pasó
+ *   las tres condiciones para cargarse sola (formato argentino, confianza
+ *   suficiente, y ninguna letra ambigua sin confirmar desde otro frame). Devuelve
+ *   igual el texto —ahorra tipearlo entero— marcado con `patente_valida: false`,
+ *   y el caso sale a REVISION con el motivo puntual a la vista. Marcar sólo por
+ *   score dejaba pasar limpia una lectura que el propio motor había rechazado.
  * - **Confianza**: el score de PlateRecognizer contra el objetivo del motor.
  *
  * Ante la duda se marca: el campo se compara contra `true`, no contra `false`,
@@ -160,7 +161,7 @@ function textoPatente(v) {
 
   const advertencias = []
   if (v.patente_valida !== true) {
-    advertencias.push("no tiene formato argentino — verificá contra la foto")
+    advertencias.push("el motor no la da por confiable — verificá contra la foto")
   }
   if (v.patente_score < UMBRAL_CONFIANZA_PATENTE) {
     advertencias.push("confianza por debajo de 0.90 — revisar contra la foto")

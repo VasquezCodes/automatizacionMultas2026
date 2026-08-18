@@ -78,14 +78,23 @@ a ojo.
   campos que el portal borra un instante después. Cargá esos cuatro a mano.
 - El campo `dominio` también se reporta cuando queda vacío, que es lo que pasa
   en toda revisión sin patente reconocida.
-- La patente se devuelve **incluso cuando ninguna lectura tiene formato
-  argentino válido** (`AA123BB`, `AAA123`, `123AAA`). En ese caso el motor manda
-  el caso a REVISION con el motivo "no se reconoció una patente con formato
-  argentino válido" y el panel la muestra marcada, con la advertencia *"no tiene
-  formato argentino — verificá contra la foto"*. Se ofrece igual porque corregir
-  un carácter es más rápido que tipear la patente entera, pero nunca se muestra
-  como si estuviera confirmada.
+- La patente sale de la **chapa recortada**, no del frame entero. El motor ubica
+  la chapa del infractor con el detector, la recorta y la lee en hasta cinco
+  frames distintos. Sin esa ubicación previa, la lectura puede ser la patente del
+  vehículo de al lado con confianza alta — pasó, con 0.99.
+- Se devuelve **incluso cuando el motor no la da por buena**. Para cargarse sola
+  tiene que cumplir tres cosas: formato argentino (`AA123BB`, `AAA123`,
+  `123AAA`), confianza suficiente, y ninguna letra ambigua (`D`, `O`, `Q`) sin
+  confirmar desde otro frame. Si falla alguna, el caso va a REVISION con el
+  motivo puntual y el panel muestra la lectura marcada con *"el motor no la da
+  por confiable — verificá contra la foto"*. Se ofrece igual porque corregir un
+  carácter es más rápido que tipear la patente entera, pero nunca se muestra como
+  si estuviera confirmada.
+- Si dos frames leen distinto en una letra ambigua, **no se carga ninguna de las
+  dos**: el motivo las muestra a ambas para que elijas mirando la foto. Elegir la
+  de mayor score sería inventar un criterio.
 - La confianza es una advertencia **aparte**: si el score es menor a 0.9 el panel
-  lo dice en su propio renglón. Las dos marcas pueden aparecer juntas y son cosas
-  distintas: una es el formato, la otra es cuánta fe le tiene el lector a los
-  caracteres que leyó.
+  lo dice en su propio renglón. Las dos marcas pueden aparecer juntas.
+- Para ubicar la chapa hace falta el detector configurado (variables
+  `ROBOFLOW_*`). Sin él el caso sale a REVISION sin patente: leer el frame entero
+  sería volver al modo de falla que esto evita.

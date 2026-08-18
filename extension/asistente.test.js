@@ -80,23 +80,24 @@ test("textoPatente escapa el texto de la patente", () => {
   assert.ok(html.includes("&lt;b&gt;"))
 })
 
-test("textoPatente: formato invalido se marca aunque el score sea alto", () => {
-  // El motor la dio por invalida y el caso salio a REVISION con el motivo "no se
-  // reconocio una patente con formato argentino valido". Si el panel la muestra
-  // limpia porque el score es alto, la advertencia del motor no llega a nadie.
+test("textoPatente: la que el motor no da por confiable se marca aunque el score sea alto", () => {
+  // El motor la rechazo y el caso salio a REVISION con el motivo puntual. Si el
+  // panel la muestra limpia porque el score es alto, esa advertencia no llega a
+  // nadie. Pasa de verdad: dos frames que discrepan en una letra ambigua dan
+  // lecturas de 0.96 y 0.95, las dos altas, y una de las dos esta mal.
   const html = textoPatente({
     patente: "AB12CD", patente_score: 0.94, patente_valida: false
   })
   assert.ok(html.includes("triage-patente-dudosa"))
-  assert.ok(html.includes("formato argentino"))
+  assert.ok(html.includes("no la da por confiable"))
   assert.ok(html.includes("AB12CD (94%)"))
 })
 
-test("textoPatente: formato invalido y score bajo son dos advertencias distintas", () => {
+test("textoPatente: no confiable y score bajo son dos advertencias distintas", () => {
   const html = textoPatente({
     patente: "AB12CD", patente_score: 0.4, patente_valida: false
   })
-  assert.ok(html.includes("formato argentino"), "falta la marca de formato")
+  assert.ok(html.includes("no la da por confiable"), "falta la marca de confiabilidad")
   assert.ok(html.includes("revisar"), "falta la marca de confianza baja")
   assert.strictEqual(html.split("<br>").length, 3, "son dos renglones, no uno solo")
 })
