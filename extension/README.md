@@ -14,6 +14,20 @@ te muestra nada y lo trabajás a mano. Es a propósito. Es la única medición d
 el motor acierta que no está contaminada por haberte mostrado antes su opinión, y
 es lo que va a decidir si algún día se le puede confiar el balde de descarte.
 
+## Dos paneles
+
+La extensión corre dos análisis en paralelo:
+
+- **Escalón 1 (contenido.js)**: Lee el TIR del overlay, por frame. Muestra una tira
+  de datos sin decidir nada. Es lo que describe la tabla de "Qué significa cada cosa".
+- **Escalón 2 (asistente.js)**: Detecta el vehículo, encuentra dónde cruza, lee la
+  patente y emite un veredicto. Muestra el resultado en un panel plegado. Es lo que
+  describe la introducción.
+
+Ambos paneles conviven en la misma pantalla. El primero te da contexto mientras
+mirás las fotos; el segundo, después, te ofrece completar el formulario si su
+criterio te parece bien.
+
 ## Instalar
 
 1. Levantá el servicio local:
@@ -22,13 +36,12 @@ es lo que va a decidir si algún día se le puede confiar el balde de descarte.
    uv run python -m triage
    ```
 
-   El servicio lee el TIR del overlay localmente. Para leer patentes necesita dos
-   servicios externos: PlateRecognizer (variable `PLATE_RECOGNIZER_TOKEN`) y un
-   detector de Roboflow (`ROBOFLOW_API_KEY`, `ROBOFLOW_WORKSPACE`, `ROBOFLOW_WORKFLOW`).
-   Las claves van en un archivo `.env` en la raíz del proyecto, que carga automáticamente
-   al arrancar. Si faltan claves, el análisis devuelve REVISION con un motivo
-   explicativo. Comprobá que anda en <http://127.0.0.1:8000/salud>. Si en
-   `proveedores_ocr` aparece `DmlExecutionProvider`, está usando la GPU
+   El servicio lee el TIR del overlay localmente, sin APIs externas. Para leer
+   patentes necesita PlateRecognizer (variable `PLATE_RECOGNIZER_TOKEN`). La clave
+   va en un archivo `.env` en la raíz del proyecto, que carga automáticamente al
+   arrancar. Sin la clave, el análisis devuelve REVISION con el motivo: "falta el
+   token de PlateRecognizer". Comprobá que anda en <http://127.0.0.1:8000/salud>.
+   Si en `proveedores_ocr` aparece `DmlExecutionProvider`, está usando la GPU
    (~0,3 s por frame); si sólo aparece `CPUExecutionProvider`, funciona igual
    pero unas 15 veces más lento.
 
@@ -58,5 +71,6 @@ a ojo.
   cargar, para que esa espera transcurra mientras mirás las fotos.
 - Si un frame que el motor eligió no aparece entre las opciones del desplegable,
   ese campo queda sin tocar y el panel te lo dice. No elige uno parecido.
-- La patente se carga sólo si supera el piso de confianza; si viene por debajo del
-  objetivo, se muestra igual pero marcada.
+- La patente se devuelve siempre que PlateRecognizer encuentre un candidato con
+  formato argentino válido. Si el score es menor a 0.9, el panel la marca
+  visualmente para que la revises antes de usar.
