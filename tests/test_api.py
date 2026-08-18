@@ -131,3 +131,16 @@ def test_calibrar_por_url_deriva_la_clave(tmp_path):
 def test_calibrar_sin_clave_ni_url_es_error(tmp_path):
     r = cliente(tmp_path).post("/calibrar", json={"x1": 1, "y1": 2, "x2": 3, "y2": 4})
     assert r.status_code == 422
+
+
+def test_reabrir_el_mismo_caso_no_agrega_otra_fila(tmp_path):
+    """Un F5 o una recarga tras calibrar no son casos nuevos."""
+    c = cliente(tmp_path)
+    base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
+    pedido = {"evento_id": "evt-1", "urls": [f"{base}_001A.jpg"]}
+    primera = c.post("/analizar", json=pedido).json()
+    segunda = c.post("/analizar", json=pedido).json()
+
+    assert primera["fila_id"] == segunda["fila_id"]
+    assert primera["ciego"] == segunda["ciego"], "el muestreo ciego es deterministico"
+    assert c.get("/metricas").json()["total"] == 1

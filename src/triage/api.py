@@ -79,6 +79,14 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
 
     @app.post("/analizar")
     def analizar(pedido: PedidoAnalisis) -> dict:
+        """Analiza la ráfaga y deja el veredicto registrado.
+
+        La fila es del EVENTO, no de esta llamada: como el análisis arranca solo,
+        el mismo caso se analiza de nuevo con cada F5, cada vuelta atrás y cada
+        recarga después de calibrar la cámara. Reanalizar devuelve el mismo
+        `fila_id`, así que una decisión ya anotada sigue apuntando adonde
+        apuntaba y las métricas se cuentan sobre casos, no sobre visitas.
+        """
         veredicto = analizar_rafaga(
             urls=pedido.urls,
             repo_camaras=repo,

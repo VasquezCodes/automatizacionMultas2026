@@ -1,5 +1,7 @@
+import sqlite3
+
 from triage.dominio import Decision
-from triage.registro import Registro, es_ciego
+from triage.registro import ESQUEMA, Registro, es_ciego
 from triage.veredicto import Formulario, Veredicto
 
 
@@ -74,3 +76,82 @@ def test_un_caso_salteado_no_cuenta_como_desacuerdo(tmp_path):
     assert m["ciegos"] == 1, "el salteado no entra en la comparacion"
     assert m["coincidencias"] == 1
     assert m["salteados"] == 1, "pero se cuenta aparte: el caso no era obvio"
+
+
+def test_reanalizar_el_mismo_evento_no_agrega_otra_fila(tmp_path):
+    """Una fila por caso, no por carga de pagina.
+
+    Al volverse automatico el analisis, cada F5, cada vuelta atras y cada
+    reapertura del mismo caso insertaba otra fila. `total` y `tasa_abstencion`
+    pasaban a calcularse sobre visitas en vez de sobre casos. Y como despues de
+    calibrar una camara la unica forma de re-analizar es recargar, el flujo de
+    calibracion perezosa generaba duplicados por diseno.
+    """
+    r = Registro(tmp_path / "registro.db")
+    primera = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=True)
+    segunda = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=True)
+
+    assert primera == segunda, "el mismo evento tiene que volver a la misma fila"
+    assert r.metricas()["total"] == 1
+
+
+def test_reanalizar_actualiza_el_veredicto_y_conserva_la_decision_humana(tmp_path):
+    """Lo que el motor dice se pisa; lo que la persona decidio, nunca.
+
+    La decision humana es el dato caro del modo sombra: se anota una sola vez y
+    no se puede reconstruir. El veredicto, en cambio, se recalcula siempre.
+    """
+    r = Registro(tmp_path / "registro.db")
+    fila = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=True)
+    r.registrar_decision(fila, "APROBADO")
+
+    otro = veredicto_ok().model_copy(
+        update={"decision": Decision.NO_INFRACCION, "motivo": "cruzo en amarillo"}
+    )
+    r.registrar_veredicto("evt-1", otro, ciego=True)
+
+    guardado = r.obtener(fila)
+    assert guardado["decision_humana"] == "APROBADO"
+    assert guardado["decision"] == "NO_INFRACCION"
+    assert guardado["motivo"] == "cruzo en amarillo"
+
+
+def test_eventos_distintos_siguen_siendo_filas_distintas(tmp_path):
+    r = Registro(tmp_path / "registro.db")
+    assert r.registrar_veredicto("evt-1", veredicto_ok(), ciego=False) !=         r.registrar_veredicto("evt-2", veredicto_ok(), ciego=False)
+    assert r.metricas()["total"] == 2
+
+
+def _fila_cruda(con, evento_id, motivo, decision_humana=None):
+    con.execute(
+        "INSERT INTO eventos (evento_id, momento, version_codigo, ciego, "
+        "decision, motivo, formulario_json, decision_humana) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (evento_id, "2026-01-01T00:00:00+00:00", "0.0.1", 1, "INFRACCION",
+         motivo, "{}", decision_humana),
+    )
+
+
+def test_un_registro_viejo_con_duplicados_se_colapsa_al_abrirlo(tmp_path):
+    """La base que ya venia acumulando una fila por F5 tiene que poder abrirse.
+
+    Sobrevive la mas reciente, que trae el veredicto del codigo actual, pero
+    hereda la decision humana anotada sobre la fila que existia en el momento en
+    que el operador decidio: perderla seria perder la medicion.
+    """
+    ruta = tmp_path / "registro.db"
+    con = sqlite3.connect(ruta)
+    con.executescript(ESQUEMA)
+    _fila_cruda(con, "evt-1", "primera lectura", decision_humana="APROBADO")
+    _fila_cruda(con, "evt-1", "segunda lectura")
+    _fila_cruda(con, "evt-2", "otro caso")
+    con.commit()
+    con.close()
+
+    r = Registro(ruta)
+
+    assert r.metricas()["total"] == 2
+    fila = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=True)
+    guardado = r.obtener(fila)
+    assert guardado["decision_humana"] == "APROBADO"
+    assert r.metricas()["total"] == 2

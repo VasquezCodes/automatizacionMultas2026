@@ -39,7 +39,17 @@ CREATE TABLE IF NOT EXISTS eventos (
     formulario_json   TEXT NOT NULL,
     decision_humana   TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_eventos_evento_id ON eventos(evento_id);
+"""
+
+# Una fila por caso, no por análisis. El índice viejo no era único y no se puede
+# convertir en su lugar: `CREATE UNIQUE INDEX IF NOT EXISTS` con el mismo nombre
+# ve que el nombre existe y no hace nada, dejando la base sin la restricción y al
+# UPSERT sin a qué agarrarse. Por eso se tira el viejo y se crea otro con nombre
+# propio.
+INDICE_UNICO = """
+DROP INDEX IF EXISTS idx_eventos_evento_id;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_eventos_evento_id_unico
+    ON eventos(evento_id);
 """
 
 
@@ -53,12 +63,50 @@ def es_ciego(evento_id: str, cada: int = 10) -> bool:
     return (int.from_bytes(digest[:4], "big") % cada) == 0
 
 
+def _colapsar_duplicados(con: sqlite3.Connection) -> None:
+    """Deja una sola fila por evento en una base vieja, antes del índice único.
+
+    Hasta esta versión cada análisis insertaba una fila, así que las bases que ya
+    están en uso traen duplicados y el índice único no se podría crear sobre
+    ellas. Levantar una excepción ahí dejaría al operador sin servicio, que es
+    justo lo que el proyecto no quiere.
+
+    Sobrevive la fila más reciente, que es la del código más nuevo, y hereda la
+    `decision_humana` que se hubiera anotado en cualquiera de las otras: la
+    decisión se registró contra la fila que existía en ese momento, no
+    necesariamente la última, y es el dato que no se puede reconstruir.
+    """
+    hay_duplicados = con.execute(
+        "SELECT 1 FROM eventos GROUP BY evento_id HAVING COUNT(*) > 1 LIMIT 1"
+    ).fetchone()
+    if hay_duplicados is None:
+        return
+
+    con.execute(
+        """
+        UPDATE eventos SET decision_humana = COALESCE(decision_humana, (
+            SELECT vieja.decision_humana FROM eventos AS vieja
+            WHERE vieja.evento_id = eventos.evento_id
+              AND vieja.decision_humana IS NOT NULL
+            ORDER BY vieja.id DESC LIMIT 1
+        ))
+        WHERE id IN (SELECT MAX(id) FROM eventos GROUP BY evento_id)
+        """
+    )
+    con.execute(
+        "DELETE FROM eventos "
+        "WHERE id NOT IN (SELECT MAX(id) FROM eventos GROUP BY evento_id)"
+    )
+
+
 class Registro:
     def __init__(self, ruta: Path) -> None:
         self.ruta = Path(ruta)
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
         with self._conexion() as con:
             con.executescript(ESQUEMA)
+            _colapsar_duplicados(con)
+            con.executescript(INDICE_UNICO)
 
     def _conexion(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.ruta)
@@ -68,14 +116,43 @@ class Registro:
     def registrar_veredicto(
         self, evento_id: str, veredicto: Veredicto, ciego: bool
     ) -> int:
+        """Guarda el veredicto del evento. Una fila por caso, no por análisis.
+
+        Volver a analizar el mismo evento —un F5, una vuelta atrás, reabrirlo, o
+        recargar después de calibrar la cámara, que es la única forma de
+        re-analizar— actualiza la fila en vez de agregar otra. Con una fila por
+        carga de página, `total` y `tasa_abstencion` se calculaban sobre visitas
+        y no sobre casos, y el flujo de calibración perezosa generaba duplicados
+        por diseño.
+
+        `decision_humana` queda fuera del UPDATE a propósito: puede haberse
+        anotado antes de este reanálisis y es lo que sostiene la medición del
+        modo ciego. `ciego` sí se actualiza, pero no cambia: sale de un hash del
+        `evento_id`, así que el mismo evento siempre cae del mismo lado.
+        """
         with self._conexion() as con:
-            cursor = con.execute(
+            con.execute(
                 """
                 INSERT INTO eventos (
                     evento_id, momento, version_codigo, ciego, decision, motivo,
                     frame_cruce, tir, semaforo, coincide, patente, patente_score,
                     patente_valida, calidad_foto1, formulario_json
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(evento_id) DO UPDATE SET
+                    momento         = excluded.momento,
+                    version_codigo  = excluded.version_codigo,
+                    ciego           = excluded.ciego,
+                    decision        = excluded.decision,
+                    motivo          = excluded.motivo,
+                    frame_cruce     = excluded.frame_cruce,
+                    tir             = excluded.tir,
+                    semaforo        = excluded.semaforo,
+                    coincide        = excluded.coincide,
+                    patente         = excluded.patente,
+                    patente_score   = excluded.patente_score,
+                    patente_valida  = excluded.patente_valida,
+                    calidad_foto1   = excluded.calidad_foto1,
+                    formulario_json = excluded.formulario_json
                 """,
                 (
                     evento_id,
@@ -95,7 +172,12 @@ class Registro:
                     json.dumps(veredicto.formulario.model_dump()),
                 ),
             )
-            return int(cursor.lastrowid)
+            # `lastrowid` no sirve acá: en el camino del UPDATE no apunta a la
+            # fila del evento. La identidad de la fila es el `evento_id`.
+            fila = con.execute(
+                "SELECT id FROM eventos WHERE evento_id = ?", (evento_id,)
+            ).fetchone()
+            return int(fila["id"])
 
     def registrar_decision(self, fila_id: int, decision_humana: str) -> None:
         with self._conexion() as con:
