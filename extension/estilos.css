@@ -143,3 +143,29 @@
 .triage-acciones button:last-child {
   background: #4b5563;
 }
+
+/* Panel del escalón 2. Arranca plegado: analizar no muestra nada. */
+#triage-asistente {
+  position: fixed;
+  right: 12px;
+  bottom: 96px;
+  z-index: 2147483646;
+  width: 280px;
+  background: #111827;
+  color: #e5e7eb;
+  border-radius: 6px;
+  font: 13px/1.5 system-ui, sans-serif;
+  overflow: hidden;
+}
+#triage-asistente .triage-cabecera { cursor: pointer; }
+#triage-asistente button {
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 7px;
+  border: 0;
+  border-radius: 5px;
+  background: #0e7490;
+  color: #fff;
+  font: 600 13px system-ui;
+  cursor: pointer;
+}
