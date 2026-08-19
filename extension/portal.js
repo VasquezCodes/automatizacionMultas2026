@@ -263,16 +263,45 @@ function arrastrar(destino, desde, hasta) {
   emitir(document, ["pointerup", "mouseup"], hasta, 0)
 }
 
+/** La ruta de una URL sin el token, para comparar dos imágenes del mismo frame. */
+function rutaSinToken(url) {
+  try {
+    return decodeURIComponent(new URL(url).pathname)
+  } catch (e) {
+    return String(url || "").split("?")[0]
+  }
+}
+
 /**
- * El div que escucha el arrastre, si Jcrop ya se montó sobre ESA miniatura.
+ * El recortador de ESE frame: el div que escucha y la imagen que Jcrop envuelve.
  *
- * A propósito no hay respaldo a `document.querySelector(".jcrop-tracker")`:
- * agarraría el recortador de otra foto y el acta saldría con el recorte de un
- * frame que nadie eligió. Preferible no recortar.
+ * Jcrop NO se monta sobre la miniatura. Medido: después de recortar a mano hay un
+ * `.jcrop-holder`, y las miniaturas siguen todas con `closest(".jcrop-holder")`
+ * en null mientras la cantidad de imágenes del caso pasa de 25 a 28. O sea que el
+ * portal CREA UNA COPIA de la foto y monta el recortador sobre ella.
+ *
+ * Por eso el holder se busca por la RUTA de la imagen y no por parentesco. Es lo
+ * que ata el recortador al frame correcto: agarrar el de otra foto dejaría el
+ * acta con el recorte de un frame que nadie eligió.
+ *
+ * Se devuelve también la imagen del holder porque es la que hay que medir: la
+ * copia se muestra a otro tamaño que la miniatura —se vio 539x235 contra
+ * 336x240— y las coordenadas del arrastre salen de ella.
  */
-function trackerDe(img) {
-  const holder = img.closest(".jcrop-holder")
-  return holder ? holder.querySelector(".jcrop-tracker") : null
+function recortadorDe(img) {
+  const propio = img.closest(".jcrop-holder")
+  if (propio) {
+    return { tracker: propio.querySelector(".jcrop-tracker"),
+             img: propio.querySelector("img") || img }
+  }
+  const ruta = rutaSinToken(img.src)
+  for (const holder of document.querySelectorAll(".jcrop-holder")) {
+    const suya = holder.querySelector("img")
+    if (suya && rutaSinToken(suya.src) === ruta) {
+      return { tracker: holder.querySelector(".jcrop-tracker"), img: suya }
+    }
+  }
+  return null
 }
 
 /**
@@ -286,8 +315,8 @@ function trackerDe(img) {
 function esperarTracker(img, { intentos = 25, espera = 100 } = {}) {
   return new Promise((listo) => {
     const mirar = (quedan) => {
-      const tracker = trackerDe(img)
-      if (tracker) return listo(tracker)
+      const encontrado = recortadorDe(img)
+      if (encontrado && encontrado.tracker) return listo(encontrado)
       if (quedan <= 0) return listo(null)
       setTimeout(() => mirar(quedan - 1), espera)
     }
@@ -359,34 +388,43 @@ async function recortarPatente(indice, recuadro) {
     return { ok: false, motivo: `la miniatura del frame ${indice} no cargó` }
   }
 
-  let tracker = trackerDe(img)
-  if (!tracker) {
-    // Jcrop no está montado al cargar la página: aparece cuando se interactúa.
-    ;(img.closest("a") || img).click()
-    tracker = await esperarTracker(img)
+  let recortador = recortadorDe(img)
+  if (!recortador || !recortador.tracker) {
+    // Jcrop no está montado al cargar: aparece cuando se interactúa. El clic va
+    // sobre la IMAGEN y no sobre el `<a>` que la envuelve: si el portal escucha
+    // en la imagen, clickear al padre no dispara nada, porque los eventos suben
+    // y no bajan. Desde la imagen, en cambio, burbujea al ancla igual.
+    img.click()
+    recortador = await esperarTracker(img)
   }
-  if (!tracker) {
+  if (!recortador || !recortador.tracker) {
     return {
       ok: false,
       motivo: `el portal no montó el recortador sobre el frame ${indice}`
     }
   }
 
-  const natural = { ancho: img.naturalWidth, alto: img.naturalHeight }
+  // Se mide sobre la imagen que Jcrop envuelve, que es una COPIA de la miniatura
+  // y puede estar a otro tamaño.
+  const lienzo = recortador.img
+  if (!(await esperarCargada(lienzo))) {
+    return { ok: false, motivo: "la copia que recorta el portal no cargó" }
+  }
+  const natural = { ancho: lienzo.naturalWidth, alto: lienzo.naturalHeight }
   const caja = document.getElementById("previewContainer")
   const proporcion =
     caja && caja.clientWidth ? caja.clientHeight / caja.clientWidth : 350 / 376
   const region = regionDeRecorte(recuadro, proporcion, natural)
 
-  const rect = img.getBoundingClientRect()
+  const rect = lienzo.getBoundingClientRect()
   if (!rect.width || !rect.height) {
-    return { ok: false, motivo: "la miniatura no quedó a la vista" }
+    return { ok: false, motivo: "el recortador no quedó a la vista" }
   }
   const { desde, hasta } = puntosEnPantalla(rect, natural, region)
 
   const preview = document.getElementById("preview")
   const antes = preview ? huellaDelPreview(preview) : null
-  arrastrar(tracker, desde, hasta)
+  arrastrar(recortador.tracker, desde, hasta)
 
   // Se verifica en vez de suponer. El preview es la SALIDA del recorte: antes de
   // recortar muestra un placeholder —`captura_dropbox`, sin cargar— y recién
