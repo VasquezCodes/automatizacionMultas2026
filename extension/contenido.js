@@ -11,9 +11,33 @@
 
 const SERVICIO = "http://127.0.0.1:8000"
 
-/** Las miniaturas de la ráfaga. El sitio las numera `img-0`, `img-1`, ... */
+// Un frame de ráfaga se reconoce por su NOMBRE DE ARCHIVO, que termina en el
+// índice y la letra de carril: `..._025B.jpg`. Es el mismo patrón con el que se
+// eligen las opciones del formulario.
+const ARCHIVO_DE_FRAME = /_\d+[A-Z]?\.jpg(\?|$)/i
+
+/**
+ * Las miniaturas de la ráfaga.
+ *
+ * Se buscaban sólo por `id^="img-"`, y hay pantallas donde eso no encuentra
+ * nada: en un caso de dos carriles las imágenes cuelgan de `#contentA` y
+ * `#contentB` con otra numeración, y el asistente se quedaba sin ver la ráfaga.
+ * Y como el panel se crea recién cuando el vigía detecta una, no aparecía nada en
+ * pantalla — ni el panel, ni un aviso: el operador veía la herramienta muerta sin
+ * ninguna pista.
+ *
+ * Se sigue prefiriendo el `id`, que es lo más específico, y si no da nada se cae
+ * al nombre de archivo. Eso es lo que de verdad identifica un frame, y no depende
+ * de cómo el portal numere los elementos.
+ */
 function miniaturas() {
-  return [...document.querySelectorAll('img[id^="img-"]')]
+  const conId = [...document.querySelectorAll('img[id^="img-"]')]
+  const candidatas = conId.length
+    ? conId
+    : [...document.querySelectorAll("img")].filter((img) =>
+        ARCHIVO_DE_FRAME.test(img.src || "")
+      )
+  return candidatas
     .map((img) => ({ id: img.id, url: img.src }))
     .filter((m) => m.url && m.url.startsWith("http"))
 }
