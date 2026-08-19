@@ -263,13 +263,16 @@ function arrastrar(destino, desde, hasta) {
   emitir(document, ["pointerup", "mouseup"], hasta, 0)
 }
 
-/** El div que escucha el arrastre, si Jcrop ya se montó sobre esa miniatura. */
+/**
+ * El div que escucha el arrastre, si Jcrop ya se montó sobre ESA miniatura.
+ *
+ * A propósito no hay respaldo a `document.querySelector(".jcrop-tracker")`:
+ * agarraría el recortador de otra foto y el acta saldría con el recorte de un
+ * frame que nadie eligió. Preferible no recortar.
+ */
 function trackerDe(img) {
   const holder = img.closest(".jcrop-holder")
-  return (
-    (holder && holder.querySelector(".jcrop-tracker")) ||
-    document.querySelector(".jcrop-tracker")
-  )
+  return holder ? holder.querySelector(".jcrop-tracker") : null
 }
 
 /**
@@ -292,13 +295,18 @@ function esperarTracker(img, { intentos = 25, espera = 100 } = {}) {
   })
 }
 
+/** Qué está mostrando el preview: la foto y cómo está encuadrada. */
+function huellaDelPreview(preview) {
+  return `${preview.src}|${preview.getAttribute("style") || ""}`
+}
+
 /** Espera a que el portal actualice el preview, que es cómo se sabe que agarró. */
-function esperarCambioDelPreview(estiloAnterior, { intentos = 20, espera = 100 } = {}) {
+function esperarCambioDelPreview(antes, { intentos = 20, espera = 100 } = {}) {
   const preview = document.getElementById("preview")
   if (!preview) return Promise.resolve(false)
   return new Promise((listo) => {
     const mirar = (quedan) => {
-      if (preview.getAttribute("style") !== estiloAnterior) return listo(true)
+      if (huellaDelPreview(preview) !== antes) return listo(true)
       if (quedan <= 0) return listo(false)
       setTimeout(() => mirar(quedan - 1), espera)
     }
@@ -315,49 +323,12 @@ function rutaCorta(url) {
   }
 }
 
-/**
- * Deja el preview mostrando ese frame, con el mismo clic que hace el operador.
- *
- * Ese clic hace dos cosas a la vez: carga el preview y monta Jcrop sobre la
- * miniatura. Sin él no hay recortador que escuche y el arrastre no hace nada.
- *
- * QUÉ SE EXIGE Y QUÉ NO. Se espera a que la imagen esté REALMENTE cargada
- * —`complete` y `naturalWidth > 0`— porque la región se calcula con su tamaño
- * original, y a medio cargar ese tamaño es cero y el recorte sale en cualquier
- * lado. En cambio, que el preview DIGA qué frame muestra sólo se exige cuando su
- * URL lleva el índice: si no lo lleva, exigir una coincidencia que no se puede
- * observar bloquea el recorte entero, que es lo que estaba pasando.
- *
- * Cuando no se llega, el motivo dice qué quedó en pantalla. Sin ese dato, "no
- * llegó a mostrar el frame 10" no distingue entre el clic que no hizo nada y el
- * preview que sí cargó pero con otra URL.
- */
-function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
-  const preview = document.getElementById("preview")
-  if (!preview) {
-    return Promise.resolve({ ok: false, motivo: "no encontré el preview" })
-  }
-
-  const cargado = () => preview.complete && preview.naturalWidth > 0
-  const suyo = () => indiceDeOpcion(preview.src || "")
-  const yaEsta = () => cargado() && (suyo() === null || suyo() === indice)
-
-  // Se hace clic igual si Jcrop todavía no está montado: el preview puede estar
-  // bien y el recortador no existir, y sin recortador no hay nada que arrastrar.
-  if (!yaEsta() || !trackerDe(img)) (img.closest("a") || img).click()
-
+/** Espera a que la miniatura tenga su tamaño real, que es con lo que se mide. */
+function esperarCargada(img, { intentos = 30, espera = 100 } = {}) {
   return new Promise((listo) => {
     const mirar = (quedan) => {
-      if (yaEsta()) return listo({ ok: true })
-      if (quedan <= 0) {
-        return listo({
-          ok: false,
-          motivo:
-            `el preview no llegó a mostrar el frame ${indice} ` +
-            `(quedó en ${suyo() === null ? "una URL sin índice" : "el " + suyo()}` +
-            `: …${rutaCorta(preview.src)}${cargado() ? "" : ", sin cargar"})`
-        })
-      }
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) return listo(true)
+      if (quedan <= 0) return listo(false)
       setTimeout(() => mirar(quedan - 1), espera)
     }
     mirar(intentos)
@@ -382,25 +353,26 @@ async function recortarPatente(indice, recuadro) {
     return { ok: false, motivo: `no encontré la miniatura del frame ${indice}` }
   }
 
-  // El clic carga el preview Y monta Jcrop. Es la misma acción que hace el
-  // operador sobre la misma pantalla.
+  // Tiene que estar a la vista: el arrastre son coordenadas de pantalla.
   img.scrollIntoView({ block: "center" })
-  const abierto = await abrirEnPreview(img, indice)
-  if (!abierto.ok) return abierto
+  if (!(await esperarCargada(img))) {
+    return { ok: false, motivo: `la miniatura del frame ${indice} no cargó` }
+  }
 
-  const tracker = await esperarTracker(img)
+  let tracker = trackerDe(img)
   if (!tracker) {
-    return { ok: false, motivo: "el portal no montó el recortador en la miniatura" }
+    // Jcrop no está montado al cargar la página: aparece cuando se interactúa.
+    ;(img.closest("a") || img).click()
+    tracker = await esperarTracker(img)
+  }
+  if (!tracker) {
+    return {
+      ok: false,
+      motivo: `el portal no montó el recortador sobre el frame ${indice}`
+    }
   }
 
-  const preview = document.getElementById("preview")
-  const natural = preview
-    ? { ancho: preview.naturalWidth, alto: preview.naturalHeight }
-    : { ancho: img.naturalWidth, alto: img.naturalHeight }
-  if (!natural.ancho || !natural.alto) {
-    return { ok: false, motivo: "todavía no sé el tamaño real de la foto" }
-  }
-
+  const natural = { ancho: img.naturalWidth, alto: img.naturalHeight }
   const caja = document.getElementById("previewContainer")
   const proporcion =
     caja && caja.clientWidth ? caja.clientHeight / caja.clientWidth : 350 / 376
@@ -408,19 +380,28 @@ async function recortarPatente(indice, recuadro) {
 
   const rect = img.getBoundingClientRect()
   if (!rect.width || !rect.height) {
-    return { ok: false, motivo: "la miniatura no está a la vista" }
+    return { ok: false, motivo: "la miniatura no quedó a la vista" }
   }
   const { desde, hasta } = puntosEnPantalla(rect, natural, region)
 
-  const antes = preview ? preview.getAttribute("style") : null
+  const preview = document.getElementById("preview")
+  const antes = preview ? huellaDelPreview(preview) : null
   arrastrar(tracker, desde, hasta)
 
-  // Se verifica en vez de suponer: si el portal no actualizó el preview, el
-  // arrastre no agarró, y decirlo es mejor que dejar un recorte que no está.
+  // Se verifica en vez de suponer. El preview es la SALIDA del recorte: antes de
+  // recortar muestra un placeholder —`captura_dropbox`, sin cargar— y recién
+  // después pasa a mostrar la foto recortada. Si no cambió, el arrastre no
+  // agarró, y decirlo es mejor que reportar un recorte que no está: el portal
+  // revienta al enviar sin recorte.
   const agarro = await esperarCambioDelPreview(antes)
   return agarro
     ? { ok: true, motivo: null, region }
-    : { ok: false, motivo: "el arrastre no cambió el recorte del portal" }
+    : {
+        ok: false,
+        motivo:
+          `el arrastre no cambió el recorte (el preview sigue en ` +
+          `…${rutaCorta(preview && preview.src)})`
+      }
 }
 
 /**
