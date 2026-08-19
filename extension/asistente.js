@@ -538,7 +538,8 @@ async function recortarSolo() {
     const r = await recortarPatente(formulario[foto], recuadros[foto])
     sumarAlResultado(
       r.ok
-        ? `Recorté la patente en ${foto} (frame ${formulario[foto]}).`
+        ? `Recorté la patente en ${foto} (frame ${formulario[foto]}). ` +
+          `[${r.medidas || ""}]`
         : `No pude recortar la patente: ${r.motivo}.`
     )
   } catch (e) {

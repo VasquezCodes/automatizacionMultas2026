@@ -376,6 +376,25 @@ function esperarCargada(img, { intentos = 30, espera = 100 } = {}) {
  * `$(img).data('Jcrop')` devuelve null, así que el objeto queda en un closure de
  * la página y no hay a quién pedirle `setSelect`.
  */
+/**
+ * Las medidas del recorte, en una línea, para poder contarlas.
+ *
+ * Cuando el recorte sale en el lugar equivocado, mirar el resultado no dice por
+ * qué: puede ser el tamaño original mal tomado, la copia mostrada a otra escala,
+ * o el recortador cubriendo sólo una parte. Los tres se distinguen con estos
+ * números y con ninguna otra cosa.
+ */
+function medidas(lienzo, rect, area, region, desde, hasta) {
+  const r = (v) => Math.round(v)
+  return (
+    `original ${lienzo.naturalWidth}x${lienzo.naturalHeight}; ` +
+    `copia ${r(rect.width)}x${r(rect.height)} en (${r(rect.left)},${r(rect.top)}); ` +
+    `recortador ${r(area.width)}x${r(area.height)} en (${r(area.left)},${r(area.top)}); ` +
+    `region [${region}]; ` +
+    `arrastre (${r(desde.x)},${r(desde.y)})->(${r(hasta.x)},${r(hasta.y)})`
+  )
+}
+
 async function recortarPatente(indice, recuadro) {
   const img = miniaturaDelFrame(indice)
   if (!img) {
@@ -422,6 +441,23 @@ async function recortarPatente(indice, recuadro) {
   }
   const { desde, hasta } = puntosEnPantalla(rect, natural, region)
 
+  // El arrastre se dispara sobre el tracker, así que le llega aunque el punto
+  // caiga fuera de él — y ahí Jcrop lo recorta al borde y deja una selección
+  // diminuta en una esquina, que es lo que pasó. Se comprueba antes: un recorte
+  // en el lugar equivocado es peor que ninguno, porque se ve prolijo en el acta.
+  const area = recortador.tracker.getBoundingClientRect()
+  const margen = 2
+  const adentro = (p) =>
+    p.x >= area.left - margen && p.x <= area.right + margen &&
+    p.y >= area.top - margen && p.y <= area.bottom + margen
+  if (!adentro(desde) || !adentro(hasta)) {
+    return {
+      ok: false,
+      motivo:
+        `el recuadro cae fuera del recortador. ${medidas(lienzo, rect, area, region, desde, hasta)}`
+    }
+  }
+
   const preview = document.getElementById("preview")
   const antes = preview ? huellaDelPreview(preview) : null
   arrastrar(recortador.tracker, desde, hasta)
@@ -433,7 +469,8 @@ async function recortarPatente(indice, recuadro) {
   // revienta al enviar sin recorte.
   const agarro = await esperarCambioDelPreview(antes)
   return agarro
-    ? { ok: true, motivo: null, region }
+    ? { ok: true, motivo: null, region,
+        medidas: medidas(lienzo, rect, area, region, desde, hasta) }
     : {
         ok: false,
         motivo:
