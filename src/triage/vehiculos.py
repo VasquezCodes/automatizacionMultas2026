@@ -12,6 +12,8 @@ from functools import cache
 
 import numpy as np
 
+from triage.inferencia import correr
+
 # `Deteccion` y `Traza` viven con la asociacion, que es quien las construye. Se
 # reexportan porque el resto del pipeline las importa desde aca.
 from triage.asociacion import (  # noqa: F401
@@ -51,6 +53,60 @@ CONFIANZA_MINIMA = 0.30
 # vehiculo, en cambio, significa atribuirle la infraccion a otro.
 MODELO = os.environ.get("TRIAGE_MODELO_YOLO", "yolo11l.pt")
 
+# El mismo grafo, exportado a ONNX, corre en la GPU por DirectML. Medido sobre esta
+# maquina (Ryzen 5 3600, GPU AMD): 678.7 ms por frame en CPU contra 29.4 ms en
+# DirectML, veintitres veces mas rapido. Sobre una rafaga de 22 frames son 15
+# segundos contra menos de uno, y la deteccion era el 70% del analisis.
+#
+# `torch` esta instalado en su version CPU —la aceleracion de torch es CUDA, o sea
+# NVIDIA— asi que por el camino normal no hay GPU posible. ONNX Runtime si tiene
+# DirectML, que corre sobre cualquier GPU DirectX 12, y es el mismo runtime que ya
+# usa el OCR.
+MODELO_ONNX = os.environ.get("TRIAGE_MODELO_YOLO_ONNX", "yolo11l.onnx")
+
+
+def _hay_directml() -> bool:
+    try:
+        import onnxruntime
+
+        return "DmlExecutionProvider" in onnxruntime.get_available_providers()
+    except ImportError:
+        return False
+
+
+def _con_directml(crear_sesion, ruta_modelo: str):
+    """Envuelve `InferenceSession` para que NUESTRO modelo use la GPU.
+
+    Ultralytics elige el proveedor a mano y, sin CUDA ni MPS, deja
+    `["CPUExecutionProvider"]` fijo: no mira si hay DirectML ni deja pasarle uno
+    (`nn/backends/onnx.py`, seleccion de proveedores). No hay punto de extension,
+    asi que se envuelve la creacion de la sesion.
+
+    Se filtra por ARCHIVO y no se fuerza a todo el proceso: el OCR crea sus propias
+    sesiones con su propia configuracion, y podria estar creandolas en este mismo
+    momento porque la deteccion corre en un hilo aparte. Pisarle el proveedor a
+    otro modelo desde aca seria un efecto a distancia imposible de rastrear.
+    """
+    esperado = os.path.basename(str(ruta_modelo))
+
+    def crear(path, *args, **kwargs):
+        if os.path.basename(str(path)) == esperado:
+            kwargs["providers"] = ["DmlExecutionProvider", "CPUExecutionProvider"]
+        return crear_sesion(path, *args, **kwargs)
+
+    return crear
+
+
+def _exportar_onnx(destino: str) -> bool:
+    """Exporta el .pt a ONNX. Se hace una vez y queda en disco."""
+    from ultralytics import YOLO
+
+    origen = MODELO if MODELO.endswith(".pt") else "yolo11l.pt"
+    if not os.path.exists(origen):
+        return False
+    YOLO(origen).export(format="onnx", imgsz=640, simplify=True)
+    return os.path.exists(destino)
+
 
 # Igual que el motor de OCR: un solo modelo para todo el proceso, codigo nativo
 # por dentro, y dos `predict` a la vez lo tumban con SIGSEGV. Se serializa la
@@ -61,9 +117,33 @@ _en_uso = threading.Lock()
 
 @cache
 def _modelo():
+    """El detector, en GPU si se puede y en CPU si no.
+
+    Devuelve el modelo ya construido; el resto del codigo no sabe por cual de los
+    dos caminos vino, y las cajas son las mismas — se verifico sobre las 20 rafagas
+    del dataset que el veredicto no cambia.
+    """
     from ultralytics import YOLO
 
-    return YOLO(MODELO)
+    if not _hay_directml():
+        return YOLO(MODELO)
+
+    if not os.path.exists(MODELO_ONNX) and not _exportar_onnx(MODELO_ONNX):
+        return YOLO(MODELO)
+
+    import onnxruntime
+
+    original = onnxruntime.InferenceSession
+    try:
+        onnxruntime.InferenceSession = _con_directml(original, MODELO_ONNX)
+        modelo = YOLO(MODELO_ONNX)
+        # `YOLO(...)` no crea la sesion: ultralytics arma el backend recien en la
+        # primera inferencia. Se fuerza aca, con el parche puesto, para que la
+        # ventana coincida con el momento real de creacion.
+        modelo.predict(np.zeros((640, 640, 3), np.uint8), verbose=False)
+        return modelo
+    finally:
+        onnxruntime.InferenceSession = original
 
 
 def detectar_trazas(
@@ -109,6 +189,16 @@ def detectar_cajas(
     Se detecta frame por frame y no en lote: medido, el lote es MÁS lento acá
     (x0.8 con lotes de 4, 8 y 16), porque el modelo corre en CPU y ahí no hay
     paralelismo de lote que ganar.
+    """
+    return correr(_detectar, imagenes)
+
+
+def _detectar(imagenes: dict[int, np.ndarray]) -> dict[int, list[tuple[float, ...]]]:
+    """El bucle de deteccion. Corre siempre en el hilo de inferencia.
+
+    `_modelo()` queda adentro a proposito: la sesion tiene que CREARSE en el mismo
+    hilo donde despues se usa, y construirla afuera seria justo el error que este
+    rodeo evita.
     """
     modelo = _modelo()
     cajas_por_frame: dict[int, list[tuple[float, ...]]] = {}

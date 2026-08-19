@@ -221,3 +221,51 @@ def test_una_revision_conserva_los_frames_que_el_motor_ya_calculo():
     assert salida.formulario.fotoVideoHasta == 11
     assert salida.formulario.camara == "A"
     assert salida.formulario.dominio is None, "sin patente leida no se inventa una"
+
+
+# --- Las fases son constantes de la esquina y se guardan por camara ---------
+
+
+def test_las_fases_se_votan_una_sola_vez_por_camara(monkeypatch):
+    """Seis pasadas del detector de texto, 1.8s de los 9.1 de leer una rafaga."""
+    import numpy as np
+
+    import triage.veredicto as V
+
+    veces = []
+
+    def falsas(imagen):
+        veces.append(1)
+        return {"rojo": 88}
+
+    monkeypatch.setattr(V, "leer_fases", falsas)
+    V.olvidar_fases("esquina-y")
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+
+    primera = V.fases_consensuadas(imagenes, "esquina-y")
+    segunda = V.fases_consensuadas(imagenes, "esquina-y")
+
+    assert primera == segunda == {"rojo": 88}
+    assert len(veces) == 3, "volvio a votar sobre los frames en la segunda rafaga"
+    V.olvidar_fases("esquina-y")
+
+
+def test_una_rafaga_que_se_abstiene_no_fija_nada(monkeypatch):
+    """Guardar la abstencion dejaria a la camara sin cota de rojo para siempre.
+
+    La proxima rafaga puede leerlas bien, y entonces conviene que lo intente.
+    """
+    import numpy as np
+
+    import triage.veredicto as V
+
+    ruidosas = iter([{"rojo": 88}, {"rojo": 68}, {"rojo": 86}])
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: next(ruidosas))
+    V.olvidar_fases("esquina-ruidosa")
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+
+    assert V.fases_consensuadas(imagenes, "esquina-ruidosa") == {}
+
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 88})
+    assert V.fases_consensuadas(imagenes, "esquina-ruidosa") == {"rojo": 88}
+    V.olvidar_fases("esquina-ruidosa")

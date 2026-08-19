@@ -232,3 +232,59 @@ def test_el_limite_de_arriba_es_inclusivo():
     assert despejar(
         instante=TIR_MAXIMO_PLAUSIBLE + 0.1, constante=0.0, ventana=6.0
     ) is None
+
+
+# --- Cacheo por camara de lo que es constante de la esquina -----------------
+#
+# Medido sobre una rafaga de 22 frames: de 9.14s de OCR, 6.47s (71%) se iban en
+# ubicar el overlay y votar las duraciones de fase. Las dos usan el DETECTOR de
+# texto, diez veces mas caro que el reconocedor, y dan lo MISMO en todas las
+# rafagas de la misma camara.
+
+
+def test_la_ubicacion_del_overlay_se_calcula_una_sola_vez_por_camara(monkeypatch):
+    imagenes = montar(monkeypatch, tir={0: 1.0}, fecha={0: 101.0})
+    veces = []
+    monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: veces.append("tir"))
+    monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: veces.append("fecha"))
+    serie.olvidar_ubicacion("esquina-x")
+
+    leer_rafaga(imagenes, "esquina-x")
+    leer_rafaga(imagenes, "esquina-x")
+    leer_rafaga(imagenes, "esquina-x")
+
+    assert veces == ["tir", "fecha"], "se ubico de nuevo en cada rafaga"
+    serie.olvidar_ubicacion("esquina-x")
+
+
+def test_sin_camara_no_se_cachea_nada(monkeypatch):
+    """Es el caso de los scripts y los tests: imagenes sueltas, sin identidad."""
+    imagenes = montar(monkeypatch, tir={0: 1.0}, fecha={0: 101.0})
+    veces = []
+    monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: veces.append("tir"))
+    monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: veces.append("fecha"))
+
+    leer_rafaga(imagenes)
+    leer_rafaga(imagenes)
+
+    assert veces.count("tir") == 2
+
+
+def test_una_ubicacion_que_dejo_de_servir_se_recalcula(monkeypatch):
+    """Si la camara se reencuadra, la ubicacion guardada apunta al lugar viejo.
+
+    Sin reintento, esa esquina quedaria ilegible hasta que alguien reiniciara el
+    servicio, y el sintoma seria "todas las rafagas de aca van a revision" sin
+    ninguna pista de por que.
+    """
+    imagenes = montar(monkeypatch, tir={0: None}, fecha={0: None})
+    veces = []
+    monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: veces.append("tir"))
+    monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: veces.append("fecha"))
+    serie.olvidar_ubicacion("esquina-movida")
+
+    with pytest.raises(RafagaIlegible):
+        leer_rafaga(imagenes, "esquina-movida")
+
+    assert veces.count("tir") == 2, "no reintento con una ubicacion fresca"
+    serie.olvidar_ubicacion("esquina-movida")

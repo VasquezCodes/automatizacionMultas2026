@@ -20,8 +20,7 @@ from triage.emergencia import (
     motivo as motivo_emergencia,
 )
 import logging
-from concurrent.futures import ThreadPoolExecutor
-
+import threading
 from triage.asociacion import asociar
 from triage.chapa import detector_del_entorno
 from triage.evidencia import seleccionar_evidencia
@@ -226,7 +225,19 @@ def _orden_discrepante(lecturas: list[LecturaFrame]) -> str | None:
     )
 
 
-def fases_consensuadas(imagenes: dict[int, np.ndarray]) -> dict[str, int]:
+_fases_por_camara: dict[str, dict[str, int]] = {}
+_candado_fases = threading.Lock()
+
+
+def olvidar_fases(camara: str) -> None:
+    """Descarta las fases guardadas de una camara. Para tests y recalibraciones."""
+    with _candado_fases:
+        _fases_por_camara.pop(camara, None)
+
+
+def fases_consensuadas(
+    imagenes: dict[int, np.ndarray], camara: str | None = None
+) -> dict[str, int]:
     """Duraciones de fase sobre las que la ráfaga está ampliamente de acuerdo.
 
     Son constantes de la esquina, así que todos los frames deberían dar el mismo
@@ -241,7 +252,19 @@ def fases_consensuadas(imagenes: dict[int, np.ndarray]) -> dict[str, int]:
 
     Se muestrean unos pocos frames: es una constante de la esquina, no hace falta
     leerla en todos, y cada frame cuesta una pasada de OCR.
+
+    Y como es constante de la esquina, con `camara` el resultado se guarda y no se
+    vuelve a votar: son seis pasadas del DETECTOR de texto, 1.8s de los 9.1 que
+    costaba leer una rafaga de 22 frames. Solo se guarda un resultado con algo
+    adentro; una rafaga que se abstuvo no fija nada, para que la siguiente pueda
+    intentarlo.
     """
+    if camara is not None:
+        with _candado_fases:
+            guardadas = _fases_por_camara.get(camara)
+        if guardadas:
+            return guardadas
+
     votos: dict[str, Counter] = defaultdict(Counter)
     for indice in sorted(imagenes)[:FRAMES_PARA_FASES]:
         for fase, segundos in leer_fases(imagenes[indice]).items():
@@ -252,6 +275,9 @@ def fases_consensuadas(imagenes: dict[int, np.ndarray]) -> dict[str, int]:
         valor, apoyo = cuenta.most_common(1)[0]
         if apoyo >= UMBRAL_CONSENSO_FASES * sum(cuenta.values()):
             acordadas[fase] = valor
+    if camara is not None and acordadas:
+        with _candado_fases:
+            _fases_por_camara[camara] = acordadas
     return acordadas
 
 
@@ -314,33 +340,31 @@ def analizar_rafaga(
     # diez frames. `leer_rafaga` despeja los que faltan desde su timestamp, y
     # `ordenar_temporalmente` los pone en orden real: en el tramo amarillo todos
     # valen TIR 0.0 y solo el timestamp los distingue.
-    # El detector arranca YA, en paralelo con el OCR. No depende del overlay: sólo
-    # la asociación necesita los instantes, y eso es aritmética. El OCR usa la GPU
-    # por DirectML y el detector la CPU, así que solaparlos ahorra ~7 s de 17 en
-    # una ráfaga de 22 frames, con las mismas cajas.
-    #
-    # `shutdown(wait=False)` en el `finally`: si el overlay resulta ilegible se
-    # sale sin esperar a un detector cuyo resultado ya no le importa a nadie.
-    detector_cpu = ThreadPoolExecutor(max_workers=1)
-    try:
-        cajas_futuro = detector_cpu.submit(detectar_cajas, imagenes)
-        return _analizar_con_cajas(
-            imagenes, frames_url, config, repo_camaras, api_key, cajas_futuro
-        )
-    finally:
-        detector_cpu.shutdown(wait=False)
+    return _analizar(
+        imagenes, frames_url, config, repo_camaras, api_key, clave
+    )
 
 
-def _analizar_con_cajas(
-    imagenes, frames_url, config, repo_camaras, api_key, cajas_futuro
+def _analizar(
+    imagenes, frames_url, config, repo_camaras, api_key, clave=None
 ) -> Veredicto:
-    """El resto del análisis, con la detección de vehículos ya en vuelo."""
+    """El analisis, una vez bajada y decodificada la rafaga.
+
+    La deteccion corria en un hilo aparte para solaparla con el OCR: valia 7 s de
+    17 cuando el detector estaba en CPU. Con el detector en GPU cuesta poco mas de
+    un segundo, asi que el solape ya no compra nada — y costaba caro: la sesion de
+    DirectML quedaba creada en un hilo y usada desde otro, y el proceso se caia
+    entero con SIGSEGV. Correr en orden es mas rapido de entender y no se cae.
+
+    De paso, las salidas tempranas por overlay ilegible ya ni siquiera pagan la
+    deteccion.
+    """
     try:
-        lecturas = ordenar_temporalmente(leer_rafaga(imagenes))
+        lecturas = ordenar_temporalmente(leer_rafaga(imagenes, clave))
     except RafagaIlegible as e:
         return _revision(str(e))
 
-    fases = fases_consensuadas(imagenes)
+    fases = fases_consensuadas(imagenes, clave)
     for guarda in (
         _incoherencia(lecturas),
         _orden_discrepante(lecturas),
@@ -356,7 +380,7 @@ def _analizar_con_cajas(
     # Los instantes vienen del overlay: los frames no estan igualmente espaciados y
     # la asociacion entre frames extrapola por tiempo, no por indice de rafaga.
     instantes = {l.indice: l.instante for l in lecturas if l.instante is not None}
-    cajas = cajas_futuro.result()
+    cajas = detectar_cajas(imagenes)
     trazas = asociar(cajas, instantes)
     infractores = analizar_cruces(
         trazas=trazas,

@@ -37,6 +37,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from triage.inferencia import correr
+
 
 class TIRIlegible(Exception):
     """No se pudo leer el TIR de este frame. El caso va a REVISION."""
@@ -177,8 +179,9 @@ def _ocr_bloque(imagen: np.ndarray, bloque_y, bloque_x) -> list[dict]:
     ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
                           interpolation=cv2.INTER_CUBIC)
 
+    entrada = cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR)
     with _en_uso:
-        resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR))
+        resultado, _ = correr(lambda: motor()(entrada))
     return [
         {
             "x": min(p[0] for p in caja) / ESCALA + x0,
@@ -281,10 +284,10 @@ def leer_tir(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> float:
     gris = cv2.cvtColor(recorte, cv2.COLOR_BGR2GRAY) if recorte.ndim == 3 else recorte
     ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
                           interpolation=cv2.INTER_CUBIC)
+    entrada = cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR)
     with _en_uso:
-        resultado, _ = motor()(
-            cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
-            use_det=False, use_cls=False, use_rec=True,
+        resultado, _ = correr(
+            lambda: motor()(entrada, use_det=False, use_cls=False, use_rec=True)
         )
     texto = "".join(r[0] for r in (resultado or []))
 
@@ -327,9 +330,11 @@ def leer_fecha(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> Marca:
                 if recorte.ndim == 3 else recorte)
         ampliado = cv2.resize(gris, None, fx=ESCALA, fy=ESCALA,
                               interpolation=cv2.INTER_CUBIC)
+        entrada = cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR)
         with _en_uso:
-            resultado, _ = motor()(cv2.cvtColor(ampliado, cv2.COLOR_GRAY2BGR),
-                                   use_det=False, use_cls=False, use_rec=True)
+            resultado, _ = correr(
+                lambda: motor()(entrada, use_det=False, use_cls=False, use_rec=True)
+            )
         texto = "".join(r[0] for r in (resultado or []))
     else:
         cajas = _renglon(imagen, BLOQUE_FECHA_Y, BLOQUE_FECHA_X, CENTRO_FECHA_Y)

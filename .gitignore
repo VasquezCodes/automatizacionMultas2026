@@ -4,6 +4,7 @@ __pycache__/
 fixtures/**/*.jpg
 registro.db
 *.pt
+*.onnx
 *.egg-info/
 img/
 datos/
