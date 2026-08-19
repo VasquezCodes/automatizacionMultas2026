@@ -73,11 +73,14 @@ class Veredicto(BaseModel):
     # sirve para mostrarlo marcado, no para darlo por bueno.
     patente_valida: bool = False
     calidad_foto1: str | None = None
-    # Donde cae la chapa en foto1 y foto2, en pixeles del cuadro original:
-    # `{"foto1": [x1, y1, x2, y2], ...}`. El portal pide recortar la chapa a mano
-    # y esta es la misma posicion con la que el motor la leyo, asi que darla
-    # ahorra ese recorte. Va por foto porque el vehiculo se mueve entre las dos.
-    recuadro_patente: dict[str, list[int]] = {}
+    # Donde cae la chapa y en que frame: `{"frame": 12, "caja": [x1,y1,x2,y2]}`,
+    # en pixeles del cuadro original. El portal pide recortar la chapa a mano y
+    # esta es la misma posicion con la que el motor la leyo.
+    #
+    # El frame es el de la LECTURA y no una foto del acta: la ventana es relativa
+    # a la caja del vehiculo, y aplicarla en un frame lejano la corre de lugar
+    # -medido, cayo sobre el costado del vehiculo en vez de la chapa-.
+    recuadro_patente: dict = {}
     formulario: Formulario = Formulario()
 
 
@@ -119,28 +122,31 @@ def _log_seguimiento(imagenes, cajas, infractores) -> None:
 log = logging.getLogger("triage")
 
 
-def _recuadros_de_chapa(dominio, traza, evidencia, tamano) -> dict[str, list[int]]:
-    """Donde cae la chapa en cada foto del acta, en pixeles del cuadro.
+def _recuadro_de_chapa(dominio, traza, evidencia, tamano) -> dict:
+    """En que frame esta la chapa y donde, en pixeles del cuadro.
 
-    El portal pide recortar la chapa a mano sobre la foto elegida. Es exactamente
-    la posicion con la que el motor la leyo, asi que se entrega en vez de hacerla
-    buscar de nuevo. Va por foto porque el vehiculo se mueve entre una y otra y el
-    recuadro se corre con el.
+    EN EL FRAME DONDE SE LA VIO, no en las fotos del acta. Se probaron las fotos
+    del acta y sale mal: la ventana de la chapa es relativa a la caja del
+    vehiculo, y aplicarla en un frame lejano al que la origino la corre de lugar.
+    Medido en la rafaga 000008: el recuadro para `foto1` cayo sobre el costado de
+    la camioneta -la puerta y la rueda- y no sobre la chapa. Entre un frame y otro
+    el vehiculo no solo se mueve, tambien gira: lo que era la cola pasa a ser el
+    perfil, y ahi la posicion relativa de la chapa deja de valer.
 
-    Se devuelve aunque la lectura de la patente haya fallado: que el lector no la
-    haya podido leer no significa que no se sepa donde esta, y el operador va a
-    tener que recortarla igual.
+    El frame que se elige es aquel del que salio la lectura, que es ademas donde
+    la chapa se ve mejor: por eso el lector lo prefirio.
+
+    Se devuelve aunque la lectura haya fallado, siempre que la chapa se haya
+    ubicado: que no se la pueda leer no significa que no se sepa donde esta, y el
+    operador va a tener que recortarla igual.
     """
     if dominio.ventana is None:
         return {}
-    salida = {}
-    for nombre, indice in (("foto1", evidencia.foto1), ("foto2", evidencia.foto2)):
-        if indice is None:
-            continue
-        caja = recuadro_en(traza, dominio.ventana, indice, tamano)
-        if caja is not None:
-            salida[nombre] = list(caja)
-    return salida
+    indice = dominio.frame if dominio.frame is not None else evidencia.foto1
+    if indice is None:
+        return {}
+    caja = recuadro_en(traza, dominio.ventana, indice, tamano)
+    return {} if caja is None else {"frame": indice, "caja": list(caja)}
 
 
 def cruzo_en_rojo(indice_cruce: int, tir_por_indice: dict[int, float]) -> bool:
@@ -526,7 +532,7 @@ def _analizar(
             "patente_score": dominio.score,
             "patente_valida": dominio.confiable,
             "calidad_foto1": ev.calidad_foto1.value,
-            "recuadro_patente": _recuadros_de_chapa(
+            "recuadro_patente": _recuadro_de_chapa(
                 dominio, infractores[0].traza, ev, (ancho, alto)
             ),
             "formulario": Formulario(

@@ -140,13 +140,18 @@ function miniaturaDelFrame(indice) {
   )
 }
 
-// Cuánto más ancha que la chapa tiene que ser la región recortada. Medido sobre
-// un recorte manual real: chapa de ~70 px de ancho dentro de una región de 420.
-// Mandar la chapa pelada daría un acta con un zoom donde no se ve nada más que
-// las letras deformadas, y el sentido de esa foto es que se reconozca el
-// vehículo, no sólo el número.
-const VECES_LA_CHAPA = 6
-const ANCHO_MINIMO_REGION = 360
+// Cuánto más ancha que el recuadro tiene que ser la región recortada.
+//
+// El recuadro que manda el motor NO es la chapa pelada: ya viene con la mitad de
+// su ancho de margen a cada lado, que es lo que el lector necesita. Medido en la
+// ráfaga 000008, una chapa que ocupa unos 120 px llega como un recuadro de 177.
+// Multiplicarlo por seis daba mil pixeles de región y el recorte se comía a los
+// vehículos vecinos.
+//
+// Con dos, el acta muestra la patente legible y la cola del vehículo alrededor,
+// que es para lo que esa foto existe: reconocer el auto, no sólo el número.
+const VECES_LA_CHAPA = 2
+const ANCHO_MINIMO_REGION = 240
 
 /**
  * La región a recortar: la chapa con contexto alrededor, sin salirse del cuadro.

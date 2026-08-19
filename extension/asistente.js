@@ -527,19 +527,18 @@ async function completarSolo() {
  */
 async function recortarSolo() {
   if (!estado || estado.ciego || !estado.veredicto) return
-  const recuadros = estado.veredicto.recuadro_patente || {}
-  const formulario = estado.veredicto.formulario || {}
-  const foto = ["foto1", "foto2"].find(
-    (n) => recuadros[n] && formulario[n] !== null && formulario[n] !== undefined
-  )
-  if (!foto) return
+  // El motor dice EN QUÉ FRAME está la chapa, y no es necesariamente una foto del
+  // acta: es aquel del que salió la lectura, que es donde mejor se ve. Recortar
+  // en foto1 salía mal —la ventana de la chapa es relativa a la caja del vehículo
+  // y en otro frame lo agarra girado— y el recorte caía sobre el costado.
+  const donde = estado.veredicto.recuadro_patente || {}
+  if (donde.frame === undefined || donde.frame === null || !donde.caja) return
 
   try {
-    const r = await recortarPatente(formulario[foto], recuadros[foto])
+    const r = await recortarPatente(donde.frame, donde.caja)
     sumarAlResultado(
       r.ok
-        ? `Recorté la patente en ${foto} (frame ${formulario[foto]}). ` +
-          `[${r.medidas || ""}]`
+        ? `Recorté la patente en el frame ${donde.frame}.`
         : `No pude recortar la patente: ${r.motivo}.`
     )
   } catch (e) {

@@ -142,18 +142,20 @@ test("esperarOpciones: sin desplegable no inventa una recarga", async () => {
 test("encuadreDelPreview: la cuenta es la misma que hace el portal", () => {
   // Medido sobre un recorte manual real: ventana 376.33x350, imagen 2560x1440, y
   // el portal dejo `width:2294 height:1343 margin-left:-1251 margin-top:-983`. De
-  // ahi se despeja que la region elegida iba de (1396, 1054) a (1816, 1429).
+  // ahi se despeja que la region elegida iba de (1396, 1054) a (1816, 1429), o
+  // sea 420 px de ancho.
   //
-  // Con una chapa de 70 px centrada en esa region, el eje X tiene que dar los
-  // mismos numeros: misma formula, mismo encuadre.
+  // Se le pide el mismo encuadre a partir de un recuadro de 210 px centrado ahi
+  // -que con el multiplicador de hoy da esos 420- y tiene que dar los mismos
+  // numeros en el eje X.
   const e = encuadreDelPreview(
-    [1571, 1230, 1641, 1253],
+    [1501, 1200, 1711, 1283],
     { ancho: 376.33, alto: 350 },
     { ancho: 2560, alto: 1440 }
   )
   assert.ok(Math.abs(e.width - 2294) <= 12, `width ${e.width}`)
   assert.ok(Math.abs(e.marginLeft + 1251) <= 12, `marginLeft ${e.marginLeft}`)
-  assert.ok(e.region[0] <= 1571 && e.region[2] >= 1641, "la chapa entra en la region")
+  assert.ok(e.region[0] <= 1501 && e.region[2] >= 1711, "la chapa entra en la region")
 })
 
 test("encuadreDelPreview: el recorte no deforma la imagen", () => {
@@ -191,5 +193,5 @@ test("encuadreDelPreview: una chapa chica igual da una region mirable", () => {
     { ancho: 376, alto: 350 },
     { ancho: 2560, alto: 1440 }
   )
-  assert.ok(e.region[2] - e.region[0] >= 360, "la region no es la chapa pelada")
+  assert.ok(e.region[2] - e.region[0] >= 240, "la region no es la chapa pelada")
 })
