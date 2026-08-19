@@ -145,17 +145,17 @@ test("encuadreDelPreview: la cuenta es la misma que hace el portal", () => {
   // ahi se despeja que la region elegida iba de (1396, 1054) a (1816, 1429), o
   // sea 420 px de ancho.
   //
-  // Se le pide el mismo encuadre a partir de un recuadro de 210 px centrado ahi
-  // -que con el multiplicador de hoy da esos 420- y tiene que dar los mismos
-  // numeros en el eje X.
+  // Se le pide el mismo encuadre a partir de un recuadro de 350 px centrado ahi
+  // -uno tan ancho que pisa la medida estandar y manda la holgura, dando esos
+  // 420- y tiene que devolver los mismos numeros en el eje X.
   const e = encuadreDelPreview(
-    [1501, 1200, 1711, 1283],
+    [1431, 1180, 1781, 1303],
     { ancho: 376.33, alto: 350 },
     { ancho: 2560, alto: 1440 }
   )
   assert.ok(Math.abs(e.width - 2294) <= 12, `width ${e.width}`)
   assert.ok(Math.abs(e.marginLeft + 1251) <= 12, `marginLeft ${e.marginLeft}`)
-  assert.ok(e.region[0] <= 1501 && e.region[2] >= 1711, "la chapa entra en la region")
+  assert.ok(e.region[0] <= 1431 && e.region[2] >= 1781, "la chapa entra en la region")
 })
 
 test("encuadreDelPreview: el recorte no deforma la imagen", () => {

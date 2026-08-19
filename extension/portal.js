@@ -140,18 +140,19 @@ function miniaturaDelFrame(indice) {
   )
 }
 
-// Cuánto más ancha que el recuadro tiene que ser la región recortada.
+// El recorte es de TAMAÑO FIJO, en píxeles del cuadro original, centrado en la
+// placa. No proporcional a lo que mida la chapa.
 //
-// El recuadro que manda el motor NO es la chapa pelada: ya viene con la mitad de
-// su ancho de margen a cada lado, que es lo que el lector necesita. Medido en la
-// ráfaga 000008, una chapa que ocupa unos 120 px llega como un recuadro de 177.
-// Multiplicarlo por seis daba mil pixeles de región y el recorte se comía a los
-// vehículos vecinos.
+// Se probó proporcional —dos veces el recuadro— y las actas salían de tamaños
+// distintos según a qué distancia estuviera el vehículo: con uno cerca, el
+// recorte se abría hasta comerse a los autos vecinos. El operador lo pidió
+// estándar, y mirando uno suyo la selección era de unos 260x210 del original.
 //
-// Con dos, el acta muestra la patente legible y la cola del vehículo alrededor,
-// que es para lo que esa foto existe: reconocer el auto, no sólo el número.
-const VECES_LA_CHAPA = 2
-const ANCHO_MINIMO_REGION = 240
+// El piso existe para el caso opuesto: un vehículo muy cerca puede tener una
+// chapa más ancha que la medida estándar, y el recorte tiene que dejarla entrar
+// con algo de aire.
+const ANCHO_ESTANDAR = 280
+const HOLGURA_SOBRE_LA_CHAPA = 1.2
 
 /**
  * La región a recortar: la chapa con contexto alrededor, sin salirse del cuadro.
@@ -168,7 +169,7 @@ const ANCHO_MINIMO_REGION = 240
 function regionDeRecorte(recuadro, proporcion, natural) {
   const [x1, y1, x2, y2] = recuadro
   let ancho = Math.min(
-    Math.max((x2 - x1) * VECES_LA_CHAPA, ANCHO_MINIMO_REGION),
+    Math.max(ANCHO_ESTANDAR, (x2 - x1) * HOLGURA_SOBRE_LA_CHAPA),
     natural.ancho
   )
   let alto = Math.min(ancho * proporcion, natural.alto)

@@ -36,8 +36,10 @@ def test_caso_limpio_elige_los_cuatro_frames():
         margen_video=2,
     )
     assert r.decision is Decision.INFRACCION
-    # video_desde = R = 4 (solo restricción de rojo)
-    assert r.evidencia.video_desde == 4
+    # El video arranca un frame ANTES de la foto del acta: existe para mostrar
+    # como llego el vehiculo, y empezarlo en la misma foto -o despues- deja el
+    # clip arrancando con el auto ya sobre la linea.
+    assert r.evidencia.video_desde == 3
     # foto1 = el ultimo frame en rojo hasta `c_inicio - margen_foto1` = 6-2 = 4.
     # Muestra al vehiculo acercandose, ni pegado a la linea ni al fondo de la cuadra.
     assert r.evidencia.foto1 == 4
@@ -63,7 +65,9 @@ def test_vehiculo_que_aparece_despues_del_rojo_corre_foto1():
         margen_video=1,
     )
     assert r.decision is Decision.INFRACCION
-    assert r.evidencia.video_desde == 4   # el video sí puede arrancar en R
+    # Antes arrancaba en R y quedaba DESPUES de foto1 cuando el cruce cae pegado
+    # al arranque del rojo. Ahora arranca un frame antes de la foto del acta.
+    assert r.evidencia.video_desde == r.evidencia.foto1 - 1
     # El margen pediria el frame 6, pero `v_completo` tambien es 6 y el margen es
     # una preferencia: queda el ultimo disponible.
     assert r.evidencia.foto1 == 6
