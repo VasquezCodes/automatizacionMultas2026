@@ -139,33 +139,29 @@ def despejar(instante: float, constante: float, ventana: float) -> float | None:
     return tir
 
 
-_ubicaciones: dict[str, tuple] = {}
-_candado_ubicaciones = threading.Lock()
-
-
 def olvidar_ubicacion(camara: str) -> None:
-    """Descarta la ubicacion guardada de una camara. Para tests y reencuadres."""
-    with _candado_ubicaciones:
-        _ubicaciones.pop(camara, None)
+    """No hace nada. Queda por compatibilidad con los llamadores.
+
+    HUBO un cache de la ubicacion del overlay por camara y hubo que sacarlo. La
+    idea parecia solida —el overlay esta quemado en una posicion fija, asi que
+    ubicarlo una vez por camara deberia alcanzar— y ahorraba 4.6s de los 6.5s que
+    cuesta ubicar. Pero la ventana NO depende solo de la camara: `ubicar_tir` la
+    ajusta a los digitos que hay en ESA rafaga, y por eso su propio comentario
+    dice que muestrea a lo largo de la rafaga y no del principio, "porque el TIR
+    crece y con frames del comienzo la ventana quedaria angosta para los valores
+    del final".
+
+    Una ventana calculada sobre una rafaga con TIR 2.0 corta los digitos de otra
+    con TIR 68.4. Medido: la rafaga 000008 da INFRACCION en un proceso limpio y
+    NO_INFRACCION cuando el cache viene cargado por otra rafaga de la misma
+    camara. Un falso negativo, que es el error mas caro de este sistema, a cambio
+    de cuatro segundos.
+    """
 
 
 def _ubicaciones_de(camara: str | None, muestra: list) -> tuple:
-    """Donde caen el renglon del TIR y el de la fecha en esta camara.
-
-    Ubicar cuesta el 70% del OCR de la rafaga —usa el DETECTOR de texto, que sale
-    diez veces mas caro que el reconocedor— y da lo mismo en todas las rafagas de
-    la misma camara, porque el overlay esta quemado en una posicion fija. Se
-    calcula una vez por camara y se reusa.
-
-    Sin `camara` no se cachea: es el caso de los scripts y los tests, que pasan
-    imagenes sueltas sin identidad.
-    """
-    if camara is None:
-        return ubicar_tir(muestra), ubicar_fecha(muestra)
-    with _candado_ubicaciones:
-        if camara not in _ubicaciones:
-            _ubicaciones[camara] = (ubicar_tir(muestra), ubicar_fecha(muestra))
-        return _ubicaciones[camara]
+    """Donde caen el renglon del TIR y el de la fecha, para ESTA rafaga."""
+    return ubicar_tir(muestra), ubicar_fecha(muestra)
 
 
 def _leer_bandas(imagenes, ubicacion, ubicacion_fecha) -> tuple[dict, dict]:
@@ -206,14 +202,6 @@ def leer_rafaga(
     ubicacion, ubicacion_fecha = _ubicaciones_de(camara, muestra)
     tir_directo, instantes = _leer_bandas(imagenes, ubicacion, ubicacion_fecha)
 
-    # La ubicacion guardada dejo de servir: la camara se reencuadro, o se movio.
-    # Sin este reintento, una camara tocada quedaria ilegible hasta que alguien
-    # reiniciara el servicio, y el sintoma seria "todas las rafagas de esta esquina
-    # van a revision" sin ninguna pista de por que.
-    if not tir_directo and not instantes and camara is not None:
-        olvidar_ubicacion(camara)
-        ubicacion, ubicacion_fecha = _ubicaciones_de(camara, muestra)
-        tir_directo, instantes = _leer_bandas(imagenes, ubicacion, ubicacion_fecha)
 
     ambas = {
         i: (tir_directo[i], instantes[i]) for i in tir_directo if i in instantes

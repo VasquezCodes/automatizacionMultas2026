@@ -234,57 +234,32 @@ def test_el_limite_de_arriba_es_inclusivo():
     ) is None
 
 
-# --- Cacheo por camara de lo que es constante de la esquina -----------------
-#
-# Medido sobre una rafaga de 22 frames: de 9.14s de OCR, 6.47s (71%) se iban en
-# ubicar el overlay y votar las duraciones de fase. Las dos usan el DETECTOR de
-# texto, diez veces mas caro que el reconocedor, y dan lo MISMO en todas las
-# rafagas de la misma camara.
+# --- Por que la ubicacion del overlay NO se cachea por camara ---------------
 
 
-def test_la_ubicacion_del_overlay_se_calcula_una_sola_vez_por_camara(monkeypatch):
-    imagenes = montar(monkeypatch, tir={0: 1.0}, fecha={0: 101.0})
-    veces = []
-    monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: veces.append("tir"))
-    monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: veces.append("fecha"))
-    serie.olvidar_ubicacion("esquina-x")
+def test_la_ubicacion_se_recalcula_en_cada_rafaga(monkeypatch):
+    """Se cacheo por camara y hubo que sacarlo. Este test fija el por que.
 
-    leer_rafaga(imagenes, "esquina-x")
-    leer_rafaga(imagenes, "esquina-x")
-    leer_rafaga(imagenes, "esquina-x")
+    La idea parecia solida: el overlay esta quemado en una posicion fija, asi que
+    ubicarlo una vez por camara deberia alcanzar. Ahorraba 4.6s de los 6.5s que
+    cuesta ubicar.
 
-    assert veces == ["tir", "fecha"], "se ubico de nuevo en cada rafaga"
-    serie.olvidar_ubicacion("esquina-x")
+    Pero la ventana no depende solo de la camara: `ubicar_tir` la ajusta a los
+    digitos que hay en ESA rafaga, y por eso su propio comentario dice que
+    muestrea a lo largo de la rafaga y no del principio, porque el TIR crece y con
+    frames del comienzo la ventana queda angosta para los valores del final.
 
-
-def test_sin_camara_no_se_cachea_nada(monkeypatch):
-    """Es el caso de los scripts y los tests: imagenes sueltas, sin identidad."""
-    imagenes = montar(monkeypatch, tir={0: 1.0}, fecha={0: 101.0})
-    veces = []
-    monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: veces.append("tir"))
-    monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: veces.append("fecha"))
-
-    leer_rafaga(imagenes)
-    leer_rafaga(imagenes)
-
-    assert veces.count("tir") == 2
-
-
-def test_una_ubicacion_que_dejo_de_servir_se_recalcula(monkeypatch):
-    """Si la camara se reencuadra, la ubicacion guardada apunta al lugar viejo.
-
-    Sin reintento, esa esquina quedaria ilegible hasta que alguien reiniciara el
-    servicio, y el sintoma seria "todas las rafagas de aca van a revision" sin
-    ninguna pista de por que.
+    Una ventana calculada sobre una rafaga con TIR 2.0 corta los digitos de otra
+    con TIR 68.4. Medido: la rafaga 000008 daba INFRACCION en un proceso limpio y
+    NO_INFRACCION con el cache cargado por otra rafaga de la misma camara. Un
+    falso negativo a cambio de cuatro segundos.
     """
-    imagenes = montar(monkeypatch, tir={0: None}, fecha={0: None})
+    imagenes = montar(monkeypatch, tir={0: 1.0}, fecha={0: 101.0})
     veces = []
     monkeypatch.setattr(serie, "ubicar_tir", lambda imgs: veces.append("tir"))
     monkeypatch.setattr(serie, "ubicar_fecha", lambda imgs: veces.append("fecha"))
-    serie.olvidar_ubicacion("esquina-movida")
 
-    with pytest.raises(RafagaIlegible):
-        leer_rafaga(imagenes, "esquina-movida")
+    leer_rafaga(imagenes, "misma-esquina")
+    leer_rafaga(imagenes, "misma-esquina")
 
-    assert veces.count("tir") == 2, "no reintento con una ubicacion fresca"
-    serie.olvidar_ubicacion("esquina-movida")
+    assert veces.count("tir") == 2, "reuso la ubicacion de la rafaga anterior"
