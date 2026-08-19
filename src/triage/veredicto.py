@@ -446,6 +446,12 @@ def _analizar(
     # se toma el primero para que la evidencia concluya NO_INFRACCION con el frame
     # y el motivo a la vista, en vez de un veredicto mudo.
     elegido = (culpables or infractores or [None])[0]
+    # UNA sola referencia al vehículo del caso, y de acá salen todas. Estuvieron
+    # separadas —la patente se leía de `elegido` y el recuadro se calculaba sobre
+    # `infractores[0]`— y con eso el recorte del acta apuntaba a OTRO vehículo
+    # cada vez que alguien cruzaba antes en amarillo, porque `infractores` va
+    # ordenado por frame de cruce y el primero no es el culpable.
+    traza_del_caso = elegido.traza if elegido is not None else None
     cruce, visibilidad, salida_confirmada = (
         (elegido.cruce, elegido.visibilidad, elegido.salida_confirmada)
         if elegido is not None
@@ -489,7 +495,7 @@ def _analizar(
     # tocar codigo.
     marca = detectar_emergencia(
         imagenes,
-        elegido.traza,
+        traza_del_caso,
         cargar_vocabulario(repo_camaras.ruta.parent / "vocabulario_emergencia.json"),
     )
     if marca:
@@ -513,7 +519,7 @@ def _analizar(
     with httpx.Client() as client:
         dominio = leer_dominio(
             imagenes,
-            elegido.traza,
+            traza_del_caso,
             api_key=api_key,
             detector=detector_del_entorno(),
             client=client,
@@ -533,7 +539,7 @@ def _analizar(
             "patente_valida": dominio.confiable,
             "calidad_foto1": ev.calidad_foto1.value,
             "recuadro_patente": _recuadro_de_chapa(
-                dominio, infractores[0].traza, ev, (ancho, alto)
+                dominio, traza_del_caso, ev, (ancho, alto)
             ),
             "formulario": Formulario(
                 dominio=dominio.texto,
