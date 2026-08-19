@@ -240,13 +240,57 @@ function diagnosticoRecorte(indice) {
   }
 }
 
+// Se carga una sola vez. `puente.js` corre EN la pagina, donde jQuery existe;
+// este archivo corre en el mundo aislado de la extension, donde no.
+let puenteCargado = false
+
+function cargarPuente() {
+  if (puenteCargado) return
+  puenteCargado = true
+  const s = document.createElement("script")
+  s.src = chrome.runtime.getURL("puente.js")
+  s.onload = () => s.remove()
+  ;(document.head || document.documentElement).appendChild(s)
+}
+
+/**
+ * Le pide a Jcrop la selección, a través del puente.
+ *
+ * Resuelve `null` si el puente no contesta a tiempo: puede no haber cargado, o
+ * la página puede no tener Jcrop en esa miniatura. El llamador cae al gesto.
+ */
+function pedirAJcrop(id, recuadro, espera = 600) {
+  cargarPuente()
+  return new Promise((listo) => {
+    const vencimiento = setTimeout(() => {
+      window.removeEventListener("triage-recorte-hecho", alContestar)
+      listo(null)
+    }, espera)
+    function alContestar(ev) {
+      clearTimeout(vencimiento)
+      window.removeEventListener("triage-recorte-hecho", alContestar)
+      listo(ev.detail)
+    }
+    window.addEventListener("triage-recorte-hecho", alContestar)
+    window.dispatchEvent(
+      new CustomEvent("triage-recorte-pedido", { detail: { id, recuadro } })
+    )
+  })
+}
+
 /**
  * Marca el recuadro de la chapa sobre la miniatura de ese frame.
  *
  * `recuadro` viene del motor en píxeles del cuadro original: es la misma ventana
  * con la que recortó la chapa para leerla.
+ *
+ * Se intenta primero por la API de Jcrop, que es la librería que usa el portal:
+ * ahí la selección se pide con coordenadas exactas y no depende de que la
+ * miniatura esté a la vista ni de acertarle al elemento que escucha. Si eso no
+ * sale —otra versión, otra librería, el puente sin cargar— se cae al gesto, que
+ * es lo mismo que hace una persona.
  */
-function recortarPatente(indice, recuadro) {
+async function recortarPatente(indice, recuadro) {
   const img = miniaturaDelFrame(indice)
   if (!img) {
     return { ok: false, motivo: `no encontré la miniatura del frame ${indice}` }
@@ -255,6 +299,11 @@ function recortarPatente(indice, recuadro) {
   if (!img.naturalWidth || !img.naturalHeight || !caja.width) {
     return { ok: false, motivo: "la miniatura todavía no terminó de cargar" }
   }
+  const porApi = await pedirAJcrop(img.id, recuadro)
+  if (porApi && porApi.ok) return { ok: true, motivo: null, via: porApi.via }
+
+  // El gesto necesita la miniatura a la vista: `elementFromPoint` no devuelve
+  // nada de lo que esta fuera de la pantalla, y sin eso no hay donde apretar.
   img.scrollIntoView({ block: "center" })
   const { desde, hasta } = puntosDelArrastre(
     img.getBoundingClientRect(),
@@ -262,9 +311,10 @@ function recortarPatente(indice, recuadro) {
     recuadro
   )
   if (!arrastrar(img, desde, hasta)) {
-    return { ok: false, motivo: "no hay nada en pantalla donde apretar" }
+    const porque = porApi && porApi.motivo ? ` (Jcrop: ${porApi.motivo})` : ""
+    return { ok: false, motivo: `no hay nada en pantalla donde apretar${porque}` }
   }
-  return { ok: true, motivo: null }
+  return { ok: true, motivo: null, via: "gesto" }
 }
 
 /**

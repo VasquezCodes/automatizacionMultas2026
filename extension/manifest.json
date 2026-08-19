@@ -9,12 +9,29 @@
         "https://sitve.com/*",
         "https://vial-argentina.com.ar/*"
       ],
-      "js": ["portal.js", "contenido.js", "asistente.js"],
-      "css": ["estilos.css"],
+      "js": [
+        "portal.js",
+        "contenido.js",
+        "asistente.js"
+      ],
+      "css": [
+        "estilos.css"
+      ],
       "run_at": "document_idle"
     }
   ],
   "host_permissions": [
     "http://127.0.0.1:8000/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "puente.js"
+      ],
+      "matches": [
+        "https://sitve.com/*",
+        "https://vial-argentina.com.ar/*"
+      ]
+    }
   ]
 }

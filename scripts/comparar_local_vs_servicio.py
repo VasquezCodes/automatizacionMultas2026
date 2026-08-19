@@ -115,17 +115,21 @@ def veredicto_local(carpeta: Path, repo) -> tuple[str, str, dict]:
     if len(culpables) > 1:
         return "REVISION", f"{len(culpables)} culpables", _campos(None)
 
+    # Sin infractor NO se corta aca: el servicio le pasa `cruce=None` a la
+    # evidencia y ella decide -NO_INFRACCION, "el vehiculo no cruza la linea"-.
+    # Cortar antes con un REVISION propio reportaba una divergencia que no existia,
+    # y este script es la red que avisa cuando el servicio y el local se separan de
+    # verdad: un falso positivo la desgasta.
     elegido = (culpables or infractores or [None])[0]
-    if elegido is None:
-        return "REVISION", "sin cruce", _campos(None)
 
     ev = seleccionar_evidencia(
         frames=frames,
-        cruce=elegido.cruce,
-        visibilidad=elegido.visibilidad or Visibilidad(v_completo=None, v_parcial=None),
+        cruce=elegido.cruce if elegido else None,
+        visibilidad=(elegido.visibilidad if elegido else None)
+        or Visibilidad(v_completo=None, v_parcial=None),
         margen_acta=config.margen_acta,
         margen_video=config.margen_video,
-        salida_confirmada=elegido.salida_confirmada,
+        salida_confirmada=elegido.salida_confirmada if elegido else True,
         margen_foto1=config.margen_foto1,
     )
     if ev.decision is Decision.INFRACCION and ev.evidencia is not None:

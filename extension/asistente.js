@@ -451,16 +451,24 @@ function pintar() {
   }
 
   for (const boton of caja.querySelectorAll(".triage-recorte")) {
-    boton.addEventListener("click", () => {
+    boton.addEventListener("click", async () => {
       const indice = Number(boton.dataset.frame)
       const recuadro = estado.veredicto.recuadro_patente[boton.dataset.foto]
-      const r = recortarPatente(indice, recuadro)
-      mostrarResultado(
-        r.ok
-          ? `Marqué la patente en ${boton.dataset.foto} (frame ${indice}). `
-            + `Revisá el recuadro antes de seguir.`
-          : `No pude marcar la patente: ${r.motivo}`
-      )
+      boton.disabled = true
+      try {
+        const r = await recortarPatente(indice, recuadro)
+        mostrarResultado(
+          r.ok
+            ? `Marqué la patente en ${boton.dataset.foto} (frame ${indice}) `
+              + `por ${r.via}. Revisá el recuadro antes de seguir.`
+            : `No pude marcar la patente: ${r.motivo}`
+        )
+      } finally {
+        const vivo = document.querySelector(
+          `.triage-recorte[data-foto="${boton.dataset.foto}"]`
+        )
+        if (vivo) vivo.disabled = false
+      }
     })
   }
 
