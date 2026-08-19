@@ -298,13 +298,29 @@ function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
  * - `encuadreDelPreview` reproduce la cuenta del portal, verificada contra un
  *   recorte manual real.
  *
- * Descartados por medición, para no volver a intentarlos: la API de Jcrop —en esa
- * pantalla no está iniciada sobre nada, cero `.jcrop-holder` y cero
- * `.jcrop-tracker`— y simular el arrastre con eventos de mouse.
+ * SOBRE JCROP, que es lo que el portal usa. Se midió dos veces y la primera
+ * medición estaba mal leída: dio cero `.jcrop-holder` y cero `.jcrop-tracker`
+ * porque se corrió ANTES de que el operador tocara nada. Jcrop se inicializa al
+ * interactuar. Con la selección hecha a mano, el DOM muestra `.jcrop-hline`,
+ * `.jcrop-vline` y `.jcrop-tracker`, y el padre del holder es un `<a>` — o sea
+ * que se monta sobre la miniatura, que es lo que está envuelto en anclas.
  *
- * Lo que falta averiguar es por qué el clic no siempre carga el frame pedido, y
- * si el backend recorta a partir de este elemento o de algo que no se ve desde
- * afuera.
+ * Su API SÍ está fuera de alcance, y eso se midió con Jcrop ya vivo:
+ * `$(img).data('Jcrop')` devuelve null, así que no se le puede pedir `setSelect`
+ * con coordenadas exactas. La página se queda el objeto en un closure.
+ *
+ * PLAN PARA RETOMARLO: clic en la miniatura, esperar a que aparezca el
+ * `.jcrop-tracker` —que es el div transparente que escucha, y apuntarle a la
+ * imagen en vez de a él es lo que hacía que el gesto no hiciera nada— y arrastrar
+ * sobre el tracker.
+ *
+ * Falta medir UNA cosa: en qué sistema de coordenadas trabaja. Con Jcrop activo
+ * la imagen del holder se vio a 539x235 sobre un original de 2560x1440, mientras
+ * que la miniatura sin Jcrop medía 336x240. La medida hay que tomarla en el
+ * momento del arrastre, no antes.
+ *
+ * Y queda sin averiguar si el backend recorta a partir del `#preview` o de algo
+ * que no se ve desde afuera.
  */
 async function recortarPatente(indice, recuadro) {
   const img = miniaturaDelFrame(indice)
