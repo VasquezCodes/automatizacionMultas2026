@@ -36,10 +36,11 @@ def test_caso_limpio_elige_los_cuatro_frames():
         margen_video=2,
     )
     assert r.decision is Decision.INFRACCION
-    # Aca `foto1` cae en el primer frame en rojo, asi que no hay ningun frame en
-    # rojo anterior. De los dos requisitos -arrancar antes del acta y arrancar en
-    # rojo- gana el rojo, y el video empieza en R.
-    assert r.evidencia.video_desde == 4
+    # El video arranca siempre un frame antes de la foto del acta. Aca `foto1` cae
+    # en el primer frame en rojo, asi que el arranque queda en amarillo: es el
+    # caso borde conocido y aceptado, y por eso el arranque del video no esta en
+    # el invariante de rojo.
+    assert r.evidencia.video_desde == 3
     # foto1 = el ultimo frame en rojo hasta `c_inicio - margen_foto1` = 6-2 = 4.
     # Muestra al vehiculo acercandose, ni pegado a la linea ni al fondo de la cuadra.
     assert r.evidencia.foto1 == 4
