@@ -8,7 +8,7 @@ Regla (ver spec §6):
     veredicto:  C_inicio < R  →  NO_INFRACCION (cruzó en amarillo)
                 C_inicio ≥ R  →  INFRACCION
 
-    video_desde = foto1 − 1             ← el video arranca antes del acta
+    video_desde = max(R, foto1 − 1)     ← un frame antes del acta, nunca antes del rojo
     foto1       = último frame en rojo hasta `C_inicio − margen_foto1`, visible
                 = R − 1 si no hay ninguno (cruce pegado al arranque del rojo)
                 = REVISION si tampoco
@@ -217,25 +217,31 @@ def seleccionar_evidencia(
         )
     foto2 = holgados[0] if holgados else despejado[-1]
 
-    # El video arranca UN FRAME ANTES de la foto del acta. Antes arrancaba en `r`,
-    # el primer frame en rojo, y eso lo dejaba a veces DESPUÉS de `foto1`: cuando
-    # el cruce cae pegado al arranque del rojo, `foto1` es `r - 1` y el video
-    # empezaba con el vehículo ya sobre la línea. El video existe para mostrar
-    # cómo llegó, así que tiene que empezar antes de la foto que lo muestra
-    # llegando.
-    video_desde = max(0, foto1 - 1)
+    # El video arranca UN FRAME ANTES de la foto del acta, pero nunca antes del
+    # rojo. Son dos requisitos y el del rojo manda: el clip tiene que empezar con
+    # el semáforo ya en rojo.
+    #
+    # Antes arrancaba siempre en `r` y quedaba a veces DESPUÉS de `foto1` —cuando
+    # el cruce cae pegado al arranque del rojo, `foto1` es `r - 1`— y el video
+    # empezaba con el vehículo ya sobre la línea. Con el máximo se corre hacia
+    # atrás todo lo que el rojo permite, que en el caso normal es justo `foto1 -
+    # 1`.
+    #
+    # En el caso borde los dos requisitos se contradicen: no existe ningún frame
+    # en rojo anterior a `foto1` porque `foto1` es anterior al rojo. Ahí gana el
+    # rojo y el video arranca en `r`.
+    video_desde = max(r, foto1 - 1)
     # El video, al revés: se corta en el último frame determinado que no pase del
     # margen, porque estirarlo hasta un hueco no agrega nada verificable.
     video_hasta = max(i for i in determinados if i <= foto2 + margen_video)
 
-    # `foto1` y el ARRANQUE del video quedan afuera del invariante: los dos pueden
-    # estar en amarillo, porque muestran de dónde venía el vehículo y no que el
-    # semáforo estuviera en rojo. Exigirle rojo al arranque del video obligaba a
-    # empezarlo en `r`, que es justamente lo que dejaba el clip empezando tarde.
-    #
-    # Los otros dos sí lo exigen: son los que sostienen la infracción.
+    # `foto1` queda AFUERA del invariante: puede estar en amarillo, porque muestra
+    # de dónde venía el vehículo y no que el semáforo estuviera en rojo. Los otros
+    # tres son los que sostienen la infracción y sí lo exigen — el arranque del
+    # video incluido, que por eso nunca se corre antes de `r`.
     seleccionados = {
         "foto2": foto2,
+        "fotoVideoDesde": video_desde,
         "fotoVideoHasta": video_hasta,
     }
     sin_rojo = [
