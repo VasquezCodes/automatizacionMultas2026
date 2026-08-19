@@ -305,6 +305,31 @@ function arranque(respuesta) {
   return { accion: "calibrar", clave: respuesta.clave }
 }
 
+/**
+ * Botones para marcar el recuadro de la chapa sobre una miniatura.
+ *
+ * Uno por foto, porque el vehículo se mueve entre foto1 y foto2 y el recuadro se
+ * corre con él: cuál de las dos lleva el recorte lo decide el operador según lo
+ * que pida el acta.
+ *
+ * Reproduce el mismo gesto que hace a mano —apretar, arrastrar, soltar— sobre la
+ * miniatura, con el recuadro que el motor ya calculó para leer la patente.
+ */
+function htmlBotonesRecorte(recuadros, formulario) {
+  const fotos = ["foto1", "foto2"].filter(
+    (n) => recuadros && recuadros[n] && formulario[n] !== null
+  )
+  if (!fotos.length) return ""
+  return fotos
+    .map(
+      (n) =>
+        `<button class="triage-recorte" data-foto="${n}" ` +
+        `data-frame="${escaparHtml(formulario[n])}">` +
+        `Marcar patente en ${n} (frame ${escaparHtml(formulario[n])})</button>`
+    )
+    .join("")
+}
+
 /** El botón que completa el formulario, según haya o no un llenado en curso. */
 function htmlBotonCompletar(enCurso) {
   return enCurso
@@ -345,7 +370,8 @@ function cuerpo() {
        <div class="triage-fila"><span>video</span>
          <span>${escaparHtml(f.fotoVideoDesde)}..${escaparHtml(f.fotoVideoHasta)}</span></div>
        <div class="triage-fila"><span>dominio</span><span>${textoPatente(v)}</span></div>
-       ${htmlBotonCompletar(completando)}`
+       ${htmlBotonCompletar(completando)}
+       ${htmlBotonesRecorte(v.recuadro_patente, f)}`
     : `<div class="triage-aviso">No hay frames que completar.</div>`
 
   const clase = claseDecision(v.decision)
@@ -421,6 +447,20 @@ function pintar() {
       caja.classList.remove("triage-abierto")
       esperandoCalibracion = false
       await analizar(generacion)
+    })
+  }
+
+  for (const boton of caja.querySelectorAll(".triage-recorte")) {
+    boton.addEventListener("click", () => {
+      const indice = Number(boton.dataset.frame)
+      const recuadro = estado.veredicto.recuadro_patente[boton.dataset.foto]
+      const r = recortarPatente(indice, recuadro)
+      mostrarResultado(
+        r.ok
+          ? `Marqué la patente en ${boton.dataset.foto} (frame ${indice}). `
+            + `Revisá el recuadro antes de seguir.`
+          : `No pude marcar la patente: ${r.motivo}`
+      )
     })
   }
 
@@ -542,6 +582,7 @@ if (typeof module !== "undefined" && module.exports) {
     textoPatente,
     destinoDecision,
     htmlBotonCompletar,
+    htmlBotonesRecorte,
     arranque,
     vigia,
     SELECTOR_DESENLACES,

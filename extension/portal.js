@@ -131,6 +131,92 @@ function esperarOpciones({
 }
 
 /**
+ * Los dos puntos del arrastre, en coordenadas de PANTALLA.
+ *
+ * El motor da el recuadro de la chapa en píxeles del cuadro original —2560x1440—
+ * y la miniatura se muestra a unos 570 px de ancho. Arrastrar con las
+ * coordenadas del original pondría el recuadro cinco veces más lejos de donde va.
+ * Es el mismo error que ya se cometió una vez con la línea de detención, y por eso
+ * la escala se calcula por eje: nada garantiza que el portal escale igual el
+ * ancho y el alto.
+ */
+function puntosDelArrastre(caja, natural, recuadro) {
+  const [x1, y1, x2, y2] = recuadro
+  const ex = caja.width / natural.ancho
+  const ey = caja.height / natural.alto
+  return {
+    desde: { x: caja.left + x1 * ex, y: caja.top + y1 * ey },
+    hasta: { x: caja.left + x2 * ex, y: caja.top + y2 * ey }
+  }
+}
+
+/** La miniatura que corresponde a ese índice de ráfaga. */
+function miniaturaDelFrame(indice) {
+  return (
+    [...document.querySelectorAll('img[id^="img-"]')].find(
+      (img) => indiceDeOpcion(img.src) === indice
+    ) || null
+  )
+}
+
+/**
+ * Reproduce el gesto del operador: apretar, mover, soltar.
+ *
+ * Se simulan eventos de mouse en vez de llamar a la librería de recorte del
+ * portal, porque no hace falta saber cuál es. El gesto es el mismo que hace una
+ * persona y lo entiende cualquiera de ellas. El `mousemove` intermedio existe
+ * porque varias librerías sólo empiezan a dibujar la selección después del primer
+ * movimiento: sin él, el arrastre queda como un clic suelto.
+ */
+function arrastrar(elemento, desde, hasta) {
+  const medio = { x: (desde.x + hasta.x) / 2, y: (desde.y + hasta.y) / 2 }
+  const pasos = [
+    ["mousedown", desde, 1],
+    ["mousemove", medio, 1],
+    ["mousemove", hasta, 1],
+    ["mouseup", hasta, 0]
+  ]
+  for (const [tipo, punto, botones] of pasos) {
+    elemento.dispatchEvent(
+      new MouseEvent(tipo, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: Math.round(punto.x),
+        clientY: Math.round(punto.y),
+        button: 0,
+        buttons: botones
+      })
+    )
+  }
+}
+
+/**
+ * Marca el recuadro de la chapa sobre la miniatura de ese frame.
+ *
+ * `recuadro` viene del motor en píxeles del cuadro original: es la misma ventana
+ * con la que recortó la chapa para leerla.
+ */
+function recortarPatente(indice, recuadro) {
+  const img = miniaturaDelFrame(indice)
+  if (!img) {
+    return { ok: false, motivo: `no encontré la miniatura del frame ${indice}` }
+  }
+  const caja = img.getBoundingClientRect()
+  if (!img.naturalWidth || !img.naturalHeight || !caja.width) {
+    return { ok: false, motivo: "la miniatura todavía no terminó de cargar" }
+  }
+  img.scrollIntoView({ block: "center" })
+  const { desde, hasta } = puntosDelArrastre(
+    img.getBoundingClientRect(),
+    { ancho: img.naturalWidth, alto: img.naturalHeight },
+    recuadro
+  )
+  arrastrar(img, desde, hasta)
+  return { ok: true, motivo: null }
+}
+
+/**
  * Completa los seis campos. Devuelve qué se escribió y qué no.
  *
  * Un campo cuyo índice no aparece entre las opciones se deja intacto: elegir la
@@ -218,6 +304,8 @@ if (typeof module !== "undefined" && module.exports) {
     decidirCamara,
     decidirDominio,
     esperarOpciones,
+    puntosDelArrastre,
+    recortarPatente,
     sobrevivieron,
     completarFormulario
   }

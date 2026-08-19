@@ -12,7 +12,8 @@ const {
   indiceDeOpcion,
   decidirCamara,
   decidirDominio,
-  esperarOpciones
+  esperarOpciones,
+  puntosDelArrastre
 } = require("./portal.js")
 
 test("saca el indice de frame del nombre del archivo", () => {
@@ -130,4 +131,31 @@ test("esperarOpciones: sin desplegable no inventa una recarga", async () => {
   const resultado = await esperarOpciones({ select: null })
   assert.strictEqual(resultado.recargo, false)
   assert.ok(resultado.motivo)
+})
+
+
+// --- Recuadro de la chapa sobre la miniatura --------------------------------
+
+test("puntosDelArrastre: convierte del cuadro original a la pantalla", () => {
+  // El motor da el recuadro en pixeles del cuadro -2560x1440- y la miniatura se
+  // muestra a 640x360, o sea un cuarto. Arrastrar con las coordenadas del
+  // original pondria el recuadro cuatro veces mas lejos de donde va.
+  const { desde, hasta } = puntosDelArrastre(
+    { left: 100, top: 50, width: 640, height: 360 },
+    { ancho: 2560, alto: 1440 },
+    [400, 800, 560, 860]
+  )
+  assert.deepStrictEqual(desde, { x: 100 + 100, y: 50 + 200 })
+  assert.deepStrictEqual(hasta, { x: 100 + 140, y: 50 + 215 })
+})
+
+test("puntosDelArrastre: la escala se calcula por eje", () => {
+  // Nada garantiza que el portal escale igual el ancho y el alto. Usar una sola
+  // escala para los dos deforma el recuadro justo en la direccion equivocada.
+  const { hasta } = puntosDelArrastre(
+    { left: 0, top: 0, width: 1280, height: 360 },
+    { ancho: 2560, alto: 1440 },
+    [2560, 1440, 2560, 1440]
+  )
+  assert.deepStrictEqual(hasta, { x: 1280, y: 360 })
 })

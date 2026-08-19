@@ -15,6 +15,7 @@ const {
   textoPatente,
   destinoDecision,
   htmlBotonCompletar,
+  htmlBotonesRecorte,
   arranque,
   vigia,
   SELECTOR_DESENLACES,
@@ -243,4 +244,29 @@ test("vigia: el caso siguiente dispara las dos aunque la pagina no recargue", ()
 test("vigia: sin miniaturas no hay nada que preguntar ni que analizar", () => {
   const mirar = vigia()
   assert.deepStrictEqual(mirar(null), { nuevo: false, listo: false })
+})
+
+
+test("htmlBotonesRecorte: uno por foto con recuadro", () => {
+  const html = htmlBotonesRecorte(
+    { foto1: [10, 20, 70, 40], foto2: [30, 25, 95, 47] },
+    { foto1: 12, foto2: 21 }
+  )
+  assert.ok(html.includes('data-foto="foto1"'))
+  assert.ok(html.includes('data-frame="12"'))
+  assert.ok(html.includes('data-foto="foto2"'))
+  assert.ok(html.includes('data-frame="21"'))
+})
+
+test("htmlBotonesRecorte: sin recuadro no ofrece nada", () => {
+  // Que el motor no haya podido ubicar la chapa no es un error que valga
+  // molestar: el operador recorta a mano como siempre.
+  assert.strictEqual(htmlBotonesRecorte({}, { foto1: 12, foto2: 21 }), "")
+  assert.strictEqual(htmlBotonesRecorte(undefined, { foto1: 12 }), "")
+})
+
+test("htmlBotonesRecorte: sin la foto elegida no se ofrece esa", () => {
+  const html = htmlBotonesRecorte({ foto2: [1, 2, 3, 4] }, { foto1: null, foto2: 9 })
+  assert.ok(!html.includes('data-foto="foto1"'))
+  assert.ok(html.includes('data-foto="foto2"'))
 })
