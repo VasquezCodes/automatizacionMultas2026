@@ -289,15 +289,41 @@ const LADO_MINIMO_RECORTADOR = 20
  */
 function recortadorDe(img) {
   const ruta = rutaSinToken(img.src)
-  const holders = [img.closest(".jcrop-holder"), ...document.querySelectorAll(".jcrop-holder")]
-  for (const holder of holders) {
-    if (!holder) continue
-    const suya = holder.querySelector("img")
-    if (!suya || rutaSinToken(suya.src) !== ruta) continue
-    const tracker = holder.querySelector(".jcrop-tracker")
-    if (tracker) return { tracker, img: suya }
-  }
-  return null
+  const holders = [...document.querySelectorAll(".jcrop-holder")]
+  const conTracker = holders
+    .map((h) => ({ tracker: h.querySelector(".jcrop-tracker"),
+                   img: h.querySelector("img") }))
+    .filter((r) => r.tracker && r.img)
+
+  const propio = conTracker.find((r) => rutaSinToken(r.img.src) === ruta)
+  if (propio) return propio
+
+  // Si no hay coincidencia de ruta pero hay UN solo recortador, es el nuestro: se
+  // acaba de hacer click en esta miniatura y el portal abre uno por vez. La copia
+  // puede llegar con otra URL —otro token, otra ruta— y exigir que coincida
+  // dejaba el recorte sin hacer.
+  //
+  // Con más de uno no se elige: agarrar el de otra foto pondría en el acta el
+  // recorte de un frame que nadie eligió, y eso no se ve como un error.
+  return conTracker.length === 1 ? conTracker[0] : null
+}
+
+/** Qué recortadores hay y cómo están, para contarlo cuando no aparece el nuestro. */
+function estadoDeRecortadores(img) {
+  const holders = [...document.querySelectorAll(".jcrop-holder")]
+  if (!holders.length) return "no hay ningún recortador en la página"
+  const r = (v) => Math.round(v)
+  return holders
+    .map((h, n) => {
+      const t = h.querySelector(".jcrop-tracker")
+      const i = h.querySelector("img")
+      const c = t ? t.getBoundingClientRect() : null
+      return (
+        `#${n}: tracker ${c ? `${r(c.width)}x${r(c.height)}` : "no hay"}` +
+        `, foto …${(i ? rutaSinToken(i.src) : "").slice(-24)}`
+      )
+    })
+    .join("; ") + `; buscaba …${rutaSinToken(img.src).slice(-24)}`
 }
 
 /**
@@ -420,7 +446,9 @@ async function recortarPatente(indice, recuadro) {
   if (!recortador) {
     return {
       ok: false,
-      motivo: `el portal no dejó listo el recortador del frame ${indice}`
+      motivo:
+        `el portal no dejó listo el recortador del frame ${indice}. ` +
+        estadoDeRecortadores(img)
     }
   }
 
