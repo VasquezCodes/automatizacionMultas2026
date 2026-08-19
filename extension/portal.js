@@ -293,28 +293,45 @@ function encuadreDelPreview(recuadro, ventana, natural) {
 /**
  * Deja el `#preview` mostrando la chapa, como si el operador hubiera arrastrado.
  *
- * Se descubrió midiendo: al recortar a mano NO cambia ningún campo del
- * formulario. El recorte vive en este elemento, así que acá es donde hay que
- * escribirlo.
+ * Se descubrió midiendo dos veces: al recortar a mano NO cambia ningún campo del
+ * formulario, y tampoco sale ninguna petición al servidor. El recorte vive en
+ * este elemento y se lee al aprobar, así que acá es donde hay que escribirlo.
+ *
+ * NO se toca el `src`. El preview muestra el frame que el operador eligió, y
+ * cambiárselo desde acá cambiaría cuál es la foto del acta sin que él lo pida —
+ * y si el backend recorta la imagen que este elemento referencia, sería recortar
+ * la foto equivocada. Cuando el frame que hay no es el que se pide, se dice y se
+ * deja que el operador haga el clic.
  */
-function recortarEnPreview(url, recuadro, natural) {
+function recortarEnPreview(indice, recuadro, natural) {
   const img = document.getElementById("preview")
   const caja = document.getElementById("previewContainer")
-  if (!img || !caja) return null
+  if (!img || !caja) return { ok: false, motivo: "no encontré el preview" }
+
+  const enPantalla = indiceDeOpcion(img.src || "")
+  if (enPantalla !== null && enPantalla !== indice) {
+    return {
+      ok: false,
+      motivo:
+        `el preview está mostrando el frame ${enPantalla} y la patente está en ` +
+        `el ${indice}: hacé clic en esa miniatura y volvé a apretar`
+    }
+  }
 
   const ventana = {
     ancho: caja.clientWidth || caja.getBoundingClientRect().width,
     alto: caja.clientHeight || caja.getBoundingClientRect().height
   }
-  if (!ventana.ancho || !ventana.alto) return null
+  if (!ventana.ancho || !ventana.alto) {
+    return { ok: false, motivo: "el preview todavía no tiene tamaño" }
+  }
 
   const e = encuadreDelPreview(recuadro, ventana, natural)
-  if (url && img.src !== url) img.src = url
   img.style.width = `${e.width}px`
   img.style.height = `${e.height}px`
   img.style.marginLeft = `${e.marginLeft}px`
   img.style.marginTop = `${e.marginTop}px`
-  return e
+  return { ok: true, region: e.region }
 }
 
 // Se carga una sola vez. `puente.js` corre EN la pagina, donde jQuery existe;
@@ -379,12 +396,17 @@ async function recortarPatente(indice, recuadro) {
   // Primero el preview, que es donde se descubrio que vive el recorte. Jcrop
   // quedo atras porque en esta pantalla no esta iniciado sobre nada -medido:
   // cero `.jcrop-holder`, cero `.jcrop-tracker`, ninguna imagen con su API-.
-  const enPreview = recortarEnPreview(img.src, recuadro, {
+  const enPreview = recortarEnPreview(indice, recuadro, {
     ancho: img.naturalWidth,
     alto: img.naturalHeight
   })
-  if (enPreview) {
+  if (enPreview.ok) {
     return { ok: true, motivo: null, via: "preview", region: enPreview.region }
+  }
+  // El preview existe pero muestra otro frame: eso lo resuelve el operador con un
+  // clic, y no hay que taparlo cayendo a un gesto que dejaria un recorte peor.
+  if (enPreview.motivo && enPreview.motivo.includes("frame")) {
+    return { ok: false, motivo: enPreview.motivo }
   }
 
   const porApi = await pedirAJcrop(img.id, recuadro)
