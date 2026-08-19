@@ -139,36 +139,32 @@ function miniaturaDelFrame(indice) {
   )
 }
 
-// Cuanto mas ancha que la chapa tiene que ser la region recortada. El recorte del
-// operador, medido sobre uno real: chapa de ~70 px de ancho dentro de una region
-// de 420. Mandar la chapa pelada daria un acta con un zoom brutal donde no se ve
-// nada mas que las letras deformadas, y el sentido de esa foto es que se
-// reconozca el vehiculo, no solo el numero.
-VECES_LA_CHAPA = 6
-ANCHO_MINIMO_REGION = 360
+// Cuánto más ancha que la chapa tiene que ser la región recortada. Medido sobre
+// un recorte manual real: chapa de ~70 px de ancho dentro de una región de 420.
+// Mandar la chapa pelada daría un acta con un zoom donde no se ve nada más que
+// las letras deformadas, y el sentido de esa foto es que se reconozca el
+// vehículo, no sólo el número.
+const VECES_LA_CHAPA = 6
+const ANCHO_MINIMO_REGION = 360
 
 /**
- * Cómo hay que dejar el `#preview` para que muestre la chapa recortada.
+ * La región a recortar: la chapa con contexto alrededor, sin salirse del cuadro.
  *
- * El portal no guarda el recorte como un recuadro: lo expresa como la imagen
- * agrandada y corrida con márgenes negativos dentro de una ventana con
- * `overflow:hidden`. Medido sobre un recorte manual real —ventana de 376x350,
- * `width:2294px; height:1343px; margin-left:-1251px; margin-top:-983px` sobre una
- * imagen de 2560x1440— la cuenta es directa: la escala de cada eje es el tamaño
- * de la ventana sobre el de la región elegida, y el margen es la esquina de esa
- * región llevada a la escala nueva.
+ * `proporcion` es alto/ancho de la ventana donde se va a ver. Se respeta para que
+ * la foto no salga estirada: el recorte manual tiene proporción libre y el portal
+ * lo deforma para llenar la ventana —medido, escala 0.896 a lo ancho contra 0.933
+ * a lo alto—, y eso se puede evitar.
  *
- * La región se arma centrada en la chapa, con la proporción de la ventana y
- * varias veces su ancho, y después se corre hacia adentro si se salió del cuadro.
- * Correrla es mejor que achicarla: mantiene el mismo nivel de zoom en las chapas
- * que caen contra un borde, que son las de los vehículos más cercanos.
+ * Cuando la chapa cae contra un borde la región se corre hacia adentro en vez de
+ * achicarse: mantiene el mismo nivel de zoom en los vehículos más cercanos, que
+ * son justo los que mejor se leen.
  */
-function encuadreDelPreview(recuadro, ventana, natural) {
+function regionDeRecorte(recuadro, proporcion, natural) {
   const [x1, y1, x2, y2] = recuadro
-  const proporcion = ventana.alto / ventana.ancho
-
-  let ancho = Math.max((x2 - x1) * VECES_LA_CHAPA, ANCHO_MINIMO_REGION)
-  ancho = Math.min(ancho, natural.ancho)
+  let ancho = Math.min(
+    Math.max((x2 - x1) * VECES_LA_CHAPA, ANCHO_MINIMO_REGION),
+    natural.ancho
+  )
   let alto = Math.min(ancho * proporcion, natural.alto)
   ancho = Math.min(ancho, alto / proporcion)
 
@@ -176,84 +172,154 @@ function encuadreDelPreview(recuadro, ventana, natural) {
   const cy = (y1 + y2) / 2
   const rx = Math.min(Math.max(cx - ancho / 2, 0), natural.ancho - ancho)
   const ry = Math.min(Math.max(cy - alto / 2, 0), natural.alto - alto)
+  return [Math.round(rx), Math.round(ry),
+          Math.round(rx + ancho), Math.round(ry + alto)]
+}
 
-  const ex = ventana.ancho / ancho
-  const ey = ventana.alto / alto
+/**
+ * Cómo queda el `#preview` mostrando esa región.
+ *
+ * El portal no guarda el recorte como un recuadro: lo expresa como la imagen
+ * agrandada y corrida con márgenes negativos dentro de una ventana con
+ * `overflow:hidden`. Verificado contra un recorte manual real —ventana 376x350,
+ * imagen 2560x1440, resultado `width:2294 height:1343 margin-left:-1251
+ * margin-top:-983`—: la escala de cada eje es el tamaño de la ventana sobre el de
+ * la región, y el margen es la esquina de la región llevada a esa escala.
+ *
+ * Se usa para VERIFICAR que el arrastre hizo lo que se esperaba, no para escribir
+ * el recorte. Escribirlo a mano se probó y no alcanza: el portal guarda además
+ * estado propio que no se ve desde afuera.
+ */
+function encuadreDelPreview(recuadro, ventana, natural) {
+  const region = regionDeRecorte(recuadro, ventana.alto / ventana.ancho, natural)
+  const ex = ventana.ancho / (region[2] - region[0])
+  const ey = ventana.alto / (region[3] - region[1])
   return {
     width: Math.round(natural.ancho * ex),
     height: Math.round(natural.alto * ey),
-    marginLeft: -Math.round(rx * ex),
-    marginTop: -Math.round(ry * ey),
-    region: [Math.round(rx), Math.round(ry),
-             Math.round(rx + ancho), Math.round(ry + alto)]
+    marginLeft: -Math.round(region[0] * ex),
+    marginTop: -Math.round(region[1] * ey),
+    region
   }
 }
 
 /**
- * Deja el `#preview` mostrando la chapa, como si el operador hubiera arrastrado.
+ * Los dos extremos del arrastre, en coordenadas de PANTALLA.
  *
- * Se descubrió midiendo dos veces: al recortar a mano NO cambia ningún campo del
- * formulario, y tampoco sale ninguna petición al servidor. El recorte vive en
- * este elemento y se lee al aprobar, así que acá es donde hay que escribirlo.
- *
- * NO se toca el `src`. El preview muestra el frame que el operador eligió, y
- * cambiárselo desde acá cambiaría cuál es la foto del acta sin que él lo pida —
- * y si el backend recorta la imagen que este elemento referencia, sería recortar
- * la foto equivocada. Cuando el frame que hay no es el que se pide, se dice y se
- * deja que el operador haga el clic.
+ * Se calcula desde el rectángulo de la IMAGEN y no del contenedor: cuando Jcrop
+ * está activo la imagen puede estar más grande que su ventana y corrida con
+ * `top`/`left` negativos, y su propio rectángulo ya tiene eso adentro. Medirlo
+ * sobre el contenedor daría un punto corrido justo en los casos donde el portal
+ * ya venía con un recorte hecho.
  */
-function recortarEnPreview(indice, recuadro) {
-  const img = document.getElementById("preview")
-  const caja = document.getElementById("previewContainer")
-  if (!img || !caja) return { ok: false, motivo: "no encontré el preview" }
+function puntosEnPantalla(rect, natural, region) {
+  const ex = rect.width / natural.ancho
+  const ey = rect.height / natural.alto
+  return {
+    desde: { x: rect.left + region[0] * ex, y: rect.top + region[1] * ey },
+    hasta: { x: rect.left + region[2] * ex, y: rect.top + region[3] * ey }
+  }
+}
 
-  const enPantalla = indiceDeOpcion(img.src || "")
-  if (enPantalla !== null && enPantalla !== indice) {
-    return {
-      ok: false,
-      motivo: `el preview quedó en el frame ${enPantalla} y no en el ${indice}`
+/**
+ * Reproduce el gesto del operador: apretar, mover, soltar.
+ *
+ * Tres detalles separan que funcione de que no pase nada, y los tres costaron:
+ *
+ * - **Dónde se aprieta.** Sobre el `.jcrop-tracker`, que es el div transparente
+ *   que Jcrop pone encima de la imagen para escuchar. Disparar sobre el `<img>`
+ *   no le llega: un evento en un elemento no alcanza a un hermano que está
+ *   encima. Eso es lo que hacía que el gesto no hiciera absolutamente nada.
+ * - **Dónde se mueve y se suelta.** En `document`: una vez apretado, Jcrop sigue
+ *   el arrastre ahí para no perderlo si el mouse se sale del elemento.
+ * - **El movimiento intermedio.** Jcrop recién empieza a dibujar la selección
+ *   después del primer `move`; sin él el arrastre queda como un clic suelto.
+ */
+function arrastrar(destino, desde, hasta) {
+  const medio = { x: (desde.x + hasta.x) / 2, y: (desde.y + hasta.y) / 2 }
+  const emitir = (donde, tipos, punto, botones) => {
+    for (const tipo of tipos) {
+      const opciones = {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        clientX: Math.round(punto.x),
+        clientY: Math.round(punto.y),
+        button: 0,
+        buttons: botones
+      }
+      donde.dispatchEvent(
+        tipo.startsWith("pointer")
+          ? new PointerEvent(tipo, { ...opciones, pointerId: 1,
+                                     pointerType: "mouse", isPrimary: true })
+          : new MouseEvent(tipo, opciones)
+      )
     }
   }
-  // El tamaño original sale del PREVIEW y no de la miniatura: la miniatura puede
-  // estar sin cargar si quedó fuera de la vista, y ahí `naturalWidth` es 0 y la
-  // cuenta del recorte se va a cero. El preview, en cambio, es la imagen que se
-  // va a recortar, así que es la medida que corresponde.
-  const natural = { ancho: img.naturalWidth, alto: img.naturalHeight }
-  if (!natural.ancho || !natural.alto) {
-    return { ok: false, motivo: "el preview todavía no cargó la imagen" }
-  }
+  emitir(destino, ["pointerdown", "mousedown"], desde, 1)
+  emitir(document, ["pointermove", "mousemove"], medio, 1)
+  emitir(document, ["pointermove", "mousemove"], hasta, 1)
+  emitir(document, ["pointerup", "mouseup"], hasta, 0)
+}
 
-  const ventana = {
-    ancho: caja.clientWidth || caja.getBoundingClientRect().width,
-    alto: caja.clientHeight || caja.getBoundingClientRect().height
-  }
-  if (!ventana.ancho || !ventana.alto) {
-    return { ok: false, motivo: "el preview todavía no tiene tamaño" }
-  }
+/** El div que escucha el arrastre, si Jcrop ya se montó sobre esa miniatura. */
+function trackerDe(img) {
+  const holder = img.closest(".jcrop-holder")
+  return (
+    (holder && holder.querySelector(".jcrop-tracker")) ||
+    document.querySelector(".jcrop-tracker")
+  )
+}
 
-  const e = encuadreDelPreview(recuadro, ventana, natural)
-  img.style.width = `${e.width}px`
-  img.style.height = `${e.height}px`
-  img.style.marginLeft = `${e.marginLeft}px`
-  img.style.marginTop = `${e.marginTop}px`
-  return { ok: true, region: e.region }
+/**
+ * Espera a que Jcrop se monte sobre la miniatura.
+ *
+ * No está montado al cargar la página: aparece cuando el operador interactúa.
+ * Medido antes de tocar nada da cero `.jcrop-holder` y cero `.jcrop-tracker`, y
+ * con la selección hecha a mano aparecen los dos. Por eso hay que clickear
+ * primero y recién después buscarlo.
+ */
+function esperarTracker(img, { intentos = 25, espera = 100 } = {}) {
+  return new Promise((listo) => {
+    const mirar = (quedan) => {
+      const tracker = trackerDe(img)
+      if (tracker) return listo(tracker)
+      if (quedan <= 0) return listo(null)
+      setTimeout(() => mirar(quedan - 1), espera)
+    }
+    mirar(intentos)
+  })
+}
+
+/** Espera a que el portal actualice el preview, que es cómo se sabe que agarró. */
+function esperarCambioDelPreview(estiloAnterior, { intentos = 20, espera = 100 } = {}) {
+  const preview = document.getElementById("preview")
+  if (!preview) return Promise.resolve(false)
+  return new Promise((listo) => {
+    const mirar = (quedan) => {
+      if (preview.getAttribute("style") !== estiloAnterior) return listo(true)
+      if (quedan <= 0) return listo(false)
+      setTimeout(() => mirar(quedan - 1), espera)
+    }
+    mirar(intentos)
+  })
 }
 
 /**
  * Deja el preview mostrando ese frame, con el mismo clic que hace el operador.
  *
- * El preview se carga al hacer clic en la miniatura. Hacerlo desde acá es la
- * misma acción que hace una persona sobre la misma pantalla —no le fabrica nada
- * al backend, que es donde estaría el problema— y sin eso el recorte automático
- * no sirve de nada: obligaba a un clic manual antes de cada uno.
+ * Ese clic hace dos cosas a la vez: carga el preview y monta Jcrop sobre la
+ * miniatura. Sin él no hay recortador que escuche, y el arrastre no hace nada.
  *
- * Se espera a que la imagen esté REALMENTE cargada y no sólo asignada: el
- * recorte se calcula con su tamaño original, y con la imagen a medio cargar ese
- * tamaño es cero y el encuadre sale en cualquier lado.
+ * Se espera a que la imagen esté REALMENTE cargada y no sólo asignada: la región
+ * se calcula con su tamaño original, y a medio cargar ese tamaño es cero y el
+ * recorte sale en cualquier lado.
  */
 function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
   const preview = document.getElementById("preview")
-  if (!preview) return Promise.resolve({ ok: false, motivo: "no encontré el preview" })
+  if (!preview) {
+    return Promise.resolve({ ok: false, motivo: "no encontré el preview" })
+  }
 
   const yaEsta = () =>
     indiceDeOpcion(preview.src || "") === indice &&
@@ -261,9 +327,6 @@ function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
     preview.naturalWidth > 0
 
   if (yaEsta()) return Promise.resolve({ ok: true })
-
-  // El clic va sobre el ancla que envuelve a la miniatura, que es lo que el
-  // portal engancha; si no hay ancla, sobre la imagen misma.
   ;(img.closest("a") || img).click()
 
   return new Promise((listo) => {
@@ -282,64 +345,62 @@ function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
 }
 
 /**
- * Marca el recuadro de la chapa. HOY NO SE USA: quedó estacionado.
+ * Marca el recuadro de la chapa sobre la miniatura de ese frame.
  *
- * El operador lo probó y falló de dos maneras: el preview no llegaba a mostrar el
- * frame pedido, y cuando mostraba alguno el encuadre salía mal. Se sacó de la
- * interfaz para no dejar en pantalla un botón que engaña.
+ * El recorte lo hace la PÁGINA, no la extensión: se reproduce el gesto y el
+ * portal calcula lo suyo. Escribir el `#preview` a mano se probó y no alcanza —
+ * el portal guarda además estado propio que no se ve desde afuera— y fabricarle
+ * datos al backend sería otra cosa, en un sistema que emite multas.
  *
- * Se conserva porque el objetivo sigue siendo que el caso quede listo sin
- * intervención, y porque lo que hay debajo salió de medir el portal, no de
- * suponerlo:
- *
- * - El recorte NO viaja en el formulario: al recortar a mano no cambia ningún
- *   campo. Tampoco sale ninguna petición al servidor. Vive en `#preview` y se lee
- *   al aprobar.
- * - `encuadreDelPreview` reproduce la cuenta del portal, verificada contra un
- *   recorte manual real.
- *
- * SOBRE JCROP, que es lo que el portal usa. Se midió dos veces y la primera
- * medición estaba mal leída: dio cero `.jcrop-holder` y cero `.jcrop-tracker`
- * porque se corrió ANTES de que el operador tocara nada. Jcrop se inicializa al
- * interactuar. Con la selección hecha a mano, el DOM muestra `.jcrop-hline`,
- * `.jcrop-vline` y `.jcrop-tracker`, y el padre del holder es un `<a>` — o sea
- * que se monta sobre la miniatura, que es lo que está envuelto en anclas.
- *
- * Su API SÍ está fuera de alcance, y eso se midió con Jcrop ya vivo:
- * `$(img).data('Jcrop')` devuelve null, así que no se le puede pedir `setSelect`
- * con coordenadas exactas. La página se queda el objeto en un closure.
- *
- * PLAN PARA RETOMARLO: clic en la miniatura, esperar a que aparezca el
- * `.jcrop-tracker` —que es el div transparente que escucha, y apuntarle a la
- * imagen en vez de a él es lo que hacía que el gesto no hiciera nada— y arrastrar
- * sobre el tracker.
- *
- * Falta medir UNA cosa: en qué sistema de coordenadas trabaja. Con Jcrop activo
- * la imagen del holder se vio a 539x235 sobre un original de 2560x1440, mientras
- * que la miniatura sin Jcrop medía 336x240. La medida hay que tomarla en el
- * momento del arrastre, no antes.
- *
- * Y queda sin averiguar si el backend recorta a partir del `#preview` o de algo
- * que no se ve desde afuera.
+ * Descartado por medición, con Jcrop ya vivo: pedirle la selección a su API.
+ * `$(img).data('Jcrop')` devuelve null, así que el objeto queda en un closure de
+ * la página y no hay a quién pedirle `setSelect`.
  */
 async function recortarPatente(indice, recuadro) {
   const img = miniaturaDelFrame(indice)
   if (!img) {
     return { ok: false, motivo: `no encontré la miniatura del frame ${indice}` }
   }
+
+  // El clic carga el preview Y monta Jcrop. Es la misma acción que hace el
+  // operador sobre la misma pantalla.
+  img.scrollIntoView({ block: "center" })
   const abierto = await abrirEnPreview(img, indice)
   if (!abierto.ok) return abierto
 
-  // El preview es donde vive el recorte: se midio dos veces, ni cambia un campo
-  // del formulario ni sale una peticion al servidor cuando se recorta a mano.
-  // Jcrop quedo atras porque en esta pantalla no esta iniciado sobre nada -cero
-  // `.jcrop-holder`, cero `.jcrop-tracker`, ninguna imagen con su API-.
-  const enPreview = recortarEnPreview(indice, recuadro)
-  if (enPreview.ok) {
-    return { ok: true, motivo: null, via: "preview", region: enPreview.region }
+  const tracker = await esperarTracker(img)
+  if (!tracker) {
+    return { ok: false, motivo: "el portal no montó el recortador en la miniatura" }
   }
-  if (enPreview.motivo) return enPreview
-  return { ok: false, motivo: "no pude marcar el recorte" }
+
+  const preview = document.getElementById("preview")
+  const natural = preview
+    ? { ancho: preview.naturalWidth, alto: preview.naturalHeight }
+    : { ancho: img.naturalWidth, alto: img.naturalHeight }
+  if (!natural.ancho || !natural.alto) {
+    return { ok: false, motivo: "todavía no sé el tamaño real de la foto" }
+  }
+
+  const caja = document.getElementById("previewContainer")
+  const proporcion =
+    caja && caja.clientWidth ? caja.clientHeight / caja.clientWidth : 350 / 376
+  const region = regionDeRecorte(recuadro, proporcion, natural)
+
+  const rect = img.getBoundingClientRect()
+  if (!rect.width || !rect.height) {
+    return { ok: false, motivo: "la miniatura no está a la vista" }
+  }
+  const { desde, hasta } = puntosEnPantalla(rect, natural, region)
+
+  const antes = preview ? preview.getAttribute("style") : null
+  arrastrar(tracker, desde, hasta)
+
+  // Se verifica en vez de suponer: si el portal no actualizó el preview, el
+  // arrastre no agarró, y decirlo es mejor que dejar un recorte que no está.
+  const agarro = await esperarCambioDelPreview(antes)
+  return agarro
+    ? { ok: true, motivo: null, region }
+    : { ok: false, motivo: "el arrastre no cambió el recorte del portal" }
 }
 
 /**
@@ -430,7 +491,9 @@ if (typeof module !== "undefined" && module.exports) {
     decidirCamara,
     decidirDominio,
     esperarOpciones,
+    regionDeRecorte,
     encuadreDelPreview,
+    puntosEnPantalla,
     recortarPatente,
     sobrevivieron,
     completarFormulario

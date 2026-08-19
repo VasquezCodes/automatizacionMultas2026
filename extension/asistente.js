@@ -507,6 +507,49 @@ async function completarSolo() {
     completando = false
     pintar()
   }
+  await recortarSolo()
+  pintar()
+}
+
+/**
+ * Marca el recuadro de la chapa, sin que el operador toque nada.
+ *
+ * El portal exige el recorte: mandar sin él revienta con `outImage is null`. Así
+ * que es parte del caso, no un adorno, y dejarlo para un clic manual le sacaba el
+ * sentido a automatizar el resto.
+ *
+ * Va DESPUÉS del llenado y no antes: el recorte hace clic en una miniatura para
+ * montar el recortador, y ese clic puede tocar los desplegables del formulario.
+ * Con el formulario ya escrito, lo que se ve es lo que quedó.
+ *
+ * Que falle no rompe nada: el operador recorta a mano como siempre y el panel le
+ * dice por qué. Un caso CIEGO no se toca, igual que con el llenado.
+ */
+async function recortarSolo() {
+  if (!estado || estado.ciego || !estado.veredicto) return
+  const recuadros = estado.veredicto.recuadro_patente || {}
+  const formulario = estado.veredicto.formulario || {}
+  const foto = ["foto1", "foto2"].find(
+    (n) => recuadros[n] && formulario[n] !== null && formulario[n] !== undefined
+  )
+  if (!foto) return
+
+  try {
+    const r = await recortarPatente(formulario[foto], recuadros[foto])
+    sumarAlResultado(
+      r.ok
+        ? `Recorté la patente en ${foto} (frame ${formulario[foto]}).`
+        : `No pude recortar la patente: ${r.motivo}.`
+    )
+  } catch (e) {
+    sumarAlResultado(`No pude recortar la patente (${e.message}).`)
+  }
+}
+
+/** Agrega una línea al informe sin pisar lo que ya decía. */
+function sumarAlResultado(texto) {
+  const previo = (estado && estado.llenado) || ""
+  mostrarResultado(previo ? `${previo} ${texto}` : texto)
 }
 
 /**
