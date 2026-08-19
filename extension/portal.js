@@ -261,6 +261,9 @@ function arrastrar(destino, desde, hasta) {
   emitir(document, ["pointermove", "mousemove"], medio, 1)
   emitir(document, ["pointermove", "mousemove"], hasta, 1)
   emitir(document, ["pointerup", "mouseup"], hasta, 0)
+  // Un arrastre de verdad termina con un `click`, y el gesto grabado en el portal
+  // lo tiene. Los eventos sintéticos no lo generan solos.
+  emitir(destino, ["click"], hasta, 0)
 }
 
 /** La ruta de una URL sin el token, para reconocer dos imágenes del mismo frame. */
@@ -280,6 +283,32 @@ function rutaSinToken(url) {
 const LADO_MINIMO_RECORTADOR = 20
 
 /**
+ * De los trackers del holder, el que cubre la imagen entera.
+ *
+ * Jcrop crea DOS: uno chico pegado a la selección —para moverla— y otro que tapa
+ * todo el recuadro, que es donde se dibuja una selección nueva. Tomar el primero
+ * del DOM agarraba el chico, que al no haber selección todavía mide 1x1. Eso es
+ * lo que hacía que el recortador se descartara por tamaño y la espera no
+ * terminara nunca.
+ *
+ * Se elige por área y no por orden: el orden en que Jcrop los inserta no está
+ * documentado y no hay motivo para confiar en él.
+ */
+function trackerMasGrande(holder) {
+  let elegido = null
+  let mayor = -1
+  for (const t of holder.querySelectorAll(".jcrop-tracker")) {
+    const c = t.getBoundingClientRect()
+    const area = c.width * c.height
+    if (area > mayor) {
+      mayor = area
+      elegido = t
+    }
+  }
+  return elegido
+}
+
+/**
  * El recortador de ESE frame: el div que escucha y la imagen que Jcrop envuelve.
  *
  * Jcrop no se monta sobre la miniatura sino sobre una COPIA que el portal crea al
@@ -291,8 +320,7 @@ function recortadorDe(img) {
   const ruta = rutaSinToken(img.src)
   const holders = [...document.querySelectorAll(".jcrop-holder")]
   const conTracker = holders
-    .map((h) => ({ tracker: h.querySelector(".jcrop-tracker"),
-                   img: h.querySelector("img") }))
+    .map((h) => ({ tracker: trackerMasGrande(h), img: h.querySelector("img") }))
     .filter((r) => r.tracker && r.img)
 
   const propio = conTracker.find((r) => rutaSinToken(r.img.src) === ruta)
