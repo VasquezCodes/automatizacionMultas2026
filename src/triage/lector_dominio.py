@@ -87,6 +87,10 @@ class Dominio:
     confiable: bool = False
     motivo: str | None = None
     frame: int | None = None
+    # La ventana de la chapa, relativa a la caja del vehiculo. Se conserva aunque
+    # la lectura falle: el operador igual va a tener que recortar la chapa a mano
+    # en el portal, y saber donde esta le sirve lo mismo.
+    ventana: object | None = None
 
 
 def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
@@ -196,5 +200,11 @@ def leer_dominio(
                 break
 
     if not intentadas:
-        return Dominio(texto=None, motivo="no se pudo codificar el recorte de la chapa")
-    return decidir(intentadas)
+        return Dominio(
+            texto=None,
+            motivo="no se pudo codificar el recorte de la chapa",
+            ventana=ubicacion.ventana,
+        )
+    from dataclasses import replace
+
+    return replace(decidir(intentadas), ventana=ubicacion.ventana)

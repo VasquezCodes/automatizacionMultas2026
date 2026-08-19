@@ -22,7 +22,7 @@ from triage.emergencia import (
 import logging
 import threading
 from triage.asociacion import asociar
-from triage.chapa import detector_del_entorno
+from triage.chapa import detector_del_entorno, recuadro_en
 from triage.evidencia import seleccionar_evidencia
 from triage.overlay.ocr import leer_fases
 from triage.overlay.serie import (
@@ -73,6 +73,11 @@ class Veredicto(BaseModel):
     # sirve para mostrarlo marcado, no para darlo por bueno.
     patente_valida: bool = False
     calidad_foto1: str | None = None
+    # Donde cae la chapa en foto1 y foto2, en pixeles del cuadro original:
+    # `{"foto1": [x1, y1, x2, y2], ...}`. El portal pide recortar la chapa a mano
+    # y esta es la misma posicion con la que el motor la leyo, asi que darla
+    # ahorra ese recorte. Va por foto porque el vehiculo se mueve entre las dos.
+    recuadro_patente: dict[str, list[int]] = {}
     formulario: Formulario = Formulario()
 
 
@@ -112,6 +117,30 @@ def _log_seguimiento(imagenes, cajas, infractores) -> None:
 
 
 log = logging.getLogger("triage")
+
+
+def _recuadros_de_chapa(dominio, traza, evidencia, tamano) -> dict[str, list[int]]:
+    """Donde cae la chapa en cada foto del acta, en pixeles del cuadro.
+
+    El portal pide recortar la chapa a mano sobre la foto elegida. Es exactamente
+    la posicion con la que el motor la leyo, asi que se entrega en vez de hacerla
+    buscar de nuevo. Va por foto porque el vehiculo se mueve entre una y otra y el
+    recuadro se corre con el.
+
+    Se devuelve aunque la lectura de la patente haya fallado: que el lector no la
+    haya podido leer no significa que no se sepa donde esta, y el operador va a
+    tener que recortarla igual.
+    """
+    if dominio.ventana is None:
+        return {}
+    salida = {}
+    for nombre, indice in (("foto1", evidencia.foto1), ("foto2", evidencia.foto2)):
+        if indice is None:
+            continue
+        caja = recuadro_en(traza, dominio.ventana, indice, tamano)
+        if caja is not None:
+            salida[nombre] = list(caja)
+    return salida
 
 
 def cruzo_en_rojo(indice_cruce: int, tir_por_indice: dict[int, float]) -> bool:
@@ -497,6 +526,9 @@ def _analizar(
             "patente_score": dominio.score,
             "patente_valida": dominio.confiable,
             "calidad_foto1": ev.calidad_foto1.value,
+            "recuadro_patente": _recuadros_de_chapa(
+                dominio, infractores[0].traza, ev, (ancho, alto)
+            ),
             "formulario": Formulario(
                 dominio=dominio.texto,
                 camara=camara,

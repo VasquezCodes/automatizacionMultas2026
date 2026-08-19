@@ -262,6 +262,32 @@ def ubicar(imagenes, traza, detector: Detector, client: httpx.Client) -> Ventana
     return None if ventana is None else Ubicacion(ventana=ventana, frames=vistos)
 
 
+def recuadro_en(traza, ventana: "Ventana", frame: int, tamano) -> tuple | None:
+    """Donde cae la chapa en ESE frame, en pixeles del cuadro entero.
+
+    Es el mismo dato con el que se recorta para leer, pero expresado donde el
+    portal lo necesita: coordenadas del frame original, no relativas al vehiculo.
+    Sirve para que la extension pueda proponer el recuadro de la chapa en el
+    recorte que el operador hace a mano.
+
+    Devuelve None si en ese frame no hay deteccion del vehiculo: la ventana es
+    relativa a su caja, asi que sin caja no hay donde apoyarla.
+    """
+    deteccion = next((d for d in traza.detecciones if d.frame == frame), None)
+    if deteccion is None:
+        return None
+    ancho_img, alto_img = tamano
+    ancho = deteccion.x2 - deteccion.x1
+    alto = deteccion.y2 - deteccion.y1
+    x1 = max(0, int(deteccion.x1 + ventana.x1 * ancho))
+    y1 = max(0, int(deteccion.y1 + ventana.y1 * alto))
+    x2 = min(ancho_img, int(deteccion.x1 + ventana.x2 * ancho))
+    y2 = min(alto_img, int(deteccion.y1 + ventana.y2 * alto))
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return (x1, y1, x2, y2)
+
+
 def recortes(imagenes, traza, ventana: Ventana, vistos=(), preferido=None):
     """Los recortes de la chapa a lo largo de la ráfaga, mejor primero.
 
