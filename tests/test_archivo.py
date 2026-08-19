@@ -62,3 +62,22 @@ def test_un_caso_descartado_tambien_se_guarda(tmp_path):
     assert (carpeta / "rafaga.jpg").exists()
     assert json.loads((carpeta / "veredicto.json").read_text(encoding="utf-8"))[
         "decision"] == "NO_INFRACCION"
+
+
+def test_un_caso_descartado_no_guarda_los_frames_en_resolucion_completa(tmp_path):
+    """A 800 casos por dia, guardarlos siempre son 3.4 GB diarios contra 1.6.
+
+    Y para un descarte no hacen falta: lo que se mira es si habia un vehiculo
+    cruzando, y eso la hoja de contacto lo muestra.
+    """
+    imagenes = {i: np.zeros((60, 120, 3), np.uint8) for i in range(3)}
+    crudos = {i: b"\xff\xd8\xff-jpeg" for i in range(3)}
+    v = Veredicto(
+        decision=Decision.NO_INFRACCION,
+        motivo="cruzó en amarillo",
+        formulario=Formulario(foto1=1, foto2=2, fotoVideoDesde=0, fotoVideoHasta=2),
+    )
+    carpeta = guardar_caso(tmp_path, "evt-descartado", crudos, imagenes, v)
+    assert not list(carpeta.glob("foto1_*.jpg"))
+    assert (carpeta / "rafaga.jpg").exists()
+    assert (carpeta / "veredicto.json").exists()

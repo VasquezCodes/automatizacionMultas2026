@@ -346,10 +346,31 @@ def analizar_rafaga(
 ) -> Veredicto:
     """El veredicto de una ráfaga.
 
-    `archivador` recibe `(crudos, imagenes, veredicto)` cuando la ráfaga llegó a
-    decodificarse, para dejar el caso guardado. Es opcional y no puede cambiar el
-    veredicto: guardar es una consecuencia del análisis, no parte de él.
+    `archivador` recibe `(crudos, imagenes, veredicto)` y deja el caso guardado.
+    Se le llama SIEMPRE, también cuando la ráfaga ni se pudo bajar: ahí las
+    imágenes van vacías pero el veredicto queda, y es lo único que después explica
+    por qué ese caso no se resolvió. Es opcional y no puede cambiar el veredicto:
+    guardar es una consecuencia del análisis, no parte de él.
     """
+    vistas: dict = {}
+    veredicto = _con_la_rafaga(urls, repo_camaras, api_key, vistas)
+    if archivador is not None:
+        try:
+            archivador(vistas.get("crudos", {}), vistas.get("imagenes", {}), veredicto)
+        except Exception:
+            # Que falle el archivado nunca puede tumbar un analisis: el operador
+            # se quedaria sin veredicto por un problema de disco.
+            log.exception("no se pudo archivar el caso")
+    return veredicto
+
+
+def _con_la_rafaga(
+    urls: list[str],
+    repo_camaras: RepositorioCamaras,
+    api_key: str,
+    vistas: dict,
+) -> Veredicto:
+    """El análisis. Deja en `vistas` los frames en cuanto los tiene."""
     frames_url = parsear_rafaga(urls)
     if not frames_url:
         return _revision("la ráfaga no contiene frames reconocibles")
@@ -374,6 +395,8 @@ def analizar_rafaga(
         i: cv2.imdecode(np.frombuffer(b, np.uint8), cv2.IMREAD_COLOR)
         for i, b in crudos.items()
     }
+    vistas["crudos"] = crudos
+    vistas["imagenes"] = {i: img for i, img in imagenes.items() if img is not None}
     if any(img is None for img in imagenes.values()):
         return _revision("algún frame no se pudo decodificar")
 
@@ -382,17 +405,7 @@ def analizar_rafaga(
     # diez frames. `leer_rafaga` despeja los que faltan desde su timestamp, y
     # `ordenar_temporalmente` los pone en orden real: en el tramo amarillo todos
     # valen TIR 0.0 y solo el timestamp los distingue.
-    veredicto = _analizar(
-        imagenes, frames_url, config, repo_camaras, api_key, clave
-    )
-    if archivador is not None:
-        try:
-            archivador(crudos, imagenes, veredicto)
-        except Exception:
-            # Que falle el archivado nunca puede tumbar un analisis: el operador
-            # se quedaria sin veredicto por un problema de disco.
-            log.exception("no se pudo archivar el caso")
-    return veredicto
+    return _analizar(imagenes, frames_url, config, repo_camaras, api_key, clave)
 
 
 def _analizar(

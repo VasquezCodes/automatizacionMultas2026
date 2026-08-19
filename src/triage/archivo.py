@@ -14,14 +14,17 @@ imágenes, la única forma de encontrarlos es que alguien recuerde el caso.
 
 QUE SE GUARDA
 
-- El veredicto entero, con su motivo, en JSON.
-- Los cuatro frames del acta, tal cual llegaron. Sin recomprimir: son la evidencia.
-- El recorte de la chapa, cuando se la ubicó.
-- Una hoja de contacto de la ráfaga entera, en baja. Es lo que se mira para
-  juzgar un descarte: en una imagen se ve si había un vehículo cruzando o no.
+De TODO caso:
 
-Son unos pocos MB por caso. Guardar la ráfaga entera en resolución completa serían
-veinte veces más y no agrega nada que la hoja de contacto no muestre.
+- El veredicto entero, con su motivo, en JSON.
+- El recorte de la chapa, cuando se la ubicó.
+- Una hoja de contacto de la ráfaga entera, en baja y con los frames numerados. Es
+  lo que se mira para juzgar un descarte: en una imagen se ve si había un vehículo
+  cruzando o no.
+
+Y sólo de las INFRACCIONES, los cuatro frames del acta tal cual llegaron, sin
+recomprimir: son la evidencia. A 800 casos por día, guardarlos siempre son 3.4 GB
+diarios contra 1.6, y en un descarte no agregan nada que la hoja no muestre.
 """
 
 import json
@@ -30,6 +33,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+
+from triage.dominio import Decision
 
 # Ancho de cada frame en la hoja de contacto y cuántos entran por fila. Con 320 px
 # se distingue un vehículo cruzando, que es para lo que se mira.
@@ -95,16 +100,22 @@ def guardar_caso(
         encoding="utf-8",
     )
 
-    formulario = veredicto.formulario
-    for nombre, indice in (
-        ("foto1", formulario.foto1),
-        ("foto2", formulario.foto2),
-        ("video_desde", formulario.fotoVideoDesde),
-        ("video_hasta", formulario.fotoVideoHasta),
-    ):
-        if indice is None or indice not in crudos:
-            continue
-        (carpeta / f"{nombre}_{indice:02d}.jpg").write_bytes(crudos[indice])
+    # Los frames del acta en resolución completa SÓLO cuando hay multa. A 800 casos
+    # por día, guardarlos siempre son 3.4 GB diarios contra 1.6. Y para un descarte
+    # no hacen falta: lo que se mira ahí es si había un vehículo cruzando, y eso la
+    # hoja de contacto lo muestra.
+    if veredicto.decision is Decision.INFRACCION:
+        formulario = veredicto.formulario
+        del_acta = (
+            ("foto1", formulario.foto1),
+            ("foto2", formulario.foto2),
+            ("video_desde", formulario.fotoVideoDesde),
+            ("video_hasta", formulario.fotoVideoHasta),
+        )
+        for nombre, indice in del_acta:
+            if indice is None or indice not in crudos:
+                continue
+            (carpeta / f"{nombre}_{indice:02d}.jpg").write_bytes(crudos[indice])
 
     recuadro = veredicto.recuadro_patente or {}
     caja, frame = recuadro.get("caja"), recuadro.get("frame")

@@ -167,3 +167,20 @@ def test_reabrir_el_mismo_caso_no_agrega_otra_fila(tmp_path):
     assert primera["fila_id"] == segunda["fila_id"]
     assert primera["ciego"] == segunda["ciego"], "el muestreo ciego es deterministico"
     assert c.get("/metricas").json()["total"] == 1
+
+
+def test_analizar_deja_el_caso_archivado(tmp_path):
+    """El archivado es la unica red que queda, asi que su cableado se prueba.
+
+    Si fallara en silencio, el sistema se veria igual: analiza, saltea y sigue.
+    Nadie se enteraria hasta querer revisar un caso viejo y encontrar la carpeta
+    vacia, que es justo cuando ya no se puede recuperar -la rafaga vive en URLs
+    con token que vencen en horas-.
+    """
+    base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
+    c = cliente(tmp_path)
+    c.post("/analizar", json={"evento_id": "evt-archivado",
+                              "urls": [f"{base}_001A.jpg"]})
+    casos = list((tmp_path / "casos").glob("*"))
+    assert casos, "no se archivo el caso"
+    assert (casos[0] / "veredicto.json").exists()
