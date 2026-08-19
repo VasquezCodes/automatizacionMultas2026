@@ -130,26 +130,6 @@ function esperarOpciones({
   })
 }
 
-/**
- * Los dos puntos del arrastre, en coordenadas de PANTALLA.
- *
- * El motor da el recuadro de la chapa en píxeles del cuadro original —2560x1440—
- * y la miniatura se muestra a unos 570 px de ancho. Arrastrar con las
- * coordenadas del original pondría el recuadro cinco veces más lejos de donde va.
- * Es el mismo error que ya se cometió una vez con la línea de detención, y por eso
- * la escala se calcula por eje: nada garantiza que el portal escale igual el
- * ancho y el alto.
- */
-function puntosDelArrastre(caja, natural, recuadro) {
-  const [x1, y1, x2, y2] = recuadro
-  const ex = caja.width / natural.ancho
-  const ey = caja.height / natural.alto
-  return {
-    desde: { x: caja.left + x1 * ex, y: caja.top + y1 * ey },
-    hasta: { x: caja.left + x2 * ex, y: caja.top + y2 * ey }
-  }
-}
-
 /** La miniatura que corresponde a ese índice de ráfaga. */
 function miniaturaDelFrame(indice) {
   return (
@@ -157,87 +137,6 @@ function miniaturaDelFrame(indice) {
       (img) => indiceDeOpcion(img.src) === indice
     ) || null
   )
-}
-
-/**
- * Reproduce el gesto del operador: apretar, mover, soltar.
- *
- * Se simulan eventos en vez de llamar a la librería de recorte del portal, porque
- * no hace falta saber cuál es: el gesto es el mismo que hace una persona y lo
- * entiende cualquiera de ellas. Pero hay que imitarlo con cuidado, porque tres
- * detalles hacen la diferencia entre que funcione y que no pase nada:
- *
- * - **Dónde se aprieta.** Estas librerías suelen tapar la imagen con un div
- *   transparente que es el que escucha; disparar sobre el `<img>` no le llega,
- *   porque un evento en un elemento no alcanza a un hermano que está encima. Por
- *   eso el `mousedown` va sobre lo que realmente está en ese punto de la pantalla.
- * - **Dónde se mueve y se suelta.** Una vez apretado, casi todas siguen el
- *   arrastre en `document` y no en el elemento, para no perderlo si el mouse se
- *   sale. Por eso el resto va ahí.
- * - **Qué se dispara.** Las viejas escuchan eventos de mouse y las nuevas de
- *   puntero. Se mandan los dos: la que no entienda uno ignora ese y usa el otro.
- *
- * El movimiento intermedio no es adorno: varias sólo empiezan a dibujar la
- * selección después del primer `move`, y sin él el arrastre queda como un clic.
- */
-function arrastrar(_elemento, desde, hasta) {
-  const medio = { x: (desde.x + hasta.x) / 2, y: (desde.y + hasta.y) / 2 }
-  const bajo = document.elementFromPoint(desde.x, desde.y)
-  if (!bajo) return false
-
-  const emitir = (destino, tipos, punto, botones) => {
-    for (const tipo of tipos) {
-      const opciones = {
-        bubbles: true,
-        cancelable: true,
-        view: window,
-        clientX: Math.round(punto.x),
-        clientY: Math.round(punto.y),
-        button: 0,
-        buttons: botones
-      }
-      destino.dispatchEvent(
-        tipo.startsWith("pointer")
-          ? new PointerEvent(tipo, { ...opciones, pointerId: 1,
-                                     pointerType: "mouse", isPrimary: true })
-          : new MouseEvent(tipo, opciones)
-      )
-    }
-  }
-
-  emitir(bajo, ["pointerdown", "mousedown"], desde, 1)
-  emitir(document, ["pointermove", "mousemove"], medio, 1)
-  emitir(document, ["pointermove", "mousemove"], hasta, 1)
-  emitir(document, ["pointerup", "mouseup"], hasta, 0)
-  return true
-}
-
-/**
- * Qué hay bajo el punto donde habría que apretar, y qué librerías de recorte
- * están cargadas. Es para diagnosticar desde la consola cuando el recorte no
- * aparece: sin saber quién escucha, imitar el gesto es adivinar.
- */
-function diagnosticoRecorte(indice) {
-  const img = miniaturaDelFrame(indice)
-  if (!img) return { error: `no encontré la miniatura del frame ${indice}` }
-  const caja = img.getBoundingClientRect()
-  const centro = { x: caja.left + caja.width / 2, y: caja.top + caja.height / 2 }
-  const bajo = document.elementFromPoint(centro.x, centro.y)
-  const jq = window.jQuery || window.$
-  return {
-    miniatura: { id: img.id, natural: [img.naturalWidth, img.naturalHeight],
-                 mostrada: [Math.round(caja.width), Math.round(caja.height)] },
-    encima: bajo
-      ? { tag: bajo.tagName, id: bajo.id, clases: bajo.className,
-          html: bajo.outerHTML.slice(0, 300) }
-      : null,
-    librerias: {
-      jquery: jq ? (jq.fn && jq.fn.jquery) || true : false,
-      imgAreaSelect: !!(jq && jq.fn && jq.fn.imgAreaSelect),
-      Jcrop: !!(jq && jq.fn && jq.fn.Jcrop),
-      Cropper: typeof window.Cropper !== "undefined"
-    }
-  }
 }
 
 // Cuanto mas ancha que la chapa tiene que ser la region recortada. El recorte del
@@ -340,44 +239,6 @@ function recortarEnPreview(indice, recuadro) {
   return { ok: true, region: e.region }
 }
 
-// Se carga una sola vez. `puente.js` corre EN la pagina, donde jQuery existe;
-// este archivo corre en el mundo aislado de la extension, donde no.
-let puenteCargado = false
-
-function cargarPuente() {
-  if (puenteCargado) return
-  puenteCargado = true
-  const s = document.createElement("script")
-  s.src = chrome.runtime.getURL("puente.js")
-  s.onload = () => s.remove()
-  ;(document.head || document.documentElement).appendChild(s)
-}
-
-/**
- * Le pide a Jcrop la selección, a través del puente.
- *
- * Resuelve `null` si el puente no contesta a tiempo: puede no haber cargado, o
- * la página puede no tener Jcrop en esa miniatura. El llamador cae al gesto.
- */
-function pedirAJcrop(id, recuadro, espera = 600) {
-  cargarPuente()
-  return new Promise((listo) => {
-    const vencimiento = setTimeout(() => {
-      window.removeEventListener("triage-recorte-hecho", alContestar)
-      listo(null)
-    }, espera)
-    function alContestar(ev) {
-      clearTimeout(vencimiento)
-      window.removeEventListener("triage-recorte-hecho", alContestar)
-      listo(ev.detail)
-    }
-    window.addEventListener("triage-recorte-hecho", alContestar)
-    window.dispatchEvent(
-      new CustomEvent("triage-recorte-pedido", { detail: { id, recuadro } })
-    )
-  })
-}
-
 /**
  * Deja el preview mostrando ese frame, con el mismo clic que hace el operador.
  *
@@ -421,16 +282,29 @@ function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
 }
 
 /**
- * Marca el recuadro de la chapa sobre la miniatura de ese frame.
+ * Marca el recuadro de la chapa. HOY NO SE USA: quedó estacionado.
  *
- * `recuadro` viene del motor en píxeles del cuadro original: es la misma ventana
- * con la que recortó la chapa para leerla.
+ * El operador lo probó y falló de dos maneras: el preview no llegaba a mostrar el
+ * frame pedido, y cuando mostraba alguno el encuadre salía mal. Se sacó de la
+ * interfaz para no dejar en pantalla un botón que engaña.
  *
- * Se intenta primero por la API de Jcrop, que es la librería que usa el portal:
- * ahí la selección se pide con coordenadas exactas y no depende de que la
- * miniatura esté a la vista ni de acertarle al elemento que escucha. Si eso no
- * sale —otra versión, otra librería, el puente sin cargar— se cae al gesto, que
- * es lo mismo que hace una persona.
+ * Se conserva porque el objetivo sigue siendo que el caso quede listo sin
+ * intervención, y porque lo que hay debajo salió de medir el portal, no de
+ * suponerlo:
+ *
+ * - El recorte NO viaja en el formulario: al recortar a mano no cambia ningún
+ *   campo. Tampoco sale ninguna petición al servidor. Vive en `#preview` y se lee
+ *   al aprobar.
+ * - `encuadreDelPreview` reproduce la cuenta del portal, verificada contra un
+ *   recorte manual real.
+ *
+ * Descartados por medición, para no volver a intentarlos: la API de Jcrop —en esa
+ * pantalla no está iniciada sobre nada, cero `.jcrop-holder` y cero
+ * `.jcrop-tracker`— y simular el arrastre con eventos de mouse.
+ *
+ * Lo que falta averiguar es por qué el clic no siempre carga el frame pedido, y
+ * si el backend recorta a partir de este elemento o de algo que no se ve desde
+ * afuera.
  */
 async function recortarPatente(indice, recuadro) {
   const img = miniaturaDelFrame(indice)
@@ -449,27 +323,7 @@ async function recortarPatente(indice, recuadro) {
     return { ok: true, motivo: null, via: "preview", region: enPreview.region }
   }
   if (enPreview.motivo) return enPreview
-
-  const porApi = await pedirAJcrop(img.id, recuadro)
-  if (porApi && porApi.ok) return { ok: true, motivo: null, via: porApi.via }
-
-  // El gesto necesita la miniatura a la vista: `elementFromPoint` no devuelve
-  // nada de lo que esta fuera de la pantalla, y sin eso no hay donde apretar.
-  img.scrollIntoView({ block: "center" })
-  const caja = img.getBoundingClientRect()
-  if (!img.naturalWidth || !caja.width) {
-    return { ok: false, motivo: "la miniatura todavía no terminó de cargar" }
-  }
-  const { desde, hasta } = puntosDelArrastre(
-    img.getBoundingClientRect(),
-    { ancho: img.naturalWidth, alto: img.naturalHeight },
-    recuadro
-  )
-  if (!arrastrar(img, desde, hasta)) {
-    const porque = porApi && porApi.motivo ? ` (Jcrop: ${porApi.motivo})` : ""
-    return { ok: false, motivo: `no hay nada en pantalla donde apretar${porque}` }
-  }
-  return { ok: true, motivo: null, via: "gesto" }
+  return { ok: false, motivo: "no pude marcar el recorte" }
 }
 
 /**
@@ -560,10 +414,8 @@ if (typeof module !== "undefined" && module.exports) {
     decidirCamara,
     decidirDominio,
     esperarOpciones,
-    puntosDelArrastre,
     encuadreDelPreview,
     recortarPatente,
-    diagnosticoRecorte,
     sobrevivieron,
     completarFormulario
   }

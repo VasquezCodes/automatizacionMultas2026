@@ -1,11 +1,11 @@
 # Extensión: asistente de triage
 
 Analiza la ráfaga que tenés en pantalla y te dice si hubo infracción, con qué TIR
-cruzó el vehículo, qué cuatro frames sirven de evidencia y qué patente leyó. Con
-un botón completa el formulario del portal.
+cruzó el vehículo, qué cuatro frames sirven de evidencia y qué patente leyó, y
+completa el formulario del portal.
 
-**Vos seguís decidiendo.** Nada se escribe sin tu clic, y el veredicto no se
-muestra hasta que abrís el panel.
+**Vos seguís decidiendo.** El veredicto no se muestra hasta que abrís el panel, y
+aprobar, anular o saltear lo hacés vos.
 
 ## Casos ciegos
 
@@ -80,6 +80,23 @@ las miniaturas ya traen su propio token de acceso.
 Si abajo dice **"N frame(s) sin determinar"**, esos frames no se pudieron leer ni
 despejar por aritmética. No es que estén en amarillo: es que no se sabe. Revisalos
 a ojo.
+
+## El formulario se completa solo
+
+Apenas hay veredicto, el asistente escribe los seis campos. No hace falta apretar
+nada; el botón queda igual, por si hay que reintentar.
+
+**Vos seguís decidiendo.** Aprobar, anular o saltear lo hace una persona, y un
+formulario lleno no aprueba nada por sí solo.
+
+Esto cambió sobre la marcha: antes no se escribía nada sin un clic, para que el
+formulario ya cargado no anclara el criterio antes de mirar las fotos. Se cambió a
+pedido, para que el caso quede listo sin intervención. El sesgo sigue existiendo y
+por eso importa el punto siguiente.
+
+Un caso **ciego** no se toca: ni se muestra ni se completa. Es la única medición
+de si el motor acierta que no está contaminada por haberle mostrado antes su
+opinión, y llenarle el formulario la contaminaría igual.
 
 ## Límites conocidos
 

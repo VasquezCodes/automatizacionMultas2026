@@ -244,6 +244,7 @@ async function analizar(mio = generacion) {
   if (pendiente) registrarDesenlace(pendiente)
 
   pintar()
+  completarSolo()
 }
 
 function claseDecision(decision) {
@@ -305,31 +306,6 @@ function arranque(respuesta) {
   return { accion: "calibrar", clave: respuesta.clave }
 }
 
-/**
- * Botones para marcar el recuadro de la chapa sobre una miniatura.
- *
- * Uno por foto, porque el vehículo se mueve entre foto1 y foto2 y el recuadro se
- * corre con él: cuál de las dos lleva el recorte lo decide el operador según lo
- * que pida el acta.
- *
- * Reproduce el mismo gesto que hace a mano —apretar, arrastrar, soltar— sobre la
- * miniatura, con el recuadro que el motor ya calculó para leer la patente.
- */
-function htmlBotonesRecorte(recuadros, formulario) {
-  const fotos = ["foto1", "foto2"].filter(
-    (n) => recuadros && recuadros[n] && formulario[n] !== null
-  )
-  if (!fotos.length) return ""
-  return fotos
-    .map(
-      (n) =>
-        `<button class="triage-recorte" data-foto="${n}" ` +
-        `data-frame="${escaparHtml(formulario[n])}">` +
-        `Marcar patente en ${n} (frame ${escaparHtml(formulario[n])})</button>`
-    )
-    .join("")
-}
-
 /** El botón que completa el formulario, según haya o no un llenado en curso. */
 function htmlBotonCompletar(enCurso) {
   return enCurso
@@ -370,8 +346,7 @@ function cuerpo() {
        <div class="triage-fila"><span>video</span>
          <span>${escaparHtml(f.fotoVideoDesde)}..${escaparHtml(f.fotoVideoHasta)}</span></div>
        <div class="triage-fila"><span>dominio</span><span>${textoPatente(v)}</span></div>
-       ${htmlBotonCompletar(completando)}
-       ${htmlBotonesRecorte(v.recuadro_patente, f)}`
+       ${htmlBotonCompletar(completando)}`
     : `<div class="triage-aviso">No hay frames que completar.</div>`
 
   const clase = claseDecision(v.decision)
@@ -382,7 +357,8 @@ function cuerpo() {
            <span>${v.tir.toFixed(1)}s</span></div>`
       : ""}
     ${frames}
-    <div class="triage-aviso" id="triage-resultado"></div>`
+    <div class="triage-aviso" id="triage-resultado">${
+      escaparHtml(estado.llenado || "")}</div>`
 }
 
 /** Escribe el resultado del llenado en el panel que esté en pantalla ahora.
@@ -392,6 +368,11 @@ function cuerpo() {
  * informe de qué se escribió y qué no es justo lo que no se puede perder.
  */
 function mostrarResultado(texto) {
+  // Se guarda en `estado` y no solo en el DOM: el llenado ahora ocurre con el
+  // panel plegado, asi que cuando el operador lo abre el nodo es otro y el
+  // mensaje escrito antes ya no esta. Sin esto, el informe de que se escribio y
+  // que no se perdia justo en el caso normal.
+  if (estado) estado = { ...estado, llenado: texto }
   const salida = document.querySelector("#triage-resultado")
   if (salida) salida.textContent = texto
 }
@@ -450,28 +431,6 @@ function pintar() {
     })
   }
 
-  for (const boton of caja.querySelectorAll(".triage-recorte")) {
-    boton.addEventListener("click", async () => {
-      const indice = Number(boton.dataset.frame)
-      const recuadro = estado.veredicto.recuadro_patente[boton.dataset.foto]
-      boton.disabled = true
-      try {
-        const r = await recortarPatente(indice, recuadro)
-        mostrarResultado(
-          r.ok
-            ? `Marqué la patente en ${boton.dataset.foto} (frame ${indice}) `
-              + `por ${r.via}. Revisá el recuadro antes de seguir.`
-            : `No pude marcar la patente: ${r.motivo}`
-        )
-      } finally {
-        const vivo = document.querySelector(
-          `.triage-recorte[data-foto="${boton.dataset.foto}"]`
-        )
-        if (vivo) vivo.disabled = false
-      }
-    })
-  }
-
   const completar = caja.querySelector("#triage-completar")
   if (completar) {
     completar.addEventListener("click", async () => {
@@ -509,6 +468,44 @@ function pintar() {
         }
       }
     })
+  }
+}
+
+/**
+ * Completa el formulario apenas hay veredicto, sin esperar un clic.
+ *
+ * Esto CAMBIA una garantía que el diseño tenía a propósito: que nada se
+ * escribiera sin que el operador lo pidiera, para que el formulario ya cargado no
+ * le anclara el criterio antes de mirar las fotos. Se cambió a pedido suyo, con
+ * el objetivo de que el caso quede listo sin intervención. Lo que NO cambia es
+ * quién decide: aprobar, anular o saltear lo sigue haciendo una persona, y el
+ * formulario lleno no aprueba nada por sí solo.
+ *
+ * Un caso CIEGO no se toca. Ahí el motor no muestra ni escribe nada, porque es la
+ * única medición de si acierta que no está contaminada por haberle mostrado antes
+ * su opinión. Llenarle el formulario sería contaminarla igual.
+ */
+async function completarSolo() {
+  if (!estado || estado.ciego || !estado.veredicto || completando) return
+  const formulario = estado.veredicto.formulario || {}
+  if (formulario.foto1 === null || formulario.foto1 === undefined) return
+
+  completando = true
+  pintar()
+  try {
+    const { escritos, faltantes } = await completarFormulario(formulario)
+    mostrarResultado(
+      faltantes.length
+        ? `Completé ${escritos.join(", ")}. NO pude: ${faltantes.join(", ")}.`
+        : `Completé ${escritos.join(", ")}.`
+    )
+  } catch (e) {
+    mostrarResultado(
+      `No pude completar el formulario (${e.message}). Cargalo a mano.`
+    )
+  } finally {
+    completando = false
+    pintar()
   }
 }
 
@@ -590,7 +587,6 @@ if (typeof module !== "undefined" && module.exports) {
     textoPatente,
     destinoDecision,
     htmlBotonCompletar,
-    htmlBotonesRecorte,
     arranque,
     vigia,
     SELECTOR_DESENLACES,

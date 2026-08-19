@@ -244,12 +244,3 @@ body:has(#triage-asistente.triage-abierto) {
   color: #fbbf24;
   font-weight: 700;
 }
-
-/* Los botones de recorte de patente son secundarios: el que manda es el de
-   completar el formulario. Se distinguen sin competir con el. */
-#triage-asistente button.triage-recorte {
-  background: transparent;
-  border: 1px solid currentColor;
-  opacity: 0.85;
-  font-size: 0.9em;
-}
