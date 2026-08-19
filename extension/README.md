@@ -7,18 +7,35 @@ completa el formulario del portal.
 **Vos seguís decidiendo.** El veredicto no se muestra hasta que abrís el panel, y
 aprobar, anular o saltear lo hacés vos.
 
-## Qué hace solo, y qué te deja a vos
+## Hace todo solo
 
 Apenas la ráfaga termina de cargar, el asistente analiza, completa los seis campos
-y recorta la patente. Después:
+y recorta la patente. Después decide:
 
-- **INFRACCIÓN** → se detiene. Aprobar o anular lo hacés vos. Es la única garantía
-  que queda en pie ahora que el resto del recorrido es automático, y por eso no se
-  toca.
-- **REVISIÓN** o **NO INFRACCIÓN** → aprieta **Siguiente** solo. Eso no rechaza:
+- **INFRACCIÓN** → aprieta **Aprobar y Generar otra**. Emite el acta.
+- **REVISIÓN** o **NO INFRACCIÓN** → aprieta **Siguiente**, que no rechaza:
   devuelve el caso a la cola, así que un caso mal salteado vuelve a aparecer.
 
 Sólo intervenís cuando aparece una cámara nueva y hay que marcarle la línea.
+
+Lo único que el asistente exige para aprobar es que el acta esté **completa**: los
+seis campos escritos y la patente recortada. No es una salvaguarda de criterio
+—ese ya está delegado— sino de correctitud: aprobar con un campo vacío emite un
+acta rota, y el portal revienta al enviar sin recorte.
+
+### Lo que esto significa
+
+**El sistema emite multas sin que nadie las mire.** Un falso positivo ya no cuesta
+trabajo de más: cuesta un acta contra alguien que no cruzó en rojo, o —si la
+patente salió mal— contra alguien que no estaba ahí.
+
+Se decidió así a sabiendas, con el dato de que sobre los casos medidos el motor
+acertó las 3 infracciones de 3. Es una muestra chica.
+
+En `/metricas`, `aprobados_bot` es la cifra que dice cuánta exposición hay: cada
+una es un acta que salió del motor y de nadie más. Las decisiones del bot se
+guardan aparte de las humanas — si se contaran juntas, la tasa de coincidencia
+daría perfecta para siempre, porque el motor estaría comparándose consigo mismo.
 
 ### Lo que se perdió al automatizar esto
 
@@ -42,9 +59,15 @@ Cada caso analizado deja en `datos/casos/<evento>/`:
 - `patente_NN.jpg`, el recorte de la chapa.
 - `rafaga.jpg`, una hoja de contacto con todos los frames numerados.
 
-Se archiva **todo caso**, también los que descarta. Son justamente esos los que
-después no se pueden revisar: la ráfaga vive en URLs con token que vencen en
-horas.
+Se archiva **todo caso**, también los que descarta y los que ni se pudieron bajar.
+Son justamente esos los que después no se pueden revisar: la ráfaga vive en URLs
+con token que vencen en horas.
+
+Los cuatro frames en resolución completa se guardan **sólo en las infracciones**: a
+800 casos por día, guardarlos siempre son 3,4 GB diarios contra 1,6. Para juzgar un
+descarte alcanza la hoja de contacto.
+
+Los casos de más de **30 días se borran** al arrancar el servicio.
 
 ## Cámaras nuevas: se calibran solas, cuando aparecen
 

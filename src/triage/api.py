@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from triage.archivo import guardar_caso
+from triage.archivo import guardar_caso, limpiar_viejos
 from triage.camaras import (
     CamaraNoCalibrada,
     ConfigCamara,
@@ -73,6 +73,12 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Una pasada al arrancar, no por caso: borrar es una recorrida del directorio
+    # entero y no tiene por que costarle tiempo a un analisis.
+    borrados = limpiar_viejos(Path(directorio_datos) / "casos")
+    if borrados:
+        log.info("archivo: %s casos de mas de 30 dias borrados", borrados)
 
     repo = RepositorioCamaras(Path(directorio_datos) / "camaras.json")
     registro = Registro(Path(directorio_datos) / "registro.db")

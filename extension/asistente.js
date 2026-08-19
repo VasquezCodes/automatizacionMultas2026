@@ -494,6 +494,7 @@ async function completarSolo() {
   pintar()
   try {
     const { escritos, faltantes } = await completarFormulario(formulario)
+    if (estado) estado = { ...estado, camposCompletos: faltantes.length === 0 }
     mostrarResultado(
       faltantes.length
         ? `Completé ${escritos.join(", ")}. NO pude: ${faltantes.join(", ")}.`
@@ -508,10 +509,17 @@ async function completarSolo() {
     pintar()
   }
   await recortarSolo()
+  // El acta esta completa cuando se escribieron los seis campos Y se recorto la
+  // patente. Las dos cosas hacen falta: el portal revienta al enviar sin recorte,
+  // y un campo vacio emite un acta rota.
+  if (estado) {
+    estado = { ...estado, actaCompleta: !!estado.camposCompletos && !!estado.recorteHecho }
+  }
   pintar()
-  // Lo ultimo: saltear navega, asi que todo lo que haya que hacer sobre este caso
+
+  // Lo ultimo, porque los dos navegan: todo lo que haya que hacer sobre este caso
   // tiene que estar hecho antes.
-  await saltearSolo()
+  if (!(await aprobarSolo())) await saltearSolo()
 }
 
 /**
@@ -539,6 +547,7 @@ async function recortarSolo() {
 
   try {
     const r = await recortarPatente(donde.frame, donde.caja)
+    if (estado) estado = { ...estado, recorteHecho: r.ok }
     sumarAlResultado(
       r.ok
         ? `Recorté la patente en el frame ${donde.frame}.`
@@ -553,6 +562,47 @@ async function recortarSolo() {
 function sumarAlResultado(texto) {
   const previo = (estado && estado.llenado) || ""
   mostrarResultado(previo ? `${previo} ${texto}` : texto)
+}
+
+/** Si el desenlace que esta ocurriendo lo disparo el asistente y no una persona. */
+let decidiendoSolo = false
+
+/** Aprieta un botón del portal marcando que el desenlace lo decidió el asistente. */
+function apretarSolo(boton) {
+  decidiendoSolo = true
+  try {
+    boton.click()
+  } finally {
+    decidiendoSolo = false
+  }
+}
+
+/**
+ * Aprueba el acta cuando el motor la llamó infracción.
+ *
+ * ESTO EMITE UNA MULTA SIN QUE NADIE LA MIRE. Va acá escrito porque es la
+ * consecuencia de esta función y no debería descubrirse leyendo el diff: un falso
+ * positivo ya no cuesta trabajo de más, cuesta un acta contra alguien que no
+ * cruzó en rojo, o —si la patente salió mal— contra alguien que no estaba ahí.
+ * Se hace por decisión explícita del dueño del sistema, con el dato a la vista de
+ * que sobre los casos medidos el motor acertó 3 de 3 las infracciones.
+ *
+ * Lo único que se exige es que el acta esté COMPLETA: los seis campos escritos y
+ * la patente recortada. Eso no es una salvaguarda de criterio —el criterio ya se
+ * delegó— sino de correctitud: aprobar con un campo vacío emite un acta rota, y
+ * el portal además revienta al enviar sin recorte.
+ */
+async function aprobarSolo() {
+  if (!estado || estado.ciego || !estado.veredicto) return false
+  if (estado.veredicto.decision !== "INFRACCION") return false
+  if (!estado.actaCompleta) return false
+
+  const boton =
+    document.querySelector("#aprobar_next_Btn") ||
+    document.querySelector("#aprobarBtn")
+  if (!boton) return false
+  apretarSolo(boton)
+  return true
 }
 
 /**
@@ -576,12 +626,7 @@ async function saltearSolo() {
   const boton = document.querySelector("#siguienteBtn")
   if (!boton) return
 
-  salteandoSolo = true
-  try {
-    boton.click()
-  } finally {
-    salteandoSolo = false
-  }
+  apretarSolo(boton)
 }
 
 /**
@@ -595,9 +640,6 @@ async function saltearSolo() {
 // Las decisiones que el asistente saltea solo. INFRACCION no esta: esa la aprueba
 // una persona, que es la garantia que sostiene todo lo demas.
 const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
-
-/** Si el salteo que esta ocurriendo lo disparo el asistente y no una persona. */
-let salteandoSolo = false
 
 const DESENLACES = {
   aprobarBtn: "APROBADO",
@@ -650,7 +692,7 @@ function enviarDecision(fila_id, desenlace) {
 }
 
 function registrarDesenlace(desenlace) {
-  if (salteandoSolo && desenlace === "SALTEADO") desenlace = "SALTEADO_BOT"
+  if (decidiendoSolo) desenlace = `${desenlace}_BOT`
   const destino = destinoDecision(estado, desenlace, esperandoFilaId)
   desenlacePendiente = destino.pendiente
   if (!destino.fila_id) return

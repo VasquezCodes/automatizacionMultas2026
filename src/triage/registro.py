@@ -26,6 +26,12 @@ SALTEADO = "SALTEADO"
 # lee como criterio humano.
 SALTEADO_BOT = "SALTEADO_BOT"
 
+# La aprobacion que hace el asistente solo. Se guarda distinta de la humana por el
+# mismo motivo que el salteo, y por uno mas grave: si se contaran juntas, la tasa
+# de coincidencia daria perfecta para siempre -el motor estaria comparandose
+# consigo mismo- y esa cifra es la que se lee para decidir si el sistema anda.
+APROBADO_BOT = "APROBADO_BOT"
+
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS eventos (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -213,8 +219,8 @@ class Registro:
             filas = con.execute(
                 "SELECT decision, decision_humana FROM eventos "
                 "WHERE ciego = 1 AND decision_humana IS NOT NULL "
-                "AND decision_humana NOT IN (?, ?)",
-                (SALTEADO, SALTEADO_BOT),
+                "AND decision_humana NOT IN (?, ?, ?)",
+                (SALTEADO, SALTEADO_BOT, APROBADO_BOT),
             ).fetchall()
             total = con.execute("SELECT COUNT(*) AS n FROM eventos").fetchone()["n"]
             abstenciones = con.execute(
@@ -227,6 +233,10 @@ class Registro:
             salteados_bot = con.execute(
                 "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
                 (SALTEADO_BOT,),
+            ).fetchone()["n"]
+            aprobados_bot = con.execute(
+                "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
+                (APROBADO_BOT,),
             ).fetchone()["n"]
 
         coincidencias = sum(
@@ -247,5 +257,9 @@ class Registro:
             # del caso, solo que el motor no lo llamo infraccion. Es tambien la
             # cifra que mide cuanto trabajo se esta salteando sin que nadie mire.
             "salteados_bot": salteados_bot,
+            # Multas emitidas sin que nadie las mirara. Es la cifra que dice
+            # cuanta exposicion tiene el sistema: cada una es un acta contra una
+            # persona real que salio del motor y de nadie mas.
+            "aprobados_bot": aprobados_bot,
             "tasa_abstencion": abstenciones / total if total else 0.0,
         }

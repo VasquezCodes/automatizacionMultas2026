@@ -180,3 +180,26 @@ def test_el_salteo_del_bot_se_cuenta_aparte_del_humano(tmp_path):
     assert m["salteados_bot"] == 1
     # Ninguno de los dos entra en la comparacion: en los dos casos nadie decidio.
     assert m["ciegos"] == 0
+
+
+def test_la_aprobacion_del_bot_no_cuenta_como_coincidencia(tmp_path):
+    """Si contara, la tasa daria perfecta para siempre.
+
+    El motor estaria comparandose consigo mismo, y esa cifra es justo la que se
+    lee para decidir si el sistema anda. Ademas se cuenta aparte porque dice
+    cuanta exposicion tiene: cada aprobacion del bot es un acta contra una persona
+    real que salio del motor y de nadie mas.
+    """
+    from triage.registro import APROBADO_BOT, Registro
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    fila = r.registrar_veredicto(
+        "evt-bot", Veredicto(decision=Decision.INFRACCION, motivo="x"), True)
+    r.registrar_decision(fila, APROBADO_BOT)
+
+    m = r.metricas()
+    assert m["aprobados_bot"] == 1
+    assert m["ciegos"] == 0, "no entra en la comparacion"
+    assert m["coincidencias"] == 0

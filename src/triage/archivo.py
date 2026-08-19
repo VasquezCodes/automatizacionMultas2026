@@ -29,6 +29,8 @@ diarios contra 1.6, y en un descarte no agregan nada que la hoja no muestre.
 
 import json
 import re
+import shutil
+import time
 from pathlib import Path
 
 import cv2
@@ -130,3 +132,34 @@ def guardar_caso(
         cv2.imwrite(str(carpeta / "rafaga.jpg"), hoja,
                     [cv2.IMWRITE_JPEG_QUALITY, 80])
     return carpeta
+
+
+# Cuánto se conserva un caso archivado. Un mes: es lo que se acordó como ventana
+# para poder mirar hacia atrás, y a 1.6 GB por día son unos 48 GB en disco.
+DIAS_QUE_SE_CONSERVAN = 30
+
+
+def limpiar_viejos(directorio: Path, dias: int = DIAS_QUE_SE_CONSERVAN) -> int:
+    """Borra los casos archivados de hace más de `dias`. Devuelve cuántos borró.
+
+    Se corre al arrancar el servicio y no por caso: es una pasada sobre el
+    directorio entero y no tiene por qué costarle tiempo a un análisis.
+
+    Un fallo al borrar no se propaga. Quedarse sin lugar es un problema; no poder
+    dejar un veredicto por no haber podido borrar una carpeta vieja es peor.
+    """
+    raiz = Path(directorio)
+    if not raiz.exists():
+        return 0
+    limite = time.time() - dias * 86400
+    borrados = 0
+    for carpeta in raiz.iterdir():
+        if not carpeta.is_dir():
+            continue
+        try:
+            if carpeta.stat().st_mtime < limite:
+                shutil.rmtree(carpeta, ignore_errors=True)
+                borrados += 1
+        except OSError:
+            continue
+    return borrados

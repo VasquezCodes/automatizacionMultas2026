@@ -81,3 +81,23 @@ def test_un_caso_descartado_no_guarda_los_frames_en_resolucion_completa(tmp_path
     assert not list(carpeta.glob("foto1_*.jpg"))
     assert (carpeta / "rafaga.jpg").exists()
     assert (carpeta / "veredicto.json").exists()
+
+
+def test_los_casos_viejos_se_borran(tmp_path):
+    """A 1.6 GB por dia, sin limpieza el disco se llena en semanas."""
+    import os
+    import time
+
+    from triage.archivo import limpiar_viejos
+
+    viejo = tmp_path / "caso-viejo"
+    nuevo = tmp_path / "caso-nuevo"
+    for c in (viejo, nuevo):
+        c.mkdir()
+        (c / "veredicto.json").write_text("{}", encoding="utf-8")
+    hace_40_dias = time.time() - 40 * 86400
+    os.utime(viejo, (hace_40_dias, hace_40_dias))
+
+    assert limpiar_viejos(tmp_path, dias=30) == 1
+    assert not viejo.exists()
+    assert nuevo.exists()
