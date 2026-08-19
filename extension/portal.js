@@ -83,12 +83,16 @@ function observarRepoblado(select, alCambiar) {
 /**
  * Espera a que el portal repueble el desplegable de frames tras fijar la cámara.
  *
- * Devuelve `{ recargo, motivo }`: si la recarga OCURRIÓ, no si hay opciones.
- * Mirar sólo las opciones daba un falso positivo en los dos casos que más
- * pasan —el portal que ya trae los desplegables poblados, y el segundo clic del
- * botón, donde siguen ahí las opciones del llenado anterior—: volvía al
- * instante, se escribían los cuatro frames y la recarga asíncrona los borraba
- * después, con el panel informando que los había escrito.
+ * Devuelve `{ recargo }`: si la recarga OCURRIÓ, no si hay opciones. Mirar sólo
+ * las opciones da un falso positivo cuando siguen ahí las del llenado anterior.
+ *
+ * El dato es informativo y NO decide si se escribe. Se probó a la inversa —no
+ * escribir hasta ver la recarga— y en una cámara real del portal la recarga no
+ * ocurre nunca: los desplegables ya vienen poblados, así que los cuatro frames
+ * quedaban sin escribir y el panel reportaba "el portal no repobló los frames de
+ * esta cámara" en los cuatro. La herramienta se volvía inútil justo en lo que más
+ * sirve. Lo que sí protege de escribir sobre opciones condenadas es releer los
+ * campos después, en `sobrevivieron`.
  *
  * `observar` y `demorar` se inyectan para poder probar esto sin un navegador.
  */
@@ -118,10 +122,7 @@ function esperarOpciones({
         return terminar({ recargo: true, motivo: null })
       }
       if (quedan <= 0) {
-        return terminar({
-          recargo: false,
-          motivo: "el portal no repobló los frames de esta cámara"
-        })
+        return terminar({ recargo: false, motivo: null })
       }
       demorar(() => mirar(quedan - 1), espera)
     }
@@ -141,14 +142,11 @@ async function completarFormulario(formulario) {
 
   const camara = document.querySelector(CAMPOS.camara)
   const resultadoCamara = decidirCamara(formulario.camara, !!camara)
-  // `null` mientras no se haya tocado la cámara: sin cambio de cámara no hay
-  // recarga pendiente que pueda borrar los frames, así que se escriben como
-  // siempre. Cuando sí se tocó, los frames dependen de que la recarga haya
-  // ocurrido de verdad.
-  let recarga = null
   if (resultadoCamara.escrito) {
     asignar(camara, formulario.camara)
-    recarga = await esperarOpciones()
+    // Se le da tiempo al portal por si repuebla, pero no se espera de brazos
+    // cruzados a que ocurra: hay cámaras donde no ocurre nunca.
+    await esperarOpciones()
     escritos.push(resultadoCamara.escrito)
   } else {
     faltantes.push(resultadoCamara.faltante)
@@ -163,13 +161,8 @@ async function completarFormulario(formulario) {
     faltantes.push(resultadoDominio.faltante)
   }
 
+  const puestos = []
   for (const campo of ["foto1", "foto2", "fotoVideoDesde", "fotoVideoHasta"]) {
-    // Escribir sobre opciones que el portal está por reemplazar deja el
-    // formulario vacío y el panel diciendo que lo completó. Va a faltantes.
-    if (recarga && !recarga.recargo) {
-      faltantes.push(`${campo} (${recarga.motivo})`)
-      continue
-    }
     const indice = formulario[campo]
     const select = document.querySelector(CAMPOS[campo])
     if (indice === null || indice === undefined || !select) {
@@ -184,9 +177,37 @@ async function completarFormulario(formulario) {
       continue
     }
     asignar(select, opcion.value)
-    escritos.push(`${campo}=${indice}`)
+    puestos.push({ campo, indice, valor: opcion.value })
+  }
+
+  // Recién ahora se dice qué quedó escrito, releyendo los campos. Es la única
+  // comprobación que no depende de suponer cómo se comporta el portal: si una
+  // recarga tardía los vació, el valor ya no está y el operador se entera.
+  for (const { campo, indice, valor } of await sobrevivieron(puestos)) {
+    if (valor === null) {
+      faltantes.push(`${campo} (el portal lo borró después de escribirlo)`)
+    } else {
+      escritos.push(`${campo}=${indice}`)
+    }
   }
   return { escritos, faltantes }
+}
+
+/**
+ * Relee los campos recién escritos y dice cuáles siguen puestos.
+ *
+ * Se espera un instante primero: la recarga que borra los frames es asíncrona y
+ * llega justo después de fijar la cámara, así que preguntar en el acto la vería
+ * intacta. `demorar` se inyecta para poder probarlo sin navegador.
+ */
+async function sobrevivieron(puestos, { espera = 600, demorar = setTimeout } = {}) {
+  if (!puestos.length) return []
+  await new Promise((listo) => demorar(listo, espera))
+  return puestos.map(({ campo, indice, valor }) => {
+    const select = document.querySelector(CAMPOS[campo])
+    const sigue = select && select.value === valor
+    return { campo, indice, valor: sigue ? valor : null }
+  })
 }
 
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
@@ -197,6 +218,7 @@ if (typeof module !== "undefined" && module.exports) {
     decidirCamara,
     decidirDominio,
     esperarOpciones,
+    sobrevivieron,
     completarFormulario
   }
 }

@@ -38,6 +38,41 @@ from triage.patente_local import SCORE_OBJETIVO, resolver, tiene_ambiguos
 # un frame movido, con un reflejo o con la chapa sucia no decida el caso solo.
 INTENTOS = 5
 
+# Ancho minimo, en pixeles, del recorte que se manda a leer.
+#
+# PlateRecognizer corre SU PROPIO detector sobre lo que recibe: no se le manda un
+# numero para reconocer, se le manda una imagen donde tiene que encontrar la chapa
+# primero. Con una chapa de 60x22 px -lo normal cuando el vehiculo esta a media
+# cuadra- no encuentra nada y devuelve vacio.
+#
+# Visto en el panel de PlateRecognizer, sobre la misma patente en una sola rafaga:
+# un recorte chico y borroso dio `HIV70` con 79.2% -mal leida, y encima sin
+# formato argentino valido-, y uno grande y nitido dio `AC652CU` con 100%.
+#
+# Ampliar no agrega informacion, pero le da al detector de ellos un objeto del
+# tamano que espera. Es la misma tecnica que ya usa el lector del overlay con su
+# ESCALA, y por el mismo motivo.
+ANCHO_MINIMO_ENVIADO = 320
+
+# Tope de ampliacion. Mas alla de esto no queda una chapa mas legible: queda un
+# borron grande, y ademas sube el peso de cada llamada a la API.
+AMPLIACION_MAXIMA = 8.0
+
+
+def ampliar(trozo):
+    """Agranda el recorte de la chapa hasta un tamano que el lector remoto detecte.
+
+    Devuelve el mismo recorte si ya es bastante grande. La interpolacion es cubica,
+    igual que en el lector del overlay: sobre texto, la vecina mas cercana deja
+    escalones que el reconocedor lee como trazos.
+    """
+    alto, ancho = trozo.shape[:2]
+    if ancho <= 0 or alto <= 0 or ancho >= ANCHO_MINIMO_ENVIADO:
+        return trozo
+    escala = min(ANCHO_MINIMO_ENVIADO / ancho, AMPLIACION_MAXIMA)
+    return cv2.resize(trozo, None, fx=escala, fy=escala,
+                      interpolation=cv2.INTER_CUBIC)
+
 
 @dataclass(frozen=True)
 class Dominio:
@@ -147,7 +182,7 @@ def leer_dominio(
 
     intentadas: list[tuple[int, ResultadoPatente]] = []
     for frame, trozo in trozos[:INTENTOS]:
-        ok, buf = cv2.imencode(".jpg", trozo)
+        ok, buf = cv2.imencode(".jpg", ampliar(trozo))
         if not ok:
             continue
         lectura = leer_patente(buf.tobytes(), api_key=api_key, client=client)

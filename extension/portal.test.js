@@ -77,9 +77,8 @@ function selectFalso(cantidad) {
 
 test("esperarOpciones: opciones viejas en pantalla no son una recarga", async () => {
   // El portal ya trae los desplegables poblados, o es el segundo clic del boton
-  // y siguen las opciones del primer llenado. Mirar solo la cantidad de opciones
-  // devolvia "listo" al instante, se escribian los cuatro frames y la recarga
-  // asincrona los borraba despues, con el panel diciendo que los habia escrito.
+  // y siguen las opciones del primer llenado: la cantidad de opciones no
+  // distingue "repoblo" de "estaban desde antes".
   const select = selectFalso(9)
   const resultado = await esperarOpciones({
     select,
@@ -88,7 +87,22 @@ test("esperarOpciones: opciones viejas en pantalla no son una recarga", async ()
     demorar: (fn) => fn()
   })
   assert.strictEqual(resultado.recargo, false)
-  assert.ok(resultado.motivo, "tiene que decir por que")
+})
+
+test("no ver la recarga NO impide escribir los frames", async () => {
+  // Se probo lo contrario -no escribir hasta ver la recarga- y en una camara
+  // real del portal la recarga no ocurre nunca: los desplegables ya vienen
+  // poblados. Los cuatro frames quedaban sin escribir y el panel reportaba "el
+  // portal no repoblo los frames de esta camara" en los cuatro, o sea que la
+  // herramienta se volvia inutil justo en lo que mas sirve.
+  const resultado = await esperarOpciones({
+    select: selectFalso(9),
+    intentos: 2,
+    observar: () => () => {},
+    demorar: (fn) => fn()
+  })
+  assert.strictEqual(resultado.motivo, null,
+    "sin recarga no hay motivo de falla: no es una falla")
 })
 
 test("esperarOpciones: informa la recarga cuando el portal repuebla de verdad", async () => {

@@ -95,3 +95,42 @@ def test_la_basura_sin_formato_argentino_no_desmiente_a_una_lectura_buena():
     ])
     assert d.confiable is True
     assert d.texto == "ADD123"
+
+
+# --- Tamano del recorte que se manda a leer ---------------------------------
+
+
+def test_un_recorte_chico_se_amplia():
+    """Una chapa de 60x22 es lo normal con el vehiculo a media cuadra.
+
+    A ese tamano el detector de PlateRecognizer no encuentra nada y devuelve
+    vacio: no se le manda un numero para reconocer, se le manda una imagen donde
+    tiene que ubicar la chapa primero.
+    """
+    import numpy as np
+
+    from triage.lector_dominio import ANCHO_MINIMO_ENVIADO, ampliar
+
+    chico = np.zeros((22, 60, 3), np.uint8)
+    grande = ampliar(chico)
+    assert grande.shape[1] >= ANCHO_MINIMO_ENVIADO
+    assert grande.shape[0] > chico.shape[0], "se amplia en los dos ejes"
+
+
+def test_un_recorte_que_ya_es_grande_no_se_toca():
+    import numpy as np
+
+    from triage.lector_dominio import ampliar
+
+    grande = np.zeros((120, 400, 3), np.uint8)
+    assert ampliar(grande) is grande
+
+
+def test_la_ampliacion_tiene_tope():
+    """Mas alla del tope no queda una chapa mas legible: queda un borron grande."""
+    import numpy as np
+
+    from triage.lector_dominio import AMPLIACION_MAXIMA, ampliar
+
+    diminuto = np.zeros((4, 10, 3), np.uint8)
+    assert ampliar(diminuto).shape[1] <= 10 * AMPLIACION_MAXIMA
