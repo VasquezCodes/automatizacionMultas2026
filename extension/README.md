@@ -7,27 +7,44 @@ completa el formulario del portal.
 **Vos seguís decidiendo.** El veredicto no se muestra hasta que abrís el panel, y
 aprobar, anular o saltear lo hacés vos.
 
-## Casos ciegos
+## Qué hace solo, y qué te deja a vos
 
-Uno de cada diez casos sale **ciego**: el motor lo analiza y lo registra, pero no
-te muestra nada y lo trabajás a mano. Es a propósito. Es la única medición de si
-el motor acierta que no está contaminada por haberte mostrado antes su opinión, y
-es lo que va a decidir si algún día se le puede confiar el balde de descarte.
+Apenas la ráfaga termina de cargar, el asistente analiza, completa los seis campos
+y recorta la patente. Después:
 
-## Dos paneles: uno automático, otro a pedido
+- **INFRACCIÓN** → se detiene. Aprobar o anular lo hacés vos. Es la única garantía
+  que queda en pie ahora que el resto del recorrido es automático, y por eso no se
+  toca.
+- **REVISIÓN** o **NO INFRACCIÓN** → aprieta **Siguiente** solo. Eso no rechaza:
+  devuelve el caso a la cola, así que un caso mal salteado vuelve a aparecer.
 
-La extensión corre dos herramientas:
+Sólo intervenís cuando aparece una cámara nueva y hay que marcarle la línea.
 
-- **Escalón 1 (contenido.js)**: Lee el TIR del overlay, por frame, **a pedido**. Cuando
-  apretás el botón "Leer ráfaga" muestra una tira de datos sin decidir nada. Es lo
-  que describe la tabla de "Qué significa cada cosa".
-- **Escalón 2 (asistente.js)**: Detecta el vehículo, encuentra dónde cruza, lee la
-  patente y emite un veredicto. **Arranca automático** apenas la ráfaga termina de
-  cargar y muestra el resultado en un panel plegado. Es lo que describe la introducción.
+### Lo que se perdió al automatizar esto
 
-Ambos paneles conviven en la misma pantalla. Mientras mirás las fotos, el asistente
-trabaja en segundo plano; cuando abrís el panel ves si se anima a decidir. El botón
-de TIR está disponible si necesitás más contexto.
+El muestreo ciego —1 de cada 10 casos que el motor analizaba sin mostrarte nada—
+está **apagado**. Era la única medición del acierto del motor no contaminada por
+haberte mostrado antes su opinión.
+
+Con el salteo automático encima, hoy **no hay ningún mecanismo que pueda revelar
+un falso negativo**: una infracción real que el motor descarte se va sin que nadie
+se entere. Lo que queda es el archivo de casos, y es una red pasiva: sólo sirve si
+alguien la mira.
+
+Se vuelve a encender con `TRIAGE_CIEGO_CADA=10` antes de levantar el servicio.
+
+## Todo queda archivado
+
+Cada caso analizado deja en `datos/casos/<evento>/`:
+
+- `veredicto.json` con la decisión, el motivo, los TIR y lo que escribió.
+- Los cuatro frames del acta, con los bytes originales.
+- `patente_NN.jpg`, el recorte de la chapa.
+- `rafaga.jpg`, una hoja de contacto con todos los frames numerados.
+
+Se archiva **todo caso**, también los que descarta. Son justamente esos los que
+después no se pueden revisar: la ráfaga vive en URLs con token que vencen en
+horas.
 
 ## Cámaras nuevas: se calibran solas, cuando aparecen
 

@@ -1,0 +1,64 @@
+"""Que queda guardado de un caso, y por que.
+
+El registro guarda el veredicto y la decision del operador pero no las imagenes.
+La rafaga vive en URLs con token que vencen en horas, asi que un caso dudoso que
+aparece un mes despues no se puede revisar si no se guardo en el momento.
+
+Importa sobre todo para lo que NO se mira: cuando el motor descarta un caso no
+queda ningun rastro visual de que habia ahi, y los errores caros de este sistema
+son de ese lado.
+"""
+
+import json
+
+import numpy as np
+
+from triage.archivo import guardar_caso, hoja_de_contacto, nombre_seguro
+from triage.veredicto import Formulario, Veredicto
+from triage.dominio import Decision
+
+
+def test_el_evento_id_es_una_ruta_y_no_sirve_de_nombre_de_carpeta():
+    """`FOTOS/fv/3/191/W15..._025B.jpg` tiene barras: crearia subcarpetas."""
+    nombre = nombre_seguro("FOTOS/florencio_varela/3/191/W15_025B.jpg")
+    assert "/" not in nombre and "\\" not in nombre
+    assert nombre.endswith("W15_025B.jpg".replace(".", "."))
+
+
+def test_la_hoja_de_contacto_entra_toda_en_una_imagen():
+    imagenes = {i: np.zeros((100, 200, 3), np.uint8) for i in range(7)}
+    hoja = hoja_de_contacto(imagenes)
+    assert hoja is not None
+    # Cada frame se lleva a 320 de ancho -160 de alto, con este aspecto- y van de
+    # a cinco por fila. Siete frames son dos filas: la ultima se completa en negro
+    # para que la grilla no quede dentada.
+    assert hoja.shape[:2] == (160 * 2, 320 * 5)
+
+
+def test_se_guarda_el_veredicto_y_los_frames_del_acta(tmp_path):
+    imagenes = {i: np.zeros((100, 200, 3), np.uint8) for i in range(4)}
+    crudos = {i: b"\xff\xd8\xff-jpeg-" + bytes([i]) for i in range(4)}
+    v = Veredicto(
+        decision=Decision.INFRACCION,
+        motivo="cruzó con el rojo iniciado",
+        formulario=Formulario(foto1=1, foto2=3, fotoVideoDesde=0,
+                              fotoVideoHasta=3, camara="A"),
+    )
+    carpeta = guardar_caso(tmp_path, "FOTOS/x/3/191/W15_025B.jpg", crudos, imagenes, v)
+
+    guardado = json.loads((carpeta / "veredicto.json").read_text(encoding="utf-8"))
+    assert guardado["motivo"] == "cruzó con el rojo iniciado"
+    # Los frames del acta van con los bytes ORIGINALES: recomprimir un JPEG le mete
+    # artefactos justo donde despues se discute si la patente decia B u 8.
+    assert (carpeta / "foto1_01.jpg").read_bytes() == crudos[1]
+    assert (carpeta / "rafaga.jpg").exists(), "la hoja de contacto es lo que se mira"
+
+
+def test_un_caso_descartado_tambien_se_guarda(tmp_path):
+    """Es el que mas importa: nadie lo mira, y si estaba mal nadie se entera."""
+    imagenes = {i: np.zeros((60, 120, 3), np.uint8) for i in range(3)}
+    v = Veredicto(decision=Decision.NO_INFRACCION, motivo="cruzó en amarillo")
+    carpeta = guardar_caso(tmp_path, "evento-sin-evidencia", {}, imagenes, v)
+    assert (carpeta / "rafaga.jpg").exists()
+    assert json.loads((carpeta / "veredicto.json").read_text(encoding="utf-8"))[
+        "decision"] == "NO_INFRACCION"

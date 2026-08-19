@@ -19,6 +19,13 @@ VERSION_CODIGO = "0.1.0"
 # la comparacion contra el motor.
 SALTEADO = "SALTEADO"
 
+# El salteo que hace el asistente solo, sin que nadie mire el caso. Se guarda
+# distinto del salteo de una persona a proposito: un salteo humano dice algo -que
+# el caso no era obvio tampoco para ella- y este no dice nada del caso, solo dice
+# que el motor no lo llamo infraccion. Contarlos juntos inflaria una cifra que se
+# lee como criterio humano.
+SALTEADO_BOT = "SALTEADO_BOT"
+
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS eventos (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -206,8 +213,8 @@ class Registro:
             filas = con.execute(
                 "SELECT decision, decision_humana FROM eventos "
                 "WHERE ciego = 1 AND decision_humana IS NOT NULL "
-                "AND decision_humana != ?",
-                (SALTEADO,),
+                "AND decision_humana NOT IN (?, ?)",
+                (SALTEADO, SALTEADO_BOT),
             ).fetchall()
             total = con.execute("SELECT COUNT(*) AS n FROM eventos").fetchone()["n"]
             abstenciones = con.execute(
@@ -216,6 +223,10 @@ class Registro:
             salteados = con.execute(
                 "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
                 (SALTEADO,),
+            ).fetchone()["n"]
+            salteados_bot = con.execute(
+                "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
+                (SALTEADO_BOT,),
             ).fetchone()["n"]
 
         coincidencias = sum(
@@ -232,5 +243,9 @@ class Registro:
             "coincidencias": coincidencias,
             "falsos_negativos": falsos_negativos,
             "salteados": salteados,
+            # Aparte de los humanos a proposito: un salteo del bot no dice nada
+            # del caso, solo que el motor no lo llamo infraccion. Es tambien la
+            # cifra que mide cuanto trabajo se esta salteando sin que nadie mire.
+            "salteados_bot": salteados_bot,
             "tasa_abstencion": abstenciones / total if total else 0.0,
         }

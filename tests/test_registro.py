@@ -155,3 +155,28 @@ def test_un_registro_viejo_con_duplicados_se_colapsa_al_abrirlo(tmp_path):
     guardado = r.obtener(fila)
     assert guardado["decision_humana"] == "APROBADO"
     assert r.metricas()["total"] == 2
+
+
+def test_el_salteo_del_bot_se_cuenta_aparte_del_humano(tmp_path):
+    """Son cosas distintas y juntarlas infla una cifra que se lee como criterio.
+
+    Un salteo humano dice algo del caso: que no era obvio tampoco para la persona.
+    Uno del bot no dice nada del caso, solo que el motor no lo llamo infraccion.
+    """
+    from triage.registro import SALTEADO, SALTEADO_BOT, Registro
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    humano = r.registrar_veredicto(
+        "evt-humano", Veredicto(decision=Decision.REVISION, motivo="x"), True)
+    bot = r.registrar_veredicto(
+        "evt-bot", Veredicto(decision=Decision.NO_INFRACCION, motivo="y"), True)
+    r.registrar_decision(humano, SALTEADO)
+    r.registrar_decision(bot, SALTEADO_BOT)
+
+    m = r.metricas()
+    assert m["salteados"] == 1
+    assert m["salteados_bot"] == 1
+    # Ninguno de los dos entra en la comparacion: en los dos casos nadie decidio.
+    assert m["ciegos"] == 0

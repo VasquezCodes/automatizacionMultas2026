@@ -1,6 +1,7 @@
 """Endpoint local. No sabe nada del sitio web: recibe URLs, devuelve veredictos."""
 
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+from triage.archivo import guardar_caso
 from triage.camaras import (
     CamaraNoCalibrada,
     ConfigCamara,
@@ -56,6 +58,10 @@ class PedidoCalibracion(BaseModel):
 
 log = logging.getLogger("triage")
 
+# Cada cuantos casos se saltea uno "ciego" -analizado y registrado, pero sin
+# mostrarle nada al operador-. 0 lo apaga, que es como esta hoy.
+ciego_cada = int(os.environ.get("TRIAGE_CIEGO_CADA", "0"))
+
 
 def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
     app = FastAPI(title="Triage de multas — servicio local")
@@ -97,6 +103,13 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
             urls=pedido.urls,
             repo_camaras=repo,
             api_key=api_key,
+            # Se archiva TODO caso, tambien los que el motor descarta. Son
+            # justamente esos los que despues no se pueden revisar: la rafaga vive
+            # en URLs con token que vencen en horas, asi que si no se guarda
+            # ahora, no queda nada.
+            archivador=lambda crudos, imagenes, v: guardar_caso(
+                directorio_datos / "casos", pedido.evento_id, crudos, imagenes, v
+            ),
         )
         # El log es la unica ventana a por que un caso salio como salio: sin esto,
         # "me da puro revision" no se puede diagnosticar sin reproducir a mano.
@@ -108,7 +121,20 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
             veredicto.decision.value,
             veredicto.motivo,
         )
-        ciego = es_ciego(pedido.evento_id)
+        # El muestreo ciego esta APAGADO por defecto. Se apago a pedido del
+        # operador cuando el asistente paso a saltear solo los casos que no son
+        # infraccion: con las dos cosas juntas el no interviene en ningun caso, y
+        # un caso ciego -que no le muestra nada- solo lo frenaria.
+        #
+        # Lo que se pierde conviene tenerlo escrito. Era la unica medicion del
+        # acierto del motor no contaminada por haberle mostrado antes su opinion,
+        # y con el salteo automatico encima no queda NINGUN mecanismo que pueda
+        # revelar un falso negativo: una infraccion real que el motor descarta se
+        # va sin que nadie se entere. La red que queda es el archivo de casos, que
+        # es pasiva: solo sirve si alguien la mira.
+        #
+        # Se enciende con `TRIAGE_CIEGO_CADA=10` y vuelve a ser 1 de cada 10.
+        ciego = es_ciego(pedido.evento_id, ciego_cada) if ciego_cada else False
         fila_id = registro.registrar_veredicto(pedido.evento_id, veredicto, ciego)
         return {
             "fila_id": fila_id,

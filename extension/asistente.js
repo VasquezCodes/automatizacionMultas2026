@@ -509,6 +509,9 @@ async function completarSolo() {
   }
   await recortarSolo()
   pintar()
+  // Lo ultimo: saltear navega, asi que todo lo que haya que hacer sobre este caso
+  // tiene que estar hecho antes.
+  await saltearSolo()
 }
 
 /**
@@ -553,6 +556,35 @@ function sumarAlResultado(texto) {
 }
 
 /**
+ * Saltea el caso cuando el motor no lo llamó infracción.
+ *
+ * `Siguiente` no rechaza: devuelve el caso a la cola. Por eso saltear es diferir
+ * y no descartar, y por eso esto es aceptable sin que nadie mire: un caso mal
+ * salteado vuelve a aparecer.
+ *
+ * INFRACCIÓN nunca se saltea sola, y tampoco se aprueba sola. Esa la decide una
+ * persona, y es la única garantía que queda en pie ahora que el resto del
+ * recorrido es automático.
+ *
+ * Se registra como salteo DEL BOT y no como salteo humano: son cosas distintas.
+ * Uno dice que el caso no era obvio para una persona; el otro no dice nada del
+ * caso, sólo que el motor no lo llamó infracción.
+ */
+async function saltearSolo() {
+  if (!estado || estado.ciego || !estado.veredicto) return
+  if (!SE_SALTEAN_SOLAS.has(estado.veredicto.decision)) return
+  const boton = document.querySelector("#siguienteBtn")
+  if (!boton) return
+
+  salteandoSolo = true
+  try {
+    boton.click()
+  } finally {
+    salteandoSolo = false
+  }
+}
+
+/**
  * Qué hizo el operador. Es lo que alimenta la métrica: sin esto, el muestreo
  * ciego no mide nada.
  *
@@ -560,6 +592,13 @@ function sumarAlResultado(texto) {
  * decidir. Guardarlo como si lo fuera contaría cada salteo como un desacuerdo del
  * motor y hundiría la tasa de aciertos sobre un número falso.
  */
+// Las decisiones que el asistente saltea solo. INFRACCION no esta: esa la aprueba
+// una persona, que es la garantia que sostiene todo lo demas.
+const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
+
+/** Si el salteo que esta ocurriendo lo disparo el asistente y no una persona. */
+let salteandoSolo = false
+
 const DESENLACES = {
   aprobarBtn: "APROBADO",
   aprobar_next_Btn: "APROBADO",
@@ -611,6 +650,7 @@ function enviarDecision(fila_id, desenlace) {
 }
 
 function registrarDesenlace(desenlace) {
+  if (salteandoSolo && desenlace === "SALTEADO") desenlace = "SALTEADO_BOT"
   const destino = destinoDecision(estado, desenlace, esperandoFilaId)
   desenlacePendiente = destino.pendiente
   if (!destino.fila_id) return

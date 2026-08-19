@@ -24,12 +24,35 @@ def test_analizar_multicarril_devuelve_revision(tmp_path):
     assert "fila_id" in r.json()
 
 
-def test_analizar_informa_si_el_evento_es_ciego(tmp_path):
+def test_el_muestreo_ciego_viene_apagado(tmp_path):
+    """Se apago cuando el asistente paso a saltear solo lo que no es infraccion.
+
+    Con las dos cosas juntas el operador no interviene en ningun caso, y un caso
+    ciego -que no le muestra nada- solo lo frenaria.
+
+    Lo que se perdio conviene tenerlo escrito y no solo commiteado: era la unica
+    medicion del acierto del motor no contaminada por haberle mostrado antes su
+    opinion. Con el salteo automatico encima, no queda ningun mecanismo que pueda
+    revelar un falso negativo. La red que queda es el archivo de casos, y es
+    pasiva: solo sirve si alguien la mira.
+    """
     base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
     r = cliente(tmp_path).post(
         "/analizar", json={"evento_id": "evt-1", "urls": [f"{base}_001A.jpg"]}
     )
-    assert isinstance(r.json()["ciego"], bool)
+    assert r.json()["ciego"] is False
+
+
+def test_el_muestreo_ciego_se_puede_volver_a_encender(tmp_path, monkeypatch):
+    """Apagado por configuracion y no borrado: encenderlo es una variable."""
+    import triage.api as api
+
+    monkeypatch.setattr(api, "ciego_cada", 1)   # todos ciegos, para el test
+    base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
+    r = cliente(tmp_path).post(
+        "/analizar", json={"evento_id": "evt-1", "urls": [f"{base}_001A.jpg"]}
+    )
+    assert r.json()["ciego"] is True
 
 
 def test_registrar_decision_humana(tmp_path):

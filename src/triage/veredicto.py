@@ -342,7 +342,14 @@ def analizar_rafaga(
     urls: list[str],
     repo_camaras: RepositorioCamaras,
     api_key: str,
+    archivador=None,
 ) -> Veredicto:
+    """El veredicto de una ráfaga.
+
+    `archivador` recibe `(crudos, imagenes, veredicto)` cuando la ráfaga llegó a
+    decodificarse, para dejar el caso guardado. Es opcional y no puede cambiar el
+    veredicto: guardar es una consecuencia del análisis, no parte de él.
+    """
     frames_url = parsear_rafaga(urls)
     if not frames_url:
         return _revision("la ráfaga no contiene frames reconocibles")
@@ -375,9 +382,17 @@ def analizar_rafaga(
     # diez frames. `leer_rafaga` despeja los que faltan desde su timestamp, y
     # `ordenar_temporalmente` los pone en orden real: en el tramo amarillo todos
     # valen TIR 0.0 y solo el timestamp los distingue.
-    return _analizar(
+    veredicto = _analizar(
         imagenes, frames_url, config, repo_camaras, api_key, clave
     )
+    if archivador is not None:
+        try:
+            archivador(crudos, imagenes, veredicto)
+        except Exception:
+            # Que falle el archivado nunca puede tumbar un analisis: el operador
+            # se quedaria sin veredicto por un problema de disco.
+            log.exception("no se pudo archivar el caso")
+    return veredicto
 
 
 def _analizar(

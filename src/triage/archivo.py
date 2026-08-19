@@ -1,0 +1,121 @@
+"""Guarda en disco lo que el motor vio y lo que decidió, caso por caso.
+
+POR QUE
+
+El registro guarda el veredicto y la decisión del operador, pero no las imágenes.
+Con eso, un caso dudoso que aparece un mes después no se puede revisar: la ráfaga
+vive en URLs con token que vencen en horas.
+
+Y hace falta justamente para lo que no se ve. Cuando el motor descarta un caso
+—NO_INFRACCION, o una revisión que nadie mira— no queda ningún rastro visual de
+qué había ahí. Los errores caros de este sistema son de ese lado: una infracción
+real que se fue al balde de descarte y de la que nadie se entera. Sin las
+imágenes, la única forma de encontrarlos es que alguien recuerde el caso.
+
+QUE SE GUARDA
+
+- El veredicto entero, con su motivo, en JSON.
+- Los cuatro frames del acta, tal cual llegaron. Sin recomprimir: son la evidencia.
+- El recorte de la chapa, cuando se la ubicó.
+- Una hoja de contacto de la ráfaga entera, en baja. Es lo que se mira para
+  juzgar un descarte: en una imagen se ve si había un vehículo cruzando o no.
+
+Son unos pocos MB por caso. Guardar la ráfaga entera en resolución completa serían
+veinte veces más y no agrega nada que la hoja de contacto no muestre.
+"""
+
+import json
+import re
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+# Ancho de cada frame en la hoja de contacto y cuántos entran por fila. Con 320 px
+# se distingue un vehículo cruzando, que es para lo que se mira.
+ANCHO_MINIATURA = 320
+POR_FILA = 5
+
+NO_VALE_EN_UN_NOMBRE = re.compile(r"[^A-Za-z0-9_.-]+")
+
+
+def nombre_seguro(evento_id: str) -> str:
+    """El evento_id como nombre de carpeta. Es una ruta de archivo con barras."""
+    limpio = NO_VALE_EN_UN_NOMBRE.sub("_", evento_id).strip("_")
+    return limpio[-120:] or "sin_nombre"
+
+
+def hoja_de_contacto(imagenes: dict[int, np.ndarray]) -> np.ndarray | None:
+    """Todos los frames de la ráfaga en una sola imagen, numerados.
+
+    Numerados a propósito: sin el índice a la vista, la hoja no sirve para
+    discutir un veredicto, que siempre habla de frames concretos.
+    """
+    indices = sorted(imagenes)
+    if not indices:
+        return None
+    alto, ancho = imagenes[indices[0]].shape[:2]
+    escala = ANCHO_MINIATURA / ancho
+    alto_mini = max(1, int(alto * escala))
+
+    filas = []
+    for inicio in range(0, len(indices), POR_FILA):
+        trozos = []
+        for i in indices[inicio:inicio + POR_FILA]:
+            mini = cv2.resize(imagenes[i], (ANCHO_MINIATURA, alto_mini))
+            cv2.putText(mini, str(i), (8, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                        (0, 0, 0), 4, cv2.LINE_AA)
+            cv2.putText(mini, str(i), (8, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.8,
+                        (255, 255, 255), 2, cv2.LINE_AA)
+            trozos.append(mini)
+        while len(trozos) < POR_FILA:      # la última fila se completa en negro
+            trozos.append(np.zeros_like(trozos[0]))
+        filas.append(np.hstack(trozos))
+    return np.vstack(filas)
+
+
+def guardar_caso(
+    directorio: Path,
+    evento_id: str,
+    crudos: dict[int, bytes],
+    imagenes: dict[int, np.ndarray],
+    veredicto,
+) -> Path:
+    """Deja el caso archivado y devuelve la carpeta.
+
+    Los frames del acta se escriben con los bytes ORIGINALES, sin pasar por una
+    recompresión: son la evidencia, y volver a comprimir un JPEG le mete artefactos
+    justo donde después se discute si una patente decía B u 8.
+    """
+    carpeta = Path(directorio) / nombre_seguro(evento_id)
+    carpeta.mkdir(parents=True, exist_ok=True)
+
+    (carpeta / "veredicto.json").write_text(
+        json.dumps(veredicto.model_dump(mode="json"), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    formulario = veredicto.formulario
+    for nombre, indice in (
+        ("foto1", formulario.foto1),
+        ("foto2", formulario.foto2),
+        ("video_desde", formulario.fotoVideoDesde),
+        ("video_hasta", formulario.fotoVideoHasta),
+    ):
+        if indice is None or indice not in crudos:
+            continue
+        (carpeta / f"{nombre}_{indice:02d}.jpg").write_bytes(crudos[indice])
+
+    recuadro = veredicto.recuadro_patente or {}
+    caja, frame = recuadro.get("caja"), recuadro.get("frame")
+    if caja and frame in imagenes:
+        x1, y1, x2, y2 = caja
+        trozo = imagenes[frame][max(0, y1 - 30):y2 + 30, max(0, x1 - 40):x2 + 40]
+        if trozo.size:
+            cv2.imwrite(str(carpeta / f"patente_{frame:02d}.jpg"), trozo)
+
+    hoja = hoja_de_contacto(imagenes)
+    if hoja is not None:
+        cv2.imwrite(str(carpeta / "rafaga.jpg"), hoja,
+                    [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return carpeta
