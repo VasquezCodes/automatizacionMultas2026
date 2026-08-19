@@ -162,23 +162,32 @@ function miniaturaDelFrame(indice) {
 /**
  * Reproduce el gesto del operador: apretar, mover, soltar.
  *
- * Se simulan eventos de mouse en vez de llamar a la librería de recorte del
- * portal, porque no hace falta saber cuál es. El gesto es el mismo que hace una
- * persona y lo entiende cualquiera de ellas. El `mousemove` intermedio existe
- * porque varias librerías sólo empiezan a dibujar la selección después del primer
- * movimiento: sin él, el arrastre queda como un clic suelto.
+ * Se simulan eventos en vez de llamar a la librería de recorte del portal, porque
+ * no hace falta saber cuál es: el gesto es el mismo que hace una persona y lo
+ * entiende cualquiera de ellas. Pero hay que imitarlo con cuidado, porque tres
+ * detalles hacen la diferencia entre que funcione y que no pase nada:
+ *
+ * - **Dónde se aprieta.** Estas librerías suelen tapar la imagen con un div
+ *   transparente que es el que escucha; disparar sobre el `<img>` no le llega,
+ *   porque un evento en un elemento no alcanza a un hermano que está encima. Por
+ *   eso el `mousedown` va sobre lo que realmente está en ese punto de la pantalla.
+ * - **Dónde se mueve y se suelta.** Una vez apretado, casi todas siguen el
+ *   arrastre en `document` y no en el elemento, para no perderlo si el mouse se
+ *   sale. Por eso el resto va ahí.
+ * - **Qué se dispara.** Las viejas escuchan eventos de mouse y las nuevas de
+ *   puntero. Se mandan los dos: la que no entienda uno ignora ese y usa el otro.
+ *
+ * El movimiento intermedio no es adorno: varias sólo empiezan a dibujar la
+ * selección después del primer `move`, y sin él el arrastre queda como un clic.
  */
-function arrastrar(elemento, desde, hasta) {
+function arrastrar(_elemento, desde, hasta) {
   const medio = { x: (desde.x + hasta.x) / 2, y: (desde.y + hasta.y) / 2 }
-  const pasos = [
-    ["mousedown", desde, 1],
-    ["mousemove", medio, 1],
-    ["mousemove", hasta, 1],
-    ["mouseup", hasta, 0]
-  ]
-  for (const [tipo, punto, botones] of pasos) {
-    elemento.dispatchEvent(
-      new MouseEvent(tipo, {
+  const bajo = document.elementFromPoint(desde.x, desde.y)
+  if (!bajo) return false
+
+  const emitir = (destino, tipos, punto, botones) => {
+    for (const tipo of tipos) {
+      const opciones = {
         bubbles: true,
         cancelable: true,
         view: window,
@@ -186,8 +195,48 @@ function arrastrar(elemento, desde, hasta) {
         clientY: Math.round(punto.y),
         button: 0,
         buttons: botones
-      })
-    )
+      }
+      destino.dispatchEvent(
+        tipo.startsWith("pointer")
+          ? new PointerEvent(tipo, { ...opciones, pointerId: 1,
+                                     pointerType: "mouse", isPrimary: true })
+          : new MouseEvent(tipo, opciones)
+      )
+    }
+  }
+
+  emitir(bajo, ["pointerdown", "mousedown"], desde, 1)
+  emitir(document, ["pointermove", "mousemove"], medio, 1)
+  emitir(document, ["pointermove", "mousemove"], hasta, 1)
+  emitir(document, ["pointerup", "mouseup"], hasta, 0)
+  return true
+}
+
+/**
+ * Qué hay bajo el punto donde habría que apretar, y qué librerías de recorte
+ * están cargadas. Es para diagnosticar desde la consola cuando el recorte no
+ * aparece: sin saber quién escucha, imitar el gesto es adivinar.
+ */
+function diagnosticoRecorte(indice) {
+  const img = miniaturaDelFrame(indice)
+  if (!img) return { error: `no encontré la miniatura del frame ${indice}` }
+  const caja = img.getBoundingClientRect()
+  const centro = { x: caja.left + caja.width / 2, y: caja.top + caja.height / 2 }
+  const bajo = document.elementFromPoint(centro.x, centro.y)
+  const jq = window.jQuery || window.$
+  return {
+    miniatura: { id: img.id, natural: [img.naturalWidth, img.naturalHeight],
+                 mostrada: [Math.round(caja.width), Math.round(caja.height)] },
+    encima: bajo
+      ? { tag: bajo.tagName, id: bajo.id, clases: bajo.className,
+          html: bajo.outerHTML.slice(0, 300) }
+      : null,
+    librerias: {
+      jquery: jq ? (jq.fn && jq.fn.jquery) || true : false,
+      imgAreaSelect: !!(jq && jq.fn && jq.fn.imgAreaSelect),
+      Jcrop: !!(jq && jq.fn && jq.fn.Jcrop),
+      Cropper: typeof window.Cropper !== "undefined"
+    }
   }
 }
 
@@ -212,7 +261,9 @@ function recortarPatente(indice, recuadro) {
     { ancho: img.naturalWidth, alto: img.naturalHeight },
     recuadro
   )
-  arrastrar(img, desde, hasta)
+  if (!arrastrar(img, desde, hasta)) {
+    return { ok: false, motivo: "no hay nada en pantalla donde apretar" }
+  }
   return { ok: true, motivo: null }
 }
 
@@ -306,6 +357,7 @@ if (typeof module !== "undefined" && module.exports) {
     esperarOpciones,
     puntosDelArrastre,
     recortarPatente,
+    diagnosticoRecorte,
     sobrevivieron,
     completarFormulario
   }
