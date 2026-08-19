@@ -303,7 +303,7 @@ function encuadreDelPreview(recuadro, ventana, natural) {
  * la foto equivocada. Cuando el frame que hay no es el que se pide, se dice y se
  * deja que el operador haga el clic.
  */
-function recortarEnPreview(indice, recuadro, natural) {
+function recortarEnPreview(indice, recuadro) {
   const img = document.getElementById("preview")
   const caja = document.getElementById("previewContainer")
   if (!img || !caja) return { ok: false, motivo: "no encontré el preview" }
@@ -312,10 +312,16 @@ function recortarEnPreview(indice, recuadro, natural) {
   if (enPantalla !== null && enPantalla !== indice) {
     return {
       ok: false,
-      motivo:
-        `el preview está mostrando el frame ${enPantalla} y la patente está en ` +
-        `el ${indice}: hacé clic en esa miniatura y volvé a apretar`
+      motivo: `el preview quedó en el frame ${enPantalla} y no en el ${indice}`
     }
+  }
+  // El tamaño original sale del PREVIEW y no de la miniatura: la miniatura puede
+  // estar sin cargar si quedó fuera de la vista, y ahí `naturalWidth` es 0 y la
+  // cuenta del recorte se va a cero. El preview, en cambio, es la imagen que se
+  // va a recortar, así que es la medida que corresponde.
+  const natural = { ancho: img.naturalWidth, alto: img.naturalHeight }
+  if (!natural.ancho || !natural.alto) {
+    return { ok: false, motivo: "el preview todavía no cargó la imagen" }
   }
 
   const ventana = {
@@ -373,6 +379,48 @@ function pedirAJcrop(id, recuadro, espera = 600) {
 }
 
 /**
+ * Deja el preview mostrando ese frame, con el mismo clic que hace el operador.
+ *
+ * El preview se carga al hacer clic en la miniatura. Hacerlo desde acá es la
+ * misma acción que hace una persona sobre la misma pantalla —no le fabrica nada
+ * al backend, que es donde estaría el problema— y sin eso el recorte automático
+ * no sirve de nada: obligaba a un clic manual antes de cada uno.
+ *
+ * Se espera a que la imagen esté REALMENTE cargada y no sólo asignada: el
+ * recorte se calcula con su tamaño original, y con la imagen a medio cargar ese
+ * tamaño es cero y el encuadre sale en cualquier lado.
+ */
+function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
+  const preview = document.getElementById("preview")
+  if (!preview) return Promise.resolve({ ok: false, motivo: "no encontré el preview" })
+
+  const yaEsta = () =>
+    indiceDeOpcion(preview.src || "") === indice &&
+    preview.complete &&
+    preview.naturalWidth > 0
+
+  if (yaEsta()) return Promise.resolve({ ok: true })
+
+  // El clic va sobre el ancla que envuelve a la miniatura, que es lo que el
+  // portal engancha; si no hay ancla, sobre la imagen misma.
+  ;(img.closest("a") || img).click()
+
+  return new Promise((listo) => {
+    const mirar = (quedan) => {
+      if (yaEsta()) return listo({ ok: true })
+      if (quedan <= 0) {
+        return listo({
+          ok: false,
+          motivo: `el preview no llegó a mostrar el frame ${indice}`
+        })
+      }
+      setTimeout(() => mirar(quedan - 1), espera)
+    }
+    mirar(intentos)
+  })
+}
+
+/**
  * Marca el recuadro de la chapa sobre la miniatura de ese frame.
  *
  * `recuadro` viene del motor en píxeles del cuadro original: es la misma ventana
@@ -389,25 +437,18 @@ async function recortarPatente(indice, recuadro) {
   if (!img) {
     return { ok: false, motivo: `no encontré la miniatura del frame ${indice}` }
   }
-  const caja = img.getBoundingClientRect()
-  if (!img.naturalWidth || !img.naturalHeight || !caja.width) {
-    return { ok: false, motivo: "la miniatura todavía no terminó de cargar" }
-  }
-  // Primero el preview, que es donde se descubrio que vive el recorte. Jcrop
-  // quedo atras porque en esta pantalla no esta iniciado sobre nada -medido:
-  // cero `.jcrop-holder`, cero `.jcrop-tracker`, ninguna imagen con su API-.
-  const enPreview = recortarEnPreview(indice, recuadro, {
-    ancho: img.naturalWidth,
-    alto: img.naturalHeight
-  })
+  const abierto = await abrirEnPreview(img, indice)
+  if (!abierto.ok) return abierto
+
+  // El preview es donde vive el recorte: se midio dos veces, ni cambia un campo
+  // del formulario ni sale una peticion al servidor cuando se recorta a mano.
+  // Jcrop quedo atras porque en esta pantalla no esta iniciado sobre nada -cero
+  // `.jcrop-holder`, cero `.jcrop-tracker`, ninguna imagen con su API-.
+  const enPreview = recortarEnPreview(indice, recuadro)
   if (enPreview.ok) {
     return { ok: true, motivo: null, via: "preview", region: enPreview.region }
   }
-  // El preview existe pero muestra otro frame: eso lo resuelve el operador con un
-  // clic, y no hay que taparlo cayendo a un gesto que dejaria un recorte peor.
-  if (enPreview.motivo && enPreview.motivo.includes("frame")) {
-    return { ok: false, motivo: enPreview.motivo }
-  }
+  if (enPreview.motivo) return enPreview
 
   const porApi = await pedirAJcrop(img.id, recuadro)
   if (porApi && porApi.ok) return { ok: true, motivo: null, via: porApi.via }
@@ -415,6 +456,10 @@ async function recortarPatente(indice, recuadro) {
   // El gesto necesita la miniatura a la vista: `elementFromPoint` no devuelve
   // nada de lo que esta fuera de la pantalla, y sin eso no hay donde apretar.
   img.scrollIntoView({ block: "center" })
+  const caja = img.getBoundingClientRect()
+  if (!img.naturalWidth || !caja.width) {
+    return { ok: false, motivo: "la miniatura todavía no terminó de cargar" }
+  }
   const { desde, hasta } = puntosDelArrastre(
     img.getBoundingClientRect(),
     { ancho: img.naturalWidth, alto: img.naturalHeight },
