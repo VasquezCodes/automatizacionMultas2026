@@ -67,3 +67,22 @@ def test_se_lee_desde_un_frame_donde_la_chapa_SE_VIO_y_no_del_recorte_mas_grande
     orden = [f for f, _ in recortes(imagenes, traza, ventana, vistos=[2])]
 
     assert orden[0] == 2, "leyo desde el recorte mas grande en vez de donde se vio"
+
+
+def test_una_linea_del_overlay_no_tiene_forma_de_chapa():
+    """`Florencio Varela` en una direccion larga se sale de la zona medida.
+
+    Se vio en el panel de PlateRecognizer: un recorte que decia `io_Varela` -el
+    final de `Florencio Varela`- enviado como si fuera una patente. La direccion de
+    esa camara es `Gral. Manuel Hornos 2020 (esq. Av. Belgrano), Florencio Varela`,
+    tan larga que el nombre de la localidad cae pasada la mitad del ancho, fuera de
+    la zona de exclusion.
+
+    La forma la separa igual: una linea de texto es mucho mas larga y fina que una
+    chapa. Ensanchar la zona en cambio arriesgaria una chapa legitima que caiga
+    baja y al centro.
+    """
+    from triage.patente_local import forma_de_chapa
+
+    assert forma_de_chapa(ancho=260, alto=22) is False, "una linea de texto"
+    assert forma_de_chapa(ancho=62, alto=20) is True, "una chapa de verdad"

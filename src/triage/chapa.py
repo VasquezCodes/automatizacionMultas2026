@@ -47,6 +47,7 @@ import httpx
 from triage.patente_local import (
     ALTO_MAXIMO_REL,
     ALTO_MINIMO_REL,
+    forma_de_chapa,
     Ventana,
     ventana_propagada,
 )
@@ -207,10 +208,26 @@ def chapa_del_vehiculo(caja, chapas) -> Ventana | None:
 
 
 def _chapas_del_frame(imagen, detector: Detector, client: httpx.Client):
-    """Todas las chapas del frame, en píxeles, sin las que son texto del overlay."""
+    """Todas las chapas del frame, en píxeles, sin lo que no puede ser una chapa.
+
+    Se descarta por dos motivos, y hacen falta los dos:
+
+    - POSICIÓN: cae sobre el texto quemado del overlay. Cubre las zonas medidas.
+    - FORMA: no tiene la proporción de una chapa. Es lo que atrapa las líneas de
+      overlay de las cámaras cuya dirección es larga y se sale de la zona medida —
+      se vio en el panel de PlateRecognizer un recorte que decía `io_Varela`, el
+      final de `Florencio Varela`, enviado como si fuera una patente. Una línea de
+      texto es mucho más larga y fina que una chapa, así que la proporción la
+      separa sin tener que ensanchar la zona y arriesgar una chapa legítima que
+      caiga baja y al centro.
+    """
     alto, ancho = imagen.shape[:2]
     salida = []
     for ventana, confianza in _chapas_en(imagen, detector, client):
+        ancho_caja = (ventana.x2 - ventana.x1) * ancho
+        alto_caja = (ventana.y2 - ventana.y1) * alto
+        if not forma_de_chapa(ancho_caja, alto_caja):
+            continue
         cx = (ventana.x1 + ventana.x2) / 2 * ancho
         cy = (ventana.y1 + ventana.y2) / 2 * alto
         if en_overlay(cx=cx, cy=cy, ancho=ancho, alto=alto):
