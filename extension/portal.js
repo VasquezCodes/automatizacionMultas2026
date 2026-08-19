@@ -306,15 +306,31 @@ function esperarCambioDelPreview(estiloAnterior, { intentos = 20, espera = 100 }
   })
 }
 
+/** El final de la ruta de una URL, sin el token de acceso. Para poder contarlo. */
+function rutaCorta(url) {
+  try {
+    return decodeURIComponent(new URL(url).pathname).slice(-38)
+  } catch (e) {
+    return String(url || "").split("?")[0].slice(-38)
+  }
+}
+
 /**
  * Deja el preview mostrando ese frame, con el mismo clic que hace el operador.
  *
  * Ese clic hace dos cosas a la vez: carga el preview y monta Jcrop sobre la
- * miniatura. Sin él no hay recortador que escuche, y el arrastre no hace nada.
+ * miniatura. Sin él no hay recortador que escuche y el arrastre no hace nada.
  *
- * Se espera a que la imagen esté REALMENTE cargada y no sólo asignada: la región
- * se calcula con su tamaño original, y a medio cargar ese tamaño es cero y el
- * recorte sale en cualquier lado.
+ * QUÉ SE EXIGE Y QUÉ NO. Se espera a que la imagen esté REALMENTE cargada
+ * —`complete` y `naturalWidth > 0`— porque la región se calcula con su tamaño
+ * original, y a medio cargar ese tamaño es cero y el recorte sale en cualquier
+ * lado. En cambio, que el preview DIGA qué frame muestra sólo se exige cuando su
+ * URL lleva el índice: si no lo lleva, exigir una coincidencia que no se puede
+ * observar bloquea el recorte entero, que es lo que estaba pasando.
+ *
+ * Cuando no se llega, el motivo dice qué quedó en pantalla. Sin ese dato, "no
+ * llegó a mostrar el frame 10" no distingue entre el clic que no hizo nada y el
+ * preview que sí cargó pero con otra URL.
  */
 function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
   const preview = document.getElementById("preview")
@@ -322,13 +338,13 @@ function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
     return Promise.resolve({ ok: false, motivo: "no encontré el preview" })
   }
 
-  const yaEsta = () =>
-    indiceDeOpcion(preview.src || "") === indice &&
-    preview.complete &&
-    preview.naturalWidth > 0
+  const cargado = () => preview.complete && preview.naturalWidth > 0
+  const suyo = () => indiceDeOpcion(preview.src || "")
+  const yaEsta = () => cargado() && (suyo() === null || suyo() === indice)
 
-  if (yaEsta()) return Promise.resolve({ ok: true })
-  ;(img.closest("a") || img).click()
+  // Se hace clic igual si Jcrop todavía no está montado: el preview puede estar
+  // bien y el recortador no existir, y sin recortador no hay nada que arrastrar.
+  if (!yaEsta() || !trackerDe(img)) (img.closest("a") || img).click()
 
   return new Promise((listo) => {
     const mirar = (quedan) => {
@@ -336,7 +352,10 @@ function abrirEnPreview(img, indice, { intentos = 30, espera = 100 } = {}) {
       if (quedan <= 0) {
         return listo({
           ok: false,
-          motivo: `el preview no llegó a mostrar el frame ${indice}`
+          motivo:
+            `el preview no llegó a mostrar el frame ${indice} ` +
+            `(quedó en ${suyo() === null ? "una URL sin índice" : "el " + suyo()}` +
+            `: …${rutaCorta(preview.src)}${cargado() ? "" : ", sin cargar"})`
         })
       }
       setTimeout(() => mirar(quedan - 1), espera)
