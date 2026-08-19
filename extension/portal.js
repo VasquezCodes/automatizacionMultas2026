@@ -240,6 +240,83 @@ function diagnosticoRecorte(indice) {
   }
 }
 
+// Cuanto mas ancha que la chapa tiene que ser la region recortada. El recorte del
+// operador, medido sobre uno real: chapa de ~70 px de ancho dentro de una region
+// de 420. Mandar la chapa pelada daria un acta con un zoom brutal donde no se ve
+// nada mas que las letras deformadas, y el sentido de esa foto es que se
+// reconozca el vehiculo, no solo el numero.
+VECES_LA_CHAPA = 6
+ANCHO_MINIMO_REGION = 360
+
+/**
+ * Cómo hay que dejar el `#preview` para que muestre la chapa recortada.
+ *
+ * El portal no guarda el recorte como un recuadro: lo expresa como la imagen
+ * agrandada y corrida con márgenes negativos dentro de una ventana con
+ * `overflow:hidden`. Medido sobre un recorte manual real —ventana de 376x350,
+ * `width:2294px; height:1343px; margin-left:-1251px; margin-top:-983px` sobre una
+ * imagen de 2560x1440— la cuenta es directa: la escala de cada eje es el tamaño
+ * de la ventana sobre el de la región elegida, y el margen es la esquina de esa
+ * región llevada a la escala nueva.
+ *
+ * La región se arma centrada en la chapa, con la proporción de la ventana y
+ * varias veces su ancho, y después se corre hacia adentro si se salió del cuadro.
+ * Correrla es mejor que achicarla: mantiene el mismo nivel de zoom en las chapas
+ * que caen contra un borde, que son las de los vehículos más cercanos.
+ */
+function encuadreDelPreview(recuadro, ventana, natural) {
+  const [x1, y1, x2, y2] = recuadro
+  const proporcion = ventana.alto / ventana.ancho
+
+  let ancho = Math.max((x2 - x1) * VECES_LA_CHAPA, ANCHO_MINIMO_REGION)
+  ancho = Math.min(ancho, natural.ancho)
+  let alto = Math.min(ancho * proporcion, natural.alto)
+  ancho = Math.min(ancho, alto / proporcion)
+
+  const cx = (x1 + x2) / 2
+  const cy = (y1 + y2) / 2
+  const rx = Math.min(Math.max(cx - ancho / 2, 0), natural.ancho - ancho)
+  const ry = Math.min(Math.max(cy - alto / 2, 0), natural.alto - alto)
+
+  const ex = ventana.ancho / ancho
+  const ey = ventana.alto / alto
+  return {
+    width: Math.round(natural.ancho * ex),
+    height: Math.round(natural.alto * ey),
+    marginLeft: -Math.round(rx * ex),
+    marginTop: -Math.round(ry * ey),
+    region: [Math.round(rx), Math.round(ry),
+             Math.round(rx + ancho), Math.round(ry + alto)]
+  }
+}
+
+/**
+ * Deja el `#preview` mostrando la chapa, como si el operador hubiera arrastrado.
+ *
+ * Se descubrió midiendo: al recortar a mano NO cambia ningún campo del
+ * formulario. El recorte vive en este elemento, así que acá es donde hay que
+ * escribirlo.
+ */
+function recortarEnPreview(url, recuadro, natural) {
+  const img = document.getElementById("preview")
+  const caja = document.getElementById("previewContainer")
+  if (!img || !caja) return null
+
+  const ventana = {
+    ancho: caja.clientWidth || caja.getBoundingClientRect().width,
+    alto: caja.clientHeight || caja.getBoundingClientRect().height
+  }
+  if (!ventana.ancho || !ventana.alto) return null
+
+  const e = encuadreDelPreview(recuadro, ventana, natural)
+  if (url && img.src !== url) img.src = url
+  img.style.width = `${e.width}px`
+  img.style.height = `${e.height}px`
+  img.style.marginLeft = `${e.marginLeft}px`
+  img.style.marginTop = `${e.marginTop}px`
+  return e
+}
+
 // Se carga una sola vez. `puente.js` corre EN la pagina, donde jQuery existe;
 // este archivo corre en el mundo aislado de la extension, donde no.
 let puenteCargado = false
@@ -299,6 +376,17 @@ async function recortarPatente(indice, recuadro) {
   if (!img.naturalWidth || !img.naturalHeight || !caja.width) {
     return { ok: false, motivo: "la miniatura todavía no terminó de cargar" }
   }
+  // Primero el preview, que es donde se descubrio que vive el recorte. Jcrop
+  // quedo atras porque en esta pantalla no esta iniciado sobre nada -medido:
+  // cero `.jcrop-holder`, cero `.jcrop-tracker`, ninguna imagen con su API-.
+  const enPreview = recortarEnPreview(img.src, recuadro, {
+    ancho: img.naturalWidth,
+    alto: img.naturalHeight
+  })
+  if (enPreview) {
+    return { ok: true, motivo: null, via: "preview", region: enPreview.region }
+  }
+
   const porApi = await pedirAJcrop(img.id, recuadro)
   if (porApi && porApi.ok) return { ok: true, motivo: null, via: porApi.via }
 
@@ -406,6 +494,7 @@ if (typeof module !== "undefined" && module.exports) {
     decidirDominio,
     esperarOpciones,
     puntosDelArrastre,
+    encuadreDelPreview,
     recortarPatente,
     diagnosticoRecorte,
     sobrevivieron,

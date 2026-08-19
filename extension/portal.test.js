@@ -13,7 +13,8 @@ const {
   decidirCamara,
   decidirDominio,
   esperarOpciones,
-  puntosDelArrastre
+  puntosDelArrastre,
+  encuadreDelPreview
 } = require("./portal.js")
 
 test("saca el indice de frame del nombre del archivo", () => {
@@ -158,4 +159,62 @@ test("puntosDelArrastre: la escala se calcula por eje", () => {
     [2560, 1440, 2560, 1440]
   )
   assert.deepStrictEqual(hasta, { x: 1280, y: 360 })
+})
+
+
+// --- Encuadre del preview ---------------------------------------------------
+
+test("encuadreDelPreview: la cuenta es la misma que hace el portal", () => {
+  // Medido sobre un recorte manual real: ventana 376.33x350, imagen 2560x1440, y
+  // el portal dejo `width:2294 height:1343 margin-left:-1251 margin-top:-983`. De
+  // ahi se despeja que la region elegida iba de (1396, 1054) a (1816, 1429).
+  //
+  // Con una chapa de 70 px centrada en esa region, el eje X tiene que dar los
+  // mismos numeros: misma formula, mismo encuadre.
+  const e = encuadreDelPreview(
+    [1571, 1230, 1641, 1253],
+    { ancho: 376.33, alto: 350 },
+    { ancho: 2560, alto: 1440 }
+  )
+  assert.ok(Math.abs(e.width - 2294) <= 12, `width ${e.width}`)
+  assert.ok(Math.abs(e.marginLeft + 1251) <= 12, `marginLeft ${e.marginLeft}`)
+  assert.ok(e.region[0] <= 1571 && e.region[2] >= 1641, "la chapa entra en la region")
+})
+
+test("encuadreDelPreview: el recorte no deforma la imagen", () => {
+  // El eje Y a proposito NO reproduce el recorte manual. Ese tenia proporcion
+  // libre -420x375 contra una ventana de 376x350- y el portal lo estira para
+  // llenarla: escala 0.896 a lo ancho contra 0.933 a lo alto, o sea que la foto
+  // del acta sale deformada. Se usa la proporcion de la ventana, que da la misma
+  // escala en los dos ejes.
+  const ventana = { ancho: 376, alto: 350 }
+  const natural = { ancho: 2560, alto: 1440 }
+  const e = encuadreDelPreview([1571, 1230, 1641, 1253], ventana, natural)
+  const ex = e.width / natural.ancho
+  const ey = e.height / natural.alto
+  assert.ok(Math.abs(ex - ey) < 0.005, `escalas distintas: ${ex} vs ${ey}`)
+})
+
+test("encuadreDelPreview: una chapa contra el borde no se sale del cuadro", () => {
+  // Es el caso de los vehiculos mas cercanos, que son justo los que mejor se leen.
+  const e = encuadreDelPreview(
+    [10, 1400, 80, 1425],
+    { ancho: 376, alto: 350 },
+    { ancho: 2560, alto: 1440 }
+  )
+  const [rx, ry, rx2, ry2] = e.region
+  assert.ok(rx >= 0 && ry >= 0, `esquina ${rx},${ry}`)
+  assert.ok(rx2 <= 2560 && ry2 <= 1440, `esquina ${rx2},${ry2}`)
+  assert.ok(e.marginLeft <= 0 && e.marginTop <= 0, "los margenes tiran hacia adentro")
+})
+
+test("encuadreDelPreview: una chapa chica igual da una region mirable", () => {
+  // Con la chapa pelada -60x22- el acta saldria con un zoom donde no se ve mas
+  // que las letras deformadas, y esa foto existe para reconocer el vehiculo.
+  const e = encuadreDelPreview(
+    [1200, 700, 1260, 722],
+    { ancho: 376, alto: 350 },
+    { ancho: 2560, alto: 1440 }
+  )
+  assert.ok(e.region[2] - e.region[0] >= 360, "la region no es la chapa pelada")
 })
