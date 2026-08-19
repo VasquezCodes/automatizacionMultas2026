@@ -31,15 +31,26 @@ const ARCHIVO_DE_FRAME = /_\d+[A-Z]?\.jpg(\?|$)/i
  * de cómo el portal numere los elementos.
  */
 function miniaturas() {
-  const conId = [...document.querySelectorAll('img[id^="img-"]')]
-  const candidatas = conId.length
-    ? conId
-    : [...document.querySelectorAll("img")].filter((img) =>
-        ARCHIVO_DE_FRAME.test(img.src || "")
-      )
-  return candidatas
+  return elementosMiniatura()
     .map((img) => ({ id: img.id, url: img.src }))
     .filter((m) => m.url && m.url.startsWith("http"))
+}
+
+/**
+ * Los elementos `<img>` de la ráfaga.
+ *
+ * Es la ÚNICA definición de "cuáles son las fotos de este caso". Estuvo duplicada
+ * —`miniaturas()` con el respaldo por nombre de archivo y `miniaturaDelFrame()`
+ * sólo por id— y el resultado fue que el análisis encontraba la ráfaga y el
+ * recorte no: "no encontré la miniatura del frame 7" sobre un caso que se había
+ * llenado bien.
+ */
+function elementosMiniatura() {
+  const conId = [...document.querySelectorAll('img[id^="img-"]')]
+  if (conId.length) return conId
+  return [...document.querySelectorAll("img")].filter((img) =>
+    ARCHIVO_DE_FRAME.test(img.src || "")
+  )
 }
 
 /**

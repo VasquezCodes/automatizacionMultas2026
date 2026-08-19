@@ -132,10 +132,11 @@ function esperarOpciones({
 
 /** La miniatura que corresponde a ese índice de ráfaga. */
 function miniaturaDelFrame(indice) {
+  // Sale de `elementosMiniatura()` y no de un selector propio: tener dos formas
+  // de decir cuáles son las fotos del caso hizo que el análisis encontrara la
+  // ráfaga y el recorte no.
   return (
-    [...document.querySelectorAll('img[id^="img-"]')].find(
-      (img) => indiceDeOpcion(img.src) === indice
-    ) || null
+    elementosMiniatura().find((img) => indiceDeOpcion(img.src) === indice) || null
   )
 }
 
