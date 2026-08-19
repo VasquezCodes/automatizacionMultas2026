@@ -318,7 +318,9 @@ def test_foto1_no_toma_el_primer_frame_donde_aparece():
         margen_acta=0,
         margen_video=1,
     )
-    assert r.evidencia.foto1 == 7
+    # Cruza en el 9 y el margen por defecto son 3 frames: 6 es el mas cercano al
+    # objetivo entre los que muestran el vehiculo entero.
+    assert r.evidencia.foto1 == 6
     assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
@@ -357,11 +359,19 @@ def test_el_margen_de_foto1_corre_la_foto_hacia_atras():
     assert r.evidencia.foto1 == 6
 
 
-def test_el_margen_de_foto1_no_puede_dejar_el_caso_sin_foto():
-    """Si el margen no entra, se usa lo que haya: mejor pegada que ninguna.
+def test_cuando_el_margen_no_entra_se_toma_el_frame_mas_LEJOS_de_la_linea():
+    """Este test afirmaba lo contrario y el comportamiento estaba mal.
 
     El vehiculo aparece en escena dos frames antes de cruzar, asi que un margen de
-    cuatro no tiene donde caer.
+    cuatro no tiene donde caer. Se caia entonces al ultimo frame antes del cruce
+    —el pegado a la linea—, que es justo la foto que el margen viene a evitar.
+
+    El efecto se veia al reves de lo que uno espera: subir el margen de 2 a 3
+    movia foto1 del frame 4 al 5, o sea MAS encima de la linea, porque al dejar de
+    entrar el margen se saltaba al peor candidato disponible.
+
+    Ahora se toma el mas cercano al objetivo: el ultimo de los que lo alcanzan, y
+    si ninguno lo alcanza, el primero que hay.
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
@@ -372,4 +382,4 @@ def test_el_margen_de_foto1_no_puede_dejar_el_caso_sin_foto():
         margen_foto1=4,
     )
     assert r.decision is Decision.INFRACCION
-    assert r.evidencia.foto1 == 7, "el ultimo disponible antes del cruce"
+    assert r.evidencia.foto1 == 6, "el mas lejos de la linea entre los que hay"

@@ -47,7 +47,7 @@ def _primer_frame_rojo(frames: list[Frame]) -> int | None:
 
 def _frame_del_acta(
     indices: list[int], visibilidad: Visibilidad, c_inicio: int, r: int,
-    margen: int = 2,
+    margen: int = 3,
 ) -> tuple[int, CalidadFoto1] | None:
     """El mejor frame ANTERIOR al cruce para documentar de dónde venía el vehículo.
 
@@ -59,9 +59,16 @@ def _frame_del_acta(
 
     `margen` es cuántos frames antes del cruce se busca. Con 1 el vehículo queda
     casi encima de la línea y no se ve de dónde venía; medido en la ráfaga 000006,
-    que cruza en el frame 14, el frame útil era el 12. Si el margen no entra
-    —porque el vehículo aparece en escena poco antes de cruzar— se usa el último
-    disponible: una foto pegada a la línea es mejor que ninguna.
+    que cruza en el frame 14, el frame útil era el 12. Con 2 seguía quedando
+    demasiado encima sobre las cámaras de Florencio Varela, así que el piso pasó a
+    3. Si el margen no entra —porque el vehículo aparece en escena poco antes de
+    cruzar— se usa el último disponible: una foto pegada a la línea es mejor que
+    ninguna, y ese respaldo es el que hace que pasarse de lejos no cueste caro.
+
+    Es un piso, no una regla fija: cada cámara puede subirlo con `margen_foto1` en
+    su configuración. El paso entre frames no es el mismo en todas —hay ráfagas con
+    0.2 s entre frames y otras con 1.0 s— así que dos frames significan distinta
+    distancia recorrida según la esquina.
 
     Se prefiere siempre un frame con el rojo ya corriendo. Sólo cuando no existe
     ninguno se acepta `r - 1`, el frame inmediatamente anterior al arranque del
@@ -77,6 +84,10 @@ def _frame_del_acta(
     El límite es `r - 1` y no cualquier frame en amarillo a propósito. A dos frames
     del arranque ya no hay ambigüedad posible: ahí el semáforo estaba en amarillo.
 
+    Cuando el margen no entra se usa el frame en rojo MÁS TEMPRANO de los que hay,
+    que es el más lejos de la línea. Caer al más cercano sería quedarse justo con
+    la foto que el margen viene a evitar.
+
     Prefiere el vehículo entero en cuadro; cae a parcial si el completo llega
     demasiado tarde. Devuelve None si ninguno de los dos sirve.
     """
@@ -89,9 +100,18 @@ def _frame_del_acta(
         anteriores = [i for i in indices if v <= i < c_inicio]
         en_rojo = [i for i in anteriores if i >= r]
         if en_rojo:
-            # El margen es una preferencia: si no entra, se usa lo que haya.
+            # El margen es una preferencia y no un requisito, pero cuando no entra
+            # el respaldo tiene que ser el frame MAS LEJOS de la linea, no el mas
+            # cerca. Antes se caia a `en_rojo[-1]`, que es el pegado a la linea:
+            # justo lo que el margen viene a evitar. El efecto era al reves de lo
+            # que uno espera —subir el margen de 2 a 3 movia foto1 del frame 4 al
+            # 5, o sea mas encima— porque al no entrar el margen se saltaba al peor
+            # candidato disponible.
+            #
+            # Se elige el mas cercano al objetivo `c_inicio - margen`: el ultimo de
+            # los que lo alcanzan, y si ninguno lo alcanza, el primero que hay.
             holgados = [i for i in en_rojo if i <= c_inicio - margen]
-            return (holgados or en_rojo)[-1], calidad
+            return (holgados[-1] if holgados else en_rojo[0]), calidad
         # Sin ningún frame en rojo antes del cruce: se admite el de la transición.
         if r - 1 in anteriores:
             return r - 1, calidad
@@ -105,7 +125,7 @@ def seleccionar_evidencia(
     margen_acta: int,
     margen_video: int,
     salida_confirmada: bool = True,
-    margen_foto1: int = 2,
+    margen_foto1: int = 3,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")
