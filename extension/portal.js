@@ -148,10 +148,13 @@ function miniaturaDelFrame(indice) {
 // recorte se abría hasta comerse a los autos vecinos. El operador lo pidió
 // estándar, y mirando uno suyo la selección era de unos 260x210 del original.
 //
+// De 280 se bajó a 220 mirando actas ya generadas: con 280 quedaba media calzada
+// al costado del vehículo.
+//
 // El piso existe para el caso opuesto: un vehículo muy cerca puede tener una
 // chapa más ancha que la medida estándar, y el recorte tiene que dejarla entrar
 // con algo de aire.
-const ANCHO_ESTANDAR = 280
+const ANCHO_ESTANDAR = 220
 const HOLGURA_SOBRE_LA_CHAPA = 1.2
 
 /**

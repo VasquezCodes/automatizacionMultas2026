@@ -193,5 +193,5 @@ test("encuadreDelPreview: una chapa chica igual da una region mirable", () => {
     { ancho: 376, alto: 350 },
     { ancho: 2560, alto: 1440 }
   )
-  assert.ok(e.region[2] - e.region[0] >= 240, "la region no es la chapa pelada")
+  assert.ok(e.region[2] - e.region[0] >= 220, "la region no es la chapa pelada")
 })
