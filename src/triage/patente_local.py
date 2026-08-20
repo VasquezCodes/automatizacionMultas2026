@@ -140,7 +140,17 @@ CARACTERES_AMBIGUOS = frozenset("DOQ")
 # dudosa es justo la combinación que produce un acta contra otra persona, y por eso
 # lo que va por debajo del objetivo se muestra marcado y no como una lectura firme.
 SCORE_OBJETIVO = 0.90
-SCORE_MINIMO = 0.70
+# Subido de 0.70 a 0.75 a pedido del operador: "cuando la patente arroje 74% o
+# menos de seguridad, demos siguiente en lugar de aprobar".
+#
+# El 0.70 dejaba pasar una franja real. Las patentes SIN letras ambiguas no pasan
+# por el objetivo de 0.90 -no hace falta una segunda lectura que las confirme- asi
+# que su unica exigencia era este piso. Caso concreto: `PXG255` salio con 0.708 en
+# `812/B` el 20/08 y se aprobo sola.
+#
+# No toca el caso medido que justifica que exista un piso: `AA297EN` salio con 0.83
+# y era correcta, y sigue pasando.
+SCORE_MINIMO = 0.75
 
 # Frames que se miran en la pasada de localización. No son los de caja más grande:
 # esos son los PEORES para leer la chapa, porque el vehículo está tan cerca que la

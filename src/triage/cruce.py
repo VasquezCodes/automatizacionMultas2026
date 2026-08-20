@@ -67,19 +67,36 @@ def _primer_frame_cruzando(
     de salida está tan cerca de la de entrada que el vehículo pasa las dos entre
     dos frames consecutivos, y ahí ya estaría del otro lado al llegar a `desde`.
     """
+    frame, _previo = _cruce_acotado(traza, linea, desde)
+    return frame
+
+
+def _cruce_acotado(
+    traza: Traza, linea: LineaDetencion, desde: int | None = None
+) -> tuple[int | None, int | None]:
+    """El frame del cruce y el último en que todavía estaba de este lado.
+
+    Los dos juntos ACOTAN el cruce: ocurrió entre uno y otro. Con `c_inicio` solo
+    no alcanza para afirmar cuándo fue, porque entre dos frames pasan décimas.
+
+    El segundo es `None` cuando el vehículo aparece ya cruzando —ahí no hay nada
+    que acote por abajo— y también cuando cruza en su primera detección.
+    """
     detecciones = traza.detecciones
     if not detecciones:
-        return None
+        return None, None
     referencia = linea.lado(detecciones[0].centro_inferior())
     if referencia == 0:
-        return detecciones[0].frame
+        return detecciones[0].frame, None
+    previo = None
     for d in detecciones:
         if desde is not None and d.frame < desde:
             continue
         punto = d.centro_inferior()
         if _cruzo(linea, punto, referencia) and linea.dentro_del_tramo(punto):
-            return d.frame
-    return None
+            return d.frame, previo
+        previo = d.frame
+    return None, None
 
 
 def _primer_frame_saliendo(
@@ -111,6 +128,29 @@ def _primer_frame_saliendo(
     return min(frames, default=None)
 
 
+# Cuánto se tiene que haber movido un vehículo entre sus dos últimas detecciones
+# para darlo por EN MARCHA, en píxeles del borde inferior de su caja.
+#
+# Separa dos cosas que el código confundía: el que se quedó parado sobre la senda
+# —ése no atravesó y se descarta bien— del que seguía andando cuando se terminó la
+# ráfaga. Un vehículo detenido no se mueve; uno andando recorre decenas de píxeles
+# entre frames separados por décimas, incluso lejos de la cámara.
+#
+# Se elige chico a propósito. Equivocarse hacia "estaba andando" cuesta una
+# revisión; equivocarse hacia "estaba parado" descarta la infracción en silencio,
+# que es el error caro de este sistema.
+PIXELES_PARA_ESTAR_EN_MARCHA = 6.0
+
+
+def _seguia_andando(traza) -> bool:
+    """Si el vehículo todavía se movía en sus últimas detecciones."""
+    d = traza.detecciones
+    if len(d) < 2:
+        return False
+    a, b = d[-2].centro_inferior(), d[-1].centro_inferior()
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5 >= PIXELES_PARA_ESTAR_EN_MARCHA
+
+
 def analizar_cruces(
     trazas: list[Traza],
     entrada: LineaDetencion,
@@ -137,21 +177,33 @@ def analizar_cruces(
     ancho, alto = tamano
     infractores = []
     for traza in trazas:
-        entra = _primer_frame_cruzando(traza, entrada)
+        entra, previo = _cruce_acotado(traza, entrada)
         if entra is None:
             continue    # no llegó a entrar a la senda
         sale = _primer_frame_saliendo(traza, salidas, entra)
         confirmada = sale is not None
         if not confirmada:
-            if ultimo_frame is None or traza.ultimo_frame >= ultimo_frame:
-                continue    # sigue sobre la senda al terminar la ráfaga: no atravesó
+            llega_al_final = ultimo_frame is None or traza.ultimo_frame >= ultimo_frame
+            # Llegar al final de la ráfaga sin cruzar la salida se descartaba
+            # siempre, con el argumento de que era un vehículo que se quedó sobre
+            # la senda. Vale sólo si estaba DETENIDO. Si seguía andando, lo único
+            # que pasó es que se terminó la ráfaga antes de que llegara a la línea
+            # de salida —pasa cuando esa línea quedó marcada lejos— y descartarlo
+            # tira una infracción real al balde sin que nadie se entere, que es el
+            # error más caro de este sistema.
+            #
+            # Medido el 20/08 sobre 205 análisis: 45 casos —el 22%— salían como "el
+            # vehículo no cruza la línea de detención", y en `pocito/813/B` hay 516
+            # px entre la línea y la salida.
+            if llega_al_final and not _seguia_andando(traza):
+                continue    # parado sobre la senda al terminar: ése no atravesó
             sale = traza.ultimo_frame   # hasta acá se lo vio
 
         visibles = [d for d in traza.detecciones if d.frame <= sale]
         completos = [d for d in visibles if not d.toca_borde(ancho, alto)]
         infractores.append(Infractor(
             traza=traza,
-            cruce=Cruce(c_inicio=entra, c_fin=sale),
+            cruce=Cruce(c_inicio=entra, c_fin=sale, c_previo=previo),
             visibilidad=Visibilidad(
                 v_completo=min((d.frame for d in completos), default=None),
                 v_parcial=min((d.frame for d in visibles), default=None),

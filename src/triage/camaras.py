@@ -17,6 +17,50 @@ class CamaraNoCalibrada(Exception):
     """No hay línea de detención para esta cámara. Requiere dos clics del operador."""
 
 
+# Cuánto TIR se le exige a los frames del acta en una cámara SIN el gabinete
+# marcado. EN CERO: apagado por decisión del operador.
+#
+# POR QUÉ SE APAGÓ, para que no lo vuelva a encender el que lea esto de apuro.
+#
+# Existe porque la lámpara llega tarde al contador: hay frames con el TIR ya en
+# rojo y el gabinete todavía en amarillo, y un acta armada con ellos muestra el
+# amarillo. Eso es real y está medido — en UNA cámara, donde el retardo vale 0.4 s.
+#
+# El problema es que como instrumento es romo: corta por TIR, así que se lleva
+# puestas las actas buenas con TIR bajo junto con las malas. Medido sobre las 149
+# actas archivadas, en 0.6 rechazaba 33 y el invariante de rojo por sí solo rechaza
+# 11: el margen agregaba 22 rechazos —el 15% de todas las actas— y sobre `812/B`,
+# la única cámara con la lámpara medida, no atrapaba ni una mala que el invariante
+# no atrapara ya.
+#
+# O sea: costo cierto sobre las 57 cámaras contra un beneficio medido en una, y
+# ninguna acta mala de más atrapada. El operador lo rechazó y tiene razón.
+#
+# LO QUE QUEDA CUBRIENDO ESE HUECO es el invariante de rojo, que no se configura
+# —un campo con TIR 0.0 está en amarillo y punto— y la ROI del gabinete donde esté
+# marcada y validada, que sobre `812/B` atrapa las mismas 4 actas malas sacrificando
+# cero buenas. Ése es el camino: medir en vez de suponer, cámara por cámara.
+MARGEN_LAMPARA_SIN_ROI = 0.0
+
+# Cuanto antes del final de la fase roja se dejan de tomar frames para el acta.
+#
+# Es el ESPEJO de `margen_lampara` y por el mismo motivo fisico —la lampara y el
+# contador no cambian en el mismo instante— pero en la otra punta y con otra
+# magnitud. Al arrancar el rojo el desfase eran decimas; al terminarlo la lampara
+# ya muestra verde bastante antes de que el contador llegue al tope.
+#
+# Lo destapo `FV520260811122812_T027_00B`: rojo de 75 s, con `foto2` en TIR 74.0 y
+# el fin del video en 75.0, y las dos fotos con la luz ya cambiada. Un acta con el
+# video terminando en verde no se sostiene delante de nadie.
+#
+# Dos segundos es la primera estimacion y va por camara, como todo lo demas de
+# este estilo: si en alguna esquina sigue apareciendo verde, se sube ahi. Cuesta
+# poco porque la mediana del TIR de cruce esta entre 3 y 5 segundos, o sea que los
+# frames del acta caen al PRINCIPIO del rojo en casi todos los casos; los unicos
+# que toca son los cruces tardios, que son justo los riesgosos.
+MARGEN_FIN_ROJO = 2.0
+
+
 def clave_camara(url: str) -> str:
     """Identidad de la cámara, derivada de la ruta de la URL del frame.
 
@@ -121,7 +165,22 @@ class ConfigCamara:
     margen_acta: int = 0
     margen_video: int = 5
     margen_foto1: int = 3
-
+    # Cuánto TIR se le exige a los cuatro frames del acta, en segundos.
+    #
+    # No es un margen de criterio sino de RETARDO FÍSICO: la lámpara llega tarde al
+    # contador. Medido sobre 177 frames de la cámara `pocito/3/812/B`, el gabinete
+    # sigue mostrando amarillo hasta TIR 0.4, y recién desde 0.6 el rojo está
+    # encendido en todos. Un acta armada con frames de esa franja tiene el TIR en
+    # rojo y la lámpara en amarillo: el cruce puede ser una infracción legítima y
+    # la foto igual no se sostiene delante de nadie.
+    #
+    # Por cámara porque el retardo es del controlador de esa esquina y no hay
+    # ninguna razón para que sea igual en todas. El valor por defecto es 2.5 veces
+    # el retardo medido, que es lo único medido hasta ahora.
+    # Lo pone `margen_por_defecto` según haya gabinete marcado o no. Se puede fijar
+    # a mano y ahí manda lo que se fije.
+    margen_lampara: float = MARGEN_LAMPARA_SIN_ROI
+    margen_fin_rojo: float = MARGEN_FIN_ROJO
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
         return [
@@ -168,6 +227,8 @@ class RepositorioCamaras:
             margen_acta=datos["margen_acta"],
             margen_foto1=datos.get("margen_foto1", 3),
             margen_video=datos["margen_video"],
+            margen_lampara=datos.get("margen_lampara", MARGEN_LAMPARA_SIN_ROI),
+            margen_fin_rojo=datos.get("margen_fin_rojo", MARGEN_FIN_ROJO),
         )
 
     def guardar(self, config: ConfigCamara) -> None:

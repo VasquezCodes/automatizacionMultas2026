@@ -43,6 +43,11 @@ TOLERANCIA_COHERENCIA = 0.05
 # de por buena, y sobre cuantos frames se vota. Ver `fases_consensuadas`.
 UMBRAL_CONSENSO_FASES = 0.6
 
+# Cuanto puede "bajar" el TIR entre dos frames sin que se lo tome por un error. El
+# contador se lee con una decima, asi que cualquier retroceso real es de al menos
+# 0.1: esto solo absorbe el redondeo del punto flotante.
+TOLERANCIA_TIR = 0.01
+
 # Piso de plausibilidad para la duracion del rojo, en segundos. Las medidas
 # reales van de 75 a 88; por debajo de esto es una lectura equivocada.
 DURACION_MINIMA_DE_ROJO = 20
@@ -56,6 +61,24 @@ class Formulario(BaseModel):
     foto2: int | None = None
     fotoVideoDesde: int | None = None
     fotoVideoHasta: int | None = None
+
+
+class Acta(BaseModel):
+    """Una multa: los seis campos del formulario y donde recortar la chapa.
+
+    Existe porque una rafaga puede tener MAS DE UN infractor, y cada uno necesita
+    su propia acta con sus propios cuatro frames: `foto1` y `foto2` salen del cruce
+    de ESE vehiculo, no de la rafaga. Dos autos que cruzan con dos segundos de
+    diferencia dan dos juegos de numeros distintos.
+
+    En el portal se separan con el boton "Aprobar y Generar otra", que cierra la
+    actual y deja el formulario limpio para la siguiente sobre la misma rafaga.
+    """
+
+    formulario: Formulario = Formulario()
+    patente: str | None = None
+    patente_score: float = 0.0
+    recuadro_patente: dict = {}
 
 
 class Veredicto(BaseModel):
@@ -82,6 +105,25 @@ class Veredicto(BaseModel):
     # -medido, cayo sobre el costado del vehiculo en vez de la chapa-.
     recuadro_patente: dict = {}
     formulario: Formulario = Formulario()
+    # Una entrada por vehiculo a multar, en el orden en que hay que cargarlas.
+    #
+    # Vacia en el caso normal —un solo infractor—, donde los campos de arriba ya
+    # dicen todo. Se llena solo cuando cruzaron varios en rojo: ahi los campos de
+    # arriba son los de la PRIMERA acta, para que todo lo que ya lee un veredicto
+    # (el panel, el archivo, el registro) siga funcionando igual, y esta lista
+    # lleva las N completas.
+    actas: list[Acta] = []
+    # Cuántos vehículos QUEDARON SIN ACTA pudiendo haber sido infractores: los que
+    # cruzaron en rojo pero no se les pudo armar el acta, y los que cruzaron con el
+    # TIR sin determinar. Los que cruzaron en amarillo NO cuentan: no son
+    # infractores, así que no dejaron nada pendiente.
+    #
+    # NO cambia cómo se cierra el caso: se emite lo que se pueda y se aprieta
+    # `Aprobar` igual, por decisión del operador. Lo que cambia es cómo queda
+    # anotado —`APROBADO_PARCIAL_BOT` en vez de `APROBADO_BOT`— porque estas son
+    # multas que se dejan de emitir y el caso no vuelve a aparecer: sin contarlas
+    # aparte, la pérdida es invisible.
+    sin_acta: int = 0
 
 
 def _log_seguimiento(imagenes, cajas, infractores) -> None:
@@ -149,16 +191,36 @@ def _recuadro_de_chapa(dominio, traza, evidencia, tamano) -> dict:
     return {} if caja is None else {"frame": indice, "caja": list(caja)}
 
 
-def cruzo_en_rojo(indice_cruce: int, tir_por_indice: dict[int, float]) -> bool:
-    """Si el vehiculo que cruzo en ese frame lo hizo con el rojo ya iniciado.
+# Con qué luz cruzó un vehículo. Son TRES estados y no dos, y la diferencia entre
+# el segundo y el tercero es la que decide si sale un acta contra alguien.
+EN_ROJO = "ROJO"
+EN_AMARILLO = "AMARILLO"
+SIN_DETERMINAR = "SIN_DETERMINAR"
 
-    TIR 0.0 es el contador clavado mientras no hay rojo: cruzo en amarillo y no
-    corresponde multa. Un frame sin TIR determinado cuenta como candidato, porque
-    callarse no es absolver: descartarlo dejaria pasar a otro vehiculo como unico
-    infractor y se emitiria un acta sin que nadie mire la duda.
+
+def color_del_cruce(indice_cruce: int, tir_por_indice: dict[int, float]) -> str:
+    """Con qué luz cruzó el vehículo que pasó la línea en ese frame.
+
+    - `EN_ROJO`: el contador marca más de 0.0. Es infractor.
+    - `EN_AMARILLO`: el contador está clavado en 0.0, que es lo que hace mientras
+      no hay rojo. **No es infractor**, y no se lo multa ni se lo cuenta.
+    - `SIN_DETERMINAR`: ese frame no tiene TIR. No se sabe. No se puede multar
+      —sería un acta contra alguien de quien no consta que cruzó en rojo— ni se
+      puede ignorar, porque callarse no es absolver.
+
+    ESTO ERA UN BOOLEANO Y EL TERCER ESTADO VIAJABA COMO ROJO. La razón era buena
+    mientras la consecuencia de tener más de un candidato fuera mandar el caso
+    entero a revisión: ahí "no se sabe" y "cruzó en rojo" llevaban al mismo lugar,
+    que era que lo mirara una persona.
+
+    Desde que se emiten las actas de a una, esa misma equivalencia significa multar
+    sin saber. Un vehículo cuyo TIR no se pudo leer terminaría con acta emitida y
+    nadie se enteraría de la duda.
     """
     tir = tir_por_indice.get(indice_cruce)
-    return tir is None or tir > 0
+    if tir is None:
+        return SIN_DETERMINAR
+    return EN_ROJO if tir > 0 else EN_AMARILLO
 
 
 def _revision(motivo: str) -> Veredicto:
@@ -230,6 +292,42 @@ def _incoherencia(lecturas: list[LecturaFrame]) -> str | None:
     )
 
 
+def _tir_retrocede(lecturas: list[LecturaFrame]) -> str | None:
+    """El TIR no puede BAJAR cuando el índice de ráfaga avanza.
+
+    El rojo arrancó una sola vez y el contador sube desde ahí, clavado en 0.0
+    mientras dura el amarillo. Y `_orden_discrepante` ya garantiza que avanzar un
+    índice es avanzar en el tiempo. Así que la serie de TIR ordenada por índice
+    tiene que ser no decreciente, siempre.
+
+    ESTA GUARDA FALTABA Y COSTÓ UN ACTA. En la ráfaga `812…20260816153056` el
+    frame 1 salió con TIR 9.2 mientras el frame 6 tenía 0.2 y el 0 tenía 0.0: nueve
+    segundos de rojo entre dos frames separados por décimas. Ese único valor mal
+    leído fue tomado como el arranque del rojo, el cruce del frame 1 pasó a contar
+    como "en rojo" con el semáforo todavía en amarillo, y salió una multa que no
+    correspondía.
+
+    Ninguna de las otras dos guardas lo veía. `_incoherencia` compara
+    `timestamp − TIR` y excluye los frames en amarillo —donde el contador está
+    clavado en 0.0 y la resta no da la constante—, que son justamente los que este
+    valor contradecía. `_orden_discrepante` compara órdenes por timestamp, no
+    valores de TIR.
+
+    Es la verificación más barata de las tres y la única que mira la FORMA de la
+    serie en vez de un valor suelto.
+    """
+    por_indice = sorted(lecturas, key=lambda l: l.indice)
+    for antes, despues in zip(por_indice, por_indice[1:]):
+        if despues.tir < antes.tir - TOLERANCIA_TIR:
+            return (
+                f"el TIR retrocede a lo largo de la ráfaga: el frame {antes.indice} "
+                f"marca {antes.tir} y el {despues.indice} marca {despues.tir}. El "
+                f"contador del rojo sólo sube, así que alguna de las dos lecturas "
+                f"del overlay es incorrecta"
+            )
+    return None
+
+
 def _orden_discrepante(lecturas: list[LecturaFrame]) -> str | None:
     """El índice de la URL y el timestamp del overlay tienen que dar el mismo orden.
 
@@ -260,7 +358,11 @@ def _orden_discrepante(lecturas: list[LecturaFrame]) -> str | None:
     )
 
 
+# Lo CONFIRMADO: valores que dos rafagas independientes leyeron igual.
 _fases_por_camara: dict[str, dict[str, int]] = {}
+# Lo que dijo la ULTIMA rafaga y todavia nadie corroboro. No se usa para nada
+# salvo compararlo con la proxima.
+_candidatas_por_camara: dict[str, dict[str, int]] = {}
 _candado_fases = threading.Lock()
 
 
@@ -268,6 +370,7 @@ def olvidar_fases(camara: str) -> None:
     """Descarta las fases guardadas de una camara. Para tests y recalibraciones."""
     with _candado_fases:
         _fases_por_camara.pop(camara, None)
+        _candidatas_por_camara.pop(camara, None)
 
 
 def fases_consensuadas(
@@ -296,9 +399,12 @@ def fases_consensuadas(
     """
     if camara is not None:
         with _candado_fases:
-            guardadas = _fases_por_camara.get(camara)
-        if guardadas:
-            return guardadas
+            confirmadas = _fases_por_camara.get(camara)
+        # Se corta por `rojo` y no por "hay algo": es el unico valor que se usa, y
+        # con "hay algo" una camara que confirmo `verde` primero no volveria a
+        # intentar nunca con el rojo.
+        if confirmadas and "rojo" in confirmadas:
+            return confirmadas
 
     votos: dict[str, Counter] = defaultdict(Counter)
     for indice in sorted(imagenes)[:FRAMES_PARA_FASES]:
@@ -310,31 +416,114 @@ def fases_consensuadas(
         valor, apoyo = cuenta.most_common(1)[0]
         if apoyo >= UMBRAL_CONSENSO_FASES * sum(cuenta.values()):
             acordadas[fase] = valor
-    if camara is not None and acordadas:
-        with _candado_fases:
-            _fases_por_camara[camara] = acordadas
-    return acordadas
+    if camara is None:
+        return acordadas
+
+    # Un valor se usa recien cuando DOS rafagas distintas leyeron lo mismo.
+    #
+    # Antes bastaba una: la primera que juntara mayoria fijaba el valor para
+    # siempre, y una sola lectura mala decidia todas las rafagas siguientes de esa
+    # camara. Medido sobre los 382 casos archivados el 19/08: en `pocito/A`, cuyo
+    # rojo real son 75 s -leido a ojo del overlay-, quedo fijado `71` y 19 rafagas
+    # se rechazaron enteras contra ese numero. La linea del rojo de esa esquina se
+    # lee `87, 8, 887, 72, 726, 75, 1` segun el frame; la mayoria del 72% cae en
+    # `87`, que tampoco es el valor real. El umbral del 60% no alcanza porque el
+    # error no es aleatorio dentro de una rafaga: el mismo frame borroso se lee mal
+    # igual en todos los intentos.
+    #
+    # Dos rafagas son dos escenas distintas, con otra luz y otro fondo detras del
+    # texto. Que coincidan significa algo que la mayoria dentro de una sola no.
+    #
+    # La primera rafaga de cada camara se abstiene, y esta bien: el guard es la
+    # tercera verificacion del overlay, no la unica.
+    with _candado_fases:
+        candidatas = _candidatas_por_camara.get(camara, {})
+        corroboradas = {f: v for f, v in acordadas.items() if candidatas.get(f) == v}
+        _candidatas_por_camara[camara] = acordadas
+        if corroboradas:
+            _fases_por_camara[camara] = {
+                **_fases_por_camara.get(camara, {}), **corroboradas
+            }
+        return dict(_fases_por_camara.get(camara, {}))
 
 
-def _tir_imposible(lecturas: list[LecturaFrame], fases: dict[str, int]) -> str | None:
-    """El TIR no puede superar la duración de la fase roja de esa esquina.
+def _tir_del_cruce_imposible(tir: float, fases: dict[str, int]) -> str | None:
+    """El TIR del frame del CRUCE no puede superar la duración del rojo.
 
     Tercera verificación independiente del overlay, después del invariante
-    `timestamp − TIR` y del cruce de órdenes. Solo se aplica cuando la ráfaga
-    acordó una duración de rojo; si no la acordó, no se concluye nada.
+    `timestamp − TIR` y del cruce de órdenes. Solo se aplica cuando la cámara tiene
+    una duración de rojo confirmada; si no la tiene, no se concluye nada.
+
+    MIRA UN SOLO FRAME, Y ES A PROPOSITO.
+
+    Miraba todos los de la rafaga y abortaba el caso entero si cualquiera se
+    pasaba: sin `frame_cruce`, sin formulario, sin nada. Eso resultó estar mal por
+    dos motivos, los dos medidos sobre los 382 casos archivados el 19/08.
+
+    El primero es que los frames posteriores al cruce no sostienen ninguna
+    afirmación del acta. El TIR que decide la multa es el del cruce; que la ráfaga
+    siga disparando después y el contador siga subiendo no dice nada del caso.
+
+    El segundo es que el contador PASA de la duración nominal, así que el chequeo
+    sobre toda la rafaga da falsos positivos por diseño. En `pocito/B` el rojo real
+    son 72 s y hay una infracción aprobada con TIR de cruce 72.2. En `pocito/A`,
+    con rojo real de 75 s, las rafagas rechazadas iban de TIR 71 a 79.
+
+    Y el sesgo no era aleatorio: al descartar por los frames del final, se comía
+    justo los cruces al final del rojo —el que se adelanta al verde—, que son
+    infracciones tan válidas como las del principio.
     """
     rojo = fases.get("rojo")
-    # Una fase roja de pocos segundos no existe: las medidas van de 75 a 88. Un
-    # valor asi es una lectura mala, y creerle haria que TODO frame la supere y
-    # que la rafaga entera se vaya a revision.
+    # Una fase roja de pocos segundos no existe: las medidas van de 72 a 88. Un
+    # valor asi es una lectura mala, y creerle haria que TODO cruce la supere.
     if rojo is None or rojo < DURACION_MINIMA_DE_ROJO:
         return None
-    excedidos = [f"frame {l.indice} (TIR {l.tir})" for l in lecturas if l.tir > rojo]
-    if not excedidos:
+    if tir <= rojo:
         return None
     return (
-        f"el TIR supera la duración de la fase roja de esta esquina ({rojo}s) en: "
-        + ", ".join(excedidos)
+        f"el TIR del cruce ({tir}s) supera la duración de la fase roja de esta "
+        f"esquina ({rojo}s): alguna de las dos lecturas del overlay es incorrecta"
+    )
+
+
+def _repetida(veredicto: Veredicto, ya_multadas) -> Veredicto:
+    """Baja a revisión el veredicto cuya patente ya se multó hace poco.
+
+    Dos caminos llevan a multar dos veces por un mismo cruce, y ninguno es raro:
+    las cámaras `A` y `B` de una esquina capturan al mismo vehículo en el mismo
+    cruce —dos eventos, una infracción—, y la cola devuelve los casos salteados,
+    así que un caso vuelve a aparecer.
+
+    Va a REVISIÓN y no a NO_INFRACCIÓN porque puede ser legítima: el mismo vehículo
+    cruzando en rojo otra vez, más tarde. Lo que no se puede es emitirla sola.
+
+    Basta UNA patente repetida para frenar el caso entero, aunque las otras actas
+    estén bien. Emitir las demás y callar la repetida dejaría el caso cerrado con
+    una duda sin resolver, y una multa duplicada es de lo más caro que puede pasar
+    acá: es cobrarle dos veces a una persona por una sola cosa.
+    """
+    if veredicto.decision is not Decision.INFRACCION or not ya_multadas:
+        return veredicto
+    try:
+        recientes = ya_multadas()
+    except Exception:
+        # Que falle la consulta nunca puede tumbar un análisis.
+        log.exception("no se pudieron leer las patentes ya multadas")
+        return veredicto
+    patentes = [a.patente for a in veredicto.actas] or [veredicto.patente]
+    repes = sorted({p for p in patentes if p and p in recientes})
+    if not repes:
+        return veredicto
+    return veredicto.model_copy(
+        update={
+            "decision": Decision.REVISION,
+            "motivo": (
+                f"{', '.join(repes)} ya tiene una multa emitida entre las últimas: "
+                f"puede ser el mismo cruce visto por la otra cámara de la esquina, o "
+                f"el mismo caso que volvió a la cola. Si es una infracción nueva, "
+                f"cargala a mano"
+            ),
+        }
     )
 
 
@@ -343,6 +532,7 @@ def analizar_rafaga(
     repo_camaras: RepositorioCamaras,
     api_key: str,
     archivador=None,
+    ya_multadas=None,
 ) -> Veredicto:
     """El veredicto de una ráfaga.
 
@@ -353,7 +543,9 @@ def analizar_rafaga(
     guardar es una consecuencia del análisis, no parte de él.
     """
     vistas: dict = {}
-    veredicto = _con_la_rafaga(urls, repo_camaras, api_key, vistas)
+    veredicto = _repetida(
+        _con_la_rafaga(urls, repo_camaras, api_key, vistas), ya_multadas
+    )
     if archivador is not None:
         try:
             archivador(vistas.get("crudos", {}), vistas.get("imagenes", {}), veredicto)
@@ -431,10 +623,12 @@ def _analizar(
     for guarda in (
         _incoherencia(lecturas),
         _orden_discrepante(lecturas),
-        _tir_imposible(lecturas, fases),
+        _tir_retrocede(lecturas),
     ):
         if guarda is not None:
             return _revision(guarda)
+    # El tercer guard NO va acá: necesita saber en qué frame cruzó, y eso todavía
+    # no se sabe. Se aplica más abajo, cuando hay cruce.
 
     frames = [Frame(indice=l.indice, tir=l.tir) for l in lecturas]
     tir_por_indice = {f.indice: f.tir for f in frames}
@@ -459,21 +653,150 @@ def _analizar(
     # 14/08: contandolos juntos salian 6 a revision por multiples vehiculos; de
     # esas, 2 tenian una sola infraccion y la otra habia cruzado en amarillo.
     # Las 4 restantes tienen dos infractores de verdad y siguen yendo a revision.
-    culpables = [i for i in infractores if cruzo_en_rojo(i.cruce.c_inicio, tir_por_indice)]
-    if len(culpables) > 1:
-        # Cada uno tendria su propia acta y su propia patente. El servicio todavia
-        # devuelve un veredicto por rafaga, asi que emitir uno solo seria elegir a
-        # cual de los dos multar. Va a revision hasta que la respuesta sea una lista.
-        return _revision(
-            f"cruzaron la senda en rojo {len(culpables)} vehiculos "
-            f"(frames {[i.cruce.c_inicio for i in culpables]}): "
-            f"cada uno necesita su propia acta"
-        )
+    # Los tres grupos. Los del amarillo no son infractores: no se los multa, y
+    # tampoco cuentan como "quedó uno sin acta" —no había acta que hacerles—.
+    por_color: dict[str, list] = {EN_ROJO: [], EN_AMARILLO: [], SIN_DETERMINAR: []}
+    for i in infractores:
+        por_color[color_del_cruce(i.cruce.c_inicio, tir_por_indice)].append(i)
+    culpables = por_color[EN_ROJO]
+    sin_juzgar = por_color[SIN_DETERMINAR]
+    comunes = dict(
+        frames=frames,
+        tir_por_indice=tir_por_indice,
+        fases=fases,
+        config=config,
+        imagenes=imagenes,
+        frames_url=frames_url,
+        repo_camaras=repo_camaras,
+        api_key=api_key,
+        tamano=(ancho, alto),
+    )
+    # Por el camino general cuando hay más de uno a multar, y también cuando hay
+    # uno solo pero quedó algún vehículo sin poder juzgar: en los dos casos el
+    # cierre en el portal es distinto.
+    if len(culpables) > 1 or (culpables and sin_juzgar):
+        return _varias_actas(culpables, comunes, sin_juzgar=len(sin_juzgar))
 
     # Sin ningun candidato en rojo el caso igual necesita un cruce del que hablar:
     # se toma el primero para que la evidencia concluya NO_INFRACCION con el frame
     # y el motivo a la vista, en vez de un veredicto mudo.
-    elegido = (culpables or infractores or [None])[0]
+    # `sin_juzgar` antes que `infractores`: si hay uno del que no se pudo leer el
+    # TIR, el veredicto tiene que hablar de ÉSE y no de otro que cruzó en amarillo.
+    elegido = (culpables or sin_juzgar or infractores or [None])[0]
+    return _acta_de(elegido, **comunes)
+
+
+
+def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
+    """Un acta por cada vehículo que se pueda multar, y ninguna por los demás.
+
+    Cada infractor se analiza entero y por separado —sus cuatro frames, su
+    patente, su recuadro— porque los cuatro números del acta salen del cruce de ESE
+    vehículo. Dos autos que cruzan con dos segundos de diferencia dan dos juegos
+    distintos, y cargar los de uno en el acta del otro documentaría mal las dos.
+
+    SE MULTA A LOS QUE SE PUEDE Y NO SE ARRASTRA AL RESTO. Antes era todo o nada:
+    si a una sola acta le faltaba algo, iba a revisión el caso completo y no se
+    emitía ninguna. Por decisión del dueño del sistema se emiten las que salen, y
+    las que no —patente ilegible, no se vio despejar la bocacalle— quedan contadas
+    en `sin_acta`, que es lo que hace que el caso se cierre con `Siguiente` y
+    vuelva a la cola en vez de darse por resuelto.
+
+    `sin_juzgar` son los vehículos cuyo TIR no se pudo leer. No se multan —no
+    consta que cruzaran en rojo— pero sí cuentan como pendientes, por lo mismo:
+    callarse no es absolver.
+
+    Y NO SE EMITEN DOS ACTAS CON LA MISMA PATENTE. Si el seguimiento parte un
+    vehículo en dos trazas, esto se ve como dos infractores y serían dos multas a
+    la misma persona por cruzar una vez. Es el error más caro que puede cometer
+    esta rama. Las repetidas se descartan TODAS —no se elige una, porque no hay con
+    qué elegir— y quedan como pendientes.
+    """
+    armadas = [(c, _acta_de(c, **comunes)) for c in culpables]
+
+    fallidas = [
+        f"el del frame {c.cruce.c_inicio} ({a.motivo})"
+        for c, a in armadas
+        if a.decision is not Decision.INFRACCION
+    ]
+    salieron = [(c, a) for c, a in armadas if a.decision is Decision.INFRACCION]
+
+    patentes = [a.patente for _c, a in salieron]
+    repetidas = {p for p in patentes if p and patentes.count(p) > 1}
+    if repetidas:
+        fallidas += [
+            f"el del frame {c.cruce.c_inicio} (la patente {a.patente} aparece en "
+            f"más de un vehículo: probablemente el seguimiento partió uno en dos)"
+            for c, a in salieron
+            if a.patente in repetidas
+        ]
+        salieron = [(c, a) for c, a in salieron if a.patente not in repetidas]
+
+    pendientes = len(fallidas) + sin_juzgar
+    cruzaron = len(culpables) + sin_juzgar
+
+    if not salieron:
+        return _revision(
+            f"cruzaron la senda en rojo {cruzaron} vehiculos y no se pudo armar "
+            f"ninguna acta: " + "; ".join(fallidas or ["ninguno tiene el TIR leído"])
+        )
+
+    actas = [a for _c, a in salieron]
+    if pendientes:
+        motivo = (
+            f"{len(actas)} de {cruzaron} vehiculos con acta "
+            f"(frames {[c.cruce.c_inicio for c, _a in salieron]}). "
+            f"Quedaron {pendientes} sin acta: " + "; ".join(fallidas)
+            + (f"; {sin_juzgar} con el TIR del cruce sin determinar" if sin_juzgar else "")
+        )
+    else:
+        motivo = (
+            f"cruzaron la senda en rojo {len(actas)} vehiculos "
+            f"(frames {[c.cruce.c_inicio for c, _a in salieron]}): "
+            f"{len(actas)} actas, una por cada uno"
+        )
+
+    return actas[0].model_copy(
+        update={
+            "motivo": motivo,
+            "sin_acta": pendientes,
+            "actas": [
+                Acta(
+                    formulario=a.formulario,
+                    patente=a.patente,
+                    patente_score=a.patente_score,
+                    recuadro_patente=a.recuadro_patente,
+                )
+                for a in actas
+            ],
+        }
+    )
+
+
+def _acta_de(
+    elegido,
+    *,
+    frames,
+    tir_por_indice,
+    fases,
+    config,
+    imagenes,
+    frames_url,
+    repo_camaras,
+    api_key,
+    tamano,
+) -> Veredicto:
+    """El veredicto de UN vehiculo: sus cuatro frames, su patente, su recuadro.
+
+    Separada de `_analizar` para poder llamarla una vez por infractor. Cuando
+    cruzan varios en rojo, cada uno necesita su propia acta con sus propios
+    `foto1`, `foto2`, `fotoVideoDesde` y `fotoVideoHasta`: los frames salen del
+    cruce de ESE vehiculo, no de la rafaga, asi que dos infractores de la misma
+    rafaga dan cuatro numeros distintos cada uno.
+
+    `elegido` puede ser None: una rafaga donde nadie cruzo igual necesita un
+    veredicto con el motivo a la vista, no un veredicto mudo.
+    """
     # UNA sola referencia al vehículo del caso, y de acá salen todas. Estuvieron
     # separadas —la patente se leía de `elegido` y el recuadro se calculaba sobre
     # `infractores[0]`— y con eso el recorte del acta apuntaba a OTRO vehículo
@@ -485,6 +808,14 @@ def _analizar(
         if elegido is not None
         else (None, None, True)
     )
+
+    # El tercer guard del overlay, acá y no arriba: recién ahora se sabe cuál es el
+    # frame del cruce, que es el único TIR que sostiene la multa.
+    if cruce is not None and cruce.c_inicio in tir_por_indice:
+        guarda = _tir_del_cruce_imposible(tir_por_indice[cruce.c_inicio], fases)
+        if guarda is not None:
+            return _revision(guarda)
+
     resultado = seleccionar_evidencia(
         frames=frames,
         cruce=cruce,
@@ -493,6 +824,16 @@ def _analizar(
         margen_video=config.margen_video,
         salida_confirmada=salida_confirmada,
         margen_foto1=config.margen_foto1,
+        margen_lampara=config.margen_lampara,
+        margen_fin_rojo=config.margen_fin_rojo,
+        # La misma cota que usa `_tir_del_cruce_imposible`, con el mismo piso de
+        # plausibilidad: un rojo leído por debajo de 20s es una lectura mala, y
+        # creerle rechazaría todo frame del acta.
+        techo_tir=(
+            fases.get("rojo")
+            if (fases.get("rojo") or 0) >= DURACION_MINIMA_DE_ROJO
+            else None
+        ),
     )
 
     veredicto = Veredicto(decision=resultado.decision, motivo=resultado.motivo)
@@ -506,6 +847,7 @@ def _analizar(
     # video: el operador elige los otros dos y no los cuatro.
     if resultado.decision is not Decision.INFRACCION:
         return con_formulario(veredicto, ev, camara)
+
     # El veredicto se apoya en el TIR del frame donde el frente cruzó la línea. Si
     # ese frame quedó sin TIR determinado, no hay con qué afirmar que cruzó en rojo.
     if cruce.c_inicio not in tir_por_indice:
@@ -567,7 +909,7 @@ def _analizar(
             "patente_valida": dominio.confiable,
             "calidad_foto1": ev.calidad_foto1.value,
             "recuadro_patente": _recuadro_de_chapa(
-                dominio, traza_del_caso, ev, (ancho, alto)
+                dominio, traza_del_caso, ev, tamano
             ),
             "formulario": Formulario(
                 dominio=dominio.texto,

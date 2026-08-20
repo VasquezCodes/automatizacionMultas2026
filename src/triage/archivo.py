@@ -107,25 +107,43 @@ def guardar_caso(
     # no hacen falta: lo que se mira ahí es si había un vehículo cruzando, y eso la
     # hoja de contacto lo muestra.
     if veredicto.decision is Decision.INFRACCION:
-        formulario = veredicto.formulario
-        del_acta = (
-            ("foto1", formulario.foto1),
-            ("foto2", formulario.foto2),
-            ("video_desde", formulario.fotoVideoDesde),
-            ("video_hasta", formulario.fotoVideoHasta),
-        )
-        for nombre, indice in del_acta:
-            if indice is None or indice not in crudos:
-                continue
-            (carpeta / f"{nombre}_{indice:02d}.jpg").write_bytes(crudos[indice])
+        # Una ráfaga puede emitir MÁS DE UN acta, una por vehículo que cruzó en
+        # rojo. Se guardan los frames de todas: cada acta es una multa contra una
+        # persona distinta, y la evidencia de la segunda vale lo mismo que la de la
+        # primera. Con `actas` vacía —el caso normal— la lista tiene un solo
+        # formulario, que es el de arriba.
+        formularios = [a.formulario for a in veredicto.actas] or [veredicto.formulario]
+        for n, formulario in enumerate(formularios, start=1):
+            # El acta única conserva los nombres de siempre; a partir de la segunda
+            # se prefijan, porque `foto1` de un vehículo y `foto1` de otro son
+            # frames distintos y se pisarían.
+            prefijo = "" if len(formularios) == 1 else f"acta{n}_"
+            del_acta = (
+                ("foto1", formulario.foto1),
+                ("foto2", formulario.foto2),
+                ("video_desde", formulario.fotoVideoDesde),
+                ("video_hasta", formulario.fotoVideoHasta),
+            )
+            for nombre, indice in del_acta:
+                if indice is None or indice not in crudos:
+                    continue
+                destino = carpeta / f"{prefijo}{nombre}_{indice:02d}.jpg"
+                destino.write_bytes(crudos[indice])
 
-    recuadro = veredicto.recuadro_patente or {}
-    caja, frame = recuadro.get("caja"), recuadro.get("frame")
-    if caja and frame in imagenes:
+    # Un recorte de chapa por acta, por el mismo motivo.
+    recuadros = [a.recuadro_patente for a in veredicto.actas] or [
+        veredicto.recuadro_patente
+    ]
+    for n, recuadro in enumerate(recuadros, start=1):
+        recuadro = recuadro or {}
+        caja, frame = recuadro.get("caja"), recuadro.get("frame")
+        if not caja or frame not in imagenes:
+            continue
         x1, y1, x2, y2 = caja
         trozo = imagenes[frame][max(0, y1 - 30):y2 + 30, max(0, x1 - 40):x2 + 40]
         if trozo.size:
-            cv2.imwrite(str(carpeta / f"patente_{frame:02d}.jpg"), trozo)
+            prefijo = "" if len(recuadros) == 1 else f"acta{n}_"
+            cv2.imwrite(str(carpeta / f"{prefijo}patente_{frame:02d}.jpg"), trozo)
 
     hoja = hoja_de_contacto(imagenes)
     if hoja is not None:

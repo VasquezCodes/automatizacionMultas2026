@@ -17,6 +17,9 @@ VERSION_CODIGO = "0.1.0"
 
 # `SALTEADO` no es una decision: es la ausencia de una, y por eso queda fuera de
 # la comparacion contra el motor.
+# La aprobacion de una persona.
+APROBADO = "APROBADO"
+
 SALTEADO = "SALTEADO"
 
 # El salteo que hace el asistente solo, sin que nadie mire el caso. Se guarda
@@ -31,6 +34,16 @@ SALTEADO_BOT = "SALTEADO_BOT"
 # de coincidencia daria perfecta para siempre -el motor estaria comparandose
 # consigo mismo- y esa cifra es la que se lee para decidir si el sistema anda.
 APROBADO_BOT = "APROBADO_BOT"
+
+# La aprobacion PARCIAL: el asistente emitio algunas actas de la rafaga y cerro el
+# caso dejando algun vehiculo SIN multar -patente ilegible, o el TIR del cruce sin
+# determinar-.
+#
+# Tiene su propio valor porque es la unica forma de contar multas que se dejan de
+# emitir. El caso queda cerrado y no vuelve a aparecer, asi que ese vehiculo no lo
+# va a mirar nadie: sin separar esta cifra de APROBADO_BOT, un caso que emitio 2 de
+# 3 actas se ve identico a uno que emitio las 3 y la perdida es invisible.
+APROBADO_PARCIAL_BOT = "APROBADO_PARCIAL_BOT"
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS eventos (
@@ -192,6 +205,51 @@ class Registro:
             ).fetchone()
             return int(fila["id"])
 
+    # Cuantas multas hacia atras se miran para detectar una repetida. UNA.
+    #
+    # Estuvo en veinte y el operador lo bajo, con razon: un mismo vehiculo puede
+    # infringir varias veces, y una ventana ancha se traga esas infracciones
+    # legitimas. La ventana no esta para detectar reincidentes sino para atajar el
+    # duplicado inmediato, que es lo unico que se puede afirmar sin mirar el caso:
+    # el mismo cruce visto por la otra camara de la esquina, servido a continuacion.
+    #
+    # El costo de que sea uno: si la cola mete cualquier otro caso entre los dos
+    # eventos del mismo cruce, el duplicado pasa. Se elige igual, porque el error
+    # en la otra direccion -frenar una infraccion real por parecerse a una vieja-
+    # es el que pierde multas, y de eso hubo demasiado hoy.
+    ULTIMAS_MULTAS = 1
+
+    def patentes_multadas(self, cuantas: int = ULTIMAS_MULTAS) -> set[str]:
+        """Las patentes de las ultimas multas emitidas.
+
+        POR QUE HACE FALTA
+
+        Dos caminos llevan a multar dos veces por un mismo cruce, y ninguno es
+        raro:
+
+        - Las camaras `A` y `B` de una esquina miran la misma calzada y capturan al
+          mismo vehiculo en el mismo cruce. Son dos eventos distintos, con dos
+          `evento_id` distintos, y una sola infraccion.
+        - La cola devuelve los casos que el asistente saltea, asi que un caso vuelve
+          a aparecer. Medido el 20/08: de 205 analisis de ese dia, la enorme mayoria
+          eran re-analisis de casos ya vistos.
+
+        Se mira la PATENTE y no el `evento_id` justamente por el primero: el mismo
+        vehiculo bajo otro id es el caso que un guard por evento no ve.
+
+        Solo cuentan las aprobadas -las que emitieron un acta-. Un caso salteado no
+        multo a nadie y no tiene por que bloquear al siguiente.
+        """
+        with self._conexion() as con:
+            filas = con.execute(
+                "SELECT patente FROM eventos "
+                "WHERE patente IS NOT NULL AND patente != '' "
+                "AND decision_humana IN (?, ?, ?) "
+                "ORDER BY id DESC LIMIT ?",
+                (APROBADO, APROBADO_BOT, APROBADO_PARCIAL_BOT, int(cuantas)),
+            ).fetchall()
+        return {f["patente"] for f in filas}
+
     def registrar_decision(self, fila_id: int, decision_humana: str) -> None:
         with self._conexion() as con:
             con.execute(
@@ -219,8 +277,8 @@ class Registro:
             filas = con.execute(
                 "SELECT decision, decision_humana FROM eventos "
                 "WHERE ciego = 1 AND decision_humana IS NOT NULL "
-                "AND decision_humana NOT IN (?, ?, ?)",
-                (SALTEADO, SALTEADO_BOT, APROBADO_BOT),
+                "AND decision_humana NOT IN (?, ?, ?, ?)",
+                (SALTEADO, SALTEADO_BOT, APROBADO_BOT, APROBADO_PARCIAL_BOT),
             ).fetchall()
             total = con.execute("SELECT COUNT(*) AS n FROM eventos").fetchone()["n"]
             abstenciones = con.execute(
@@ -237,6 +295,10 @@ class Registro:
             aprobados_bot = con.execute(
                 "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
                 (APROBADO_BOT,),
+            ).fetchone()["n"]
+            aprobados_parciales = con.execute(
+                "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
+                (APROBADO_PARCIAL_BOT,),
             ).fetchone()["n"]
 
         coincidencias = sum(
@@ -261,5 +323,10 @@ class Registro:
             # cuanta exposicion tiene el sistema: cada una es un acta contra una
             # persona real que salio del motor y de nadie mas.
             "aprobados_bot": aprobados_bot,
+            # Casos que emitieron actas y cerraron dejando algun vehiculo sin
+            # multar. Es la cuenta de multas que se dejan de emitir: el caso no
+            # vuelve a aparecer, asi que a ese vehiculo no lo mira nadie. Si este
+            # numero crece, se esta perdiendo trabajo que el motor casi resolvio.
+            "aprobados_parciales": aprobados_parciales,
             "tasa_abstencion": abstenciones / total if total else 0.0,
         }

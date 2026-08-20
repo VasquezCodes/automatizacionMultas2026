@@ -28,13 +28,24 @@ class Frame:
 
 @dataclass(frozen=True)
 class Cruce:
-    """Los dos umbrales del cruce.
+    """Los umbrales del cruce, y el último frame en que todavía no había cruzado.
 
     c_inicio: el frente del vehículo pasa la línea. Instante de la infracción.
     c_fin: el vehículo terminó de pasar la línea.
+    c_previo: el último frame en que se lo vio TODAVÍA DETRÁS de la línea.
+
+    `c_previo` es lo que ACOTA el cruce. `c_inicio` sólo dice cuándo se lo vio del
+    otro lado, y entre un frame y el siguiente pasan décimas: el cruce ocurrió en
+    algún momento de ese intervalo, no en `c_inicio`. Para afirmar que fue en rojo
+    hace falta que el intervalo ENTERO caiga dentro del rojo, y eso lo decide
+    `c_previo`, no `c_inicio`.
+
+    Es `None` cuando nunca se lo vio detrás de la línea —aparece ya cruzando—. Ahí
+    el cruce no está acotado por ningún lado y no se puede afirmar cuándo ocurrió.
     """
     c_inicio: int
     c_fin: int
+    c_previo: int | None = None
 
     def __post_init__(self) -> None:
         if self.c_fin < self.c_inicio:

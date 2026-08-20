@@ -108,3 +108,35 @@ def test_buenos_aires_tambien_marca_colectivos_y_eso_es_a_proposito():
     colectivo = ["MicroOmnibus", "Buenos Aires", "365"]
 
     assert "BUENOS AIRES" in coincidencias(colectivo)
+
+
+# --- vehiculos oficiales municipales ----------------------------------------
+
+
+def test_guardia_y_comunal_marcan_vehiculos_oficiales():
+    """Los dos tienen siete letras: entran por el camino difuso, con tolerancia."""
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    assert coincidencias(["GUARDIA", "URBANA"], v) == {"GUARDIA"}
+    assert coincidencias(["DIRECCION", "COMUNAL"], v) == {"COMUNAL"}
+    # Una letra mal leida no los pierde: es el caso normal del OCR sobre chapa.
+    assert coincidencias(["GUARDlA"], v) == {"GUARDIA"}
+    assert coincidencias(["CQMUNAL"], v) == {"COMUNAL"}
+
+
+def test_los_terminos_nuevos_no_marcan_cualquier_cosa():
+    """Con una letra de tolerancia el riesgo es marcar de mas.
+
+    `GUARDERIA` esta a dos letras de `GUARDIA` y no tiene que entrar: seria una
+    revision de mas sobre cada transporte escolar.
+    """
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    assert coincidencias(["GUARDERIA", "INFANTIL"], v) == set()
+    assert coincidencias(["REMIS", "PARTICULAR"], v) == set()

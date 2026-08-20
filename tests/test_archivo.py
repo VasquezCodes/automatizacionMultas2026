@@ -101,3 +101,34 @@ def test_los_casos_viejos_se_borran(tmp_path):
     assert limpiar_viejos(tmp_path, dias=30) == 1
     assert not viejo.exists()
     assert nuevo.exists()
+
+
+def test_una_rafaga_con_dos_actas_guarda_la_evidencia_de_las_dos(tmp_path):
+    """Cada acta es una multa contra una persona distinta.
+
+    La evidencia de la segunda vale lo mismo que la de la primera, y sus frames
+    son OTROS: guardarlos sin prefijo haria que el `foto1` de un vehiculo pisara
+    el del otro.
+    """
+    from triage.veredicto import Acta
+
+    imagenes = {i: np.zeros((100, 200, 3), np.uint8) for i in range(12)}
+    crudos = {i: b"\xff\xd8\xff-jpeg-" + bytes([i]) for i in range(12)}
+    v = Veredicto(
+        decision=Decision.INFRACCION,
+        motivo="cruzaron la senda en rojo 2 vehiculos",
+        formulario=Formulario(foto1=1, foto2=3, fotoVideoDesde=0, fotoVideoHasta=3),
+        actas=[
+            Acta(formulario=Formulario(foto1=1, foto2=3, fotoVideoDesde=0,
+                                       fotoVideoHasta=3)),
+            Acta(formulario=Formulario(foto1=7, foto2=10, fotoVideoDesde=6,
+                                       fotoVideoHasta=11)),
+        ],
+    )
+    carpeta = guardar_caso(tmp_path, "FOTOS/x/3/191/W15_025B.jpg", crudos, imagenes, v)
+
+    assert (carpeta / "acta1_foto1_01.jpg").read_bytes() == crudos[1]
+    assert (carpeta / "acta2_foto1_07.jpg").read_bytes() == crudos[7]
+    assert (carpeta / "acta2_video_hasta_11.jpg").read_bytes() == crudos[11]
+    # Y el acta unica no cambia de nombre: sigue siendo `foto1_NN.jpg`.
+    assert not (carpeta / "foto1_01.jpg").exists()

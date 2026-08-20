@@ -157,6 +157,34 @@ function miniaturaDelFrame(indice) {
 const ANCHO_ESTANDAR = 220
 const HOLGURA_SOBRE_LA_CHAPA = 1.2
 
+// Lo más ancha que puede ser una chapa respecto de su alto, antes de dar por
+// hecho que la caja agarró algo más.
+//
+// Una patente argentina mide 400x130 mm: 3.1 a 1. Medido sobre las 308 cajas
+// archivadas, la mediana da 2.9:1, que es exactamente eso. Las que se pasan de 5:1
+// son nueve, y de esas la más ancha —1050x53, casi 20 a 1— no leyó ninguna
+// patente: no era una chapa, era una franja del frente del vehículo.
+//
+// Se toma 4 y no 3.1 para dejar lugar a la perspectiva: una chapa vista de costado
+// se ve más ancha que alta de lo que es.
+const ASPECTO_MAXIMO_DE_CHAPA = 4
+
+// Tope duro del recorte, en píxeles del cuadro original.
+//
+// El límite de arriba arregla las cajas geométricamente imposibles, pero no las de
+// los COLECTIVOS: ahí la caja se infla en las dos dimensiones a la vez, porque la
+// ventana de la chapa se guarda relativa a la caja del vehículo y un colectivo
+// tiene una caja enorme. Una de 952x119 leyó la patente perfecto y aun así pedía
+// un recorte de 1142 px.
+//
+// 480 sale de dos medidas, y la segunda es la que manda: el 98% de los recortes
+// archivados son de 339 px o menos, PERO hay un recorte manual real del operador
+// —chapa de 350 px, región de 420— que es correcto y tiene que seguir entrando.
+// Un tope por debajo de un recorte bueno ya medido está mal puesto por definición.
+//
+// Se puso primero en 350 y rompió justamente ese caso.
+const ANCHO_MAXIMO = 480
+
 /**
  * La región a recortar: la chapa con contexto alrededor, sin salirse del cuadro.
  *
@@ -171,8 +199,13 @@ const HOLGURA_SOBRE_LA_CHAPA = 1.2
  */
 function regionDeRecorte(recuadro, proporcion, natural) {
   const [x1, y1, x2, y2] = recuadro
+  // La caja puede venir más ancha que una chapa real —agarró el panel del
+  // vehículo, o una franja del frente— y sin acotarla el recorte se dispara. Se
+  // acota por su propio alto, que es la dimensión que menos se desborda.
+  const anchoUtil = Math.min(x2 - x1, (y2 - y1) * ASPECTO_MAXIMO_DE_CHAPA)
   let ancho = Math.min(
-    Math.max(ANCHO_ESTANDAR, (x2 - x1) * HOLGURA_SOBRE_LA_CHAPA),
+    Math.max(ANCHO_ESTANDAR, anchoUtil * HOLGURA_SOBRE_LA_CHAPA),
+    ANCHO_MAXIMO,
     natural.ancho
   )
   let alto = Math.min(ancho * proporcion, natural.alto)
@@ -325,24 +358,34 @@ function trackerMasGrande(holder) {
  * parentesco: es lo que lo ata al frame correcto. Agarrar el de otra foto dejaría
  * el acta con el recorte de un frame que nadie eligió.
  */
-function recortadorDe(img) {
+function recortadorDe(img, previos = null) {
   const ruta = rutaSinToken(img.src)
   const holders = [...document.querySelectorAll(".jcrop-holder")]
   const conTracker = holders
-    .map((h) => ({ tracker: trackerMasGrande(h), img: h.querySelector("img") }))
+    .map((h) => ({ holder: h, tracker: trackerMasGrande(h), img: h.querySelector("img") }))
     .filter((r) => r.tracker && r.img)
 
   const propio = conTracker.find((r) => rutaSinToken(r.img.src) === ruta)
   if (propio) return propio
 
-  // Si no hay coincidencia de ruta pero hay UN solo recortador, es el nuestro: se
-  // acaba de hacer click en esta miniatura y el portal abre uno por vez. La copia
-  // puede llegar con otra URL —otro token, otra ruta— y exigir que coincida
-  // dejaba el recorte sin hacer.
+  // Si no hay coincidencia de ruta pero hay UN solo recortador NUEVO, es el
+  // nuestro: se acaba de hacer click en esta miniatura y el portal abre uno por
+  // vez. La copia puede llegar con otra URL —otro token, otra ruta— y exigir que
+  // coincida dejaba el recorte sin hacer.
   //
+  // `previos` son los recortadores que ya estaban ANTES de clickear, y excluirlos
+  // es lo que hace que esto funcione con varias actas sobre la misma ráfaga. Sin
+  // eso, la segunda acta no coincidía por ruta —es otro frame—, caía en este
+  // respaldo, y se llevaba el recortador que había quedado abierto de la primera:
+  // el acta del segundo vehículo terminaba con el recorte del primero. Con una
+  // sola acta por ráfaga no podía pasar, porque no había ninguno abierto de antes.
+  const nuevos = previos
+    ? conTracker.filter((r) => !previos.has(r.holder))
+    : conTracker
+
   // Con más de uno no se elige: agarrar el de otra foto pondría en el acta el
   // recorte de un frame que nadie eligió, y eso no se ve como un error.
-  return conTracker.length === 1 ? conTracker[0] : null
+  return nuevos.length === 1 ? nuevos[0] : null
 }
 
 /** Qué recortadores hay y cómo están, para contarlo cuando no aparece el nuestro. */
@@ -375,8 +418,12 @@ function estadoDeRecortadores(img) {
  * antes de que la copia cargue y en ese rato mide un píxel.
  */
 function esperarRecortador(img, { intentos = 40, espera = 100 } = {}) {
+  // Los recortadores que YA estaban. Todo lo que aparezca después del click es
+  // nuestro; lo que ya estaba, sólo si coincide por ruta. Es lo que impide que la
+  // segunda acta se lleve el recortador abierto de la primera.
+  const previos = new Set(document.querySelectorAll(".jcrop-holder"))
   const usable = () => {
-    const r = recortadorDe(img)
+    const r = recortadorDe(img, previos)
     if (!r) return null
     const caja = r.tracker.getBoundingClientRect()
     return caja.width >= LADO_MINIMO_RECORTADOR &&
@@ -631,6 +678,7 @@ if (typeof module !== "undefined" && module.exports) {
     encuadreDelPreview,
     puntosEnPantalla,
     recortarPatente,
+    recortadorDe,
     sobrevivieron,
     completarFormulario
   }

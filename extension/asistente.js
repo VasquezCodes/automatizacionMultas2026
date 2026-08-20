@@ -244,7 +244,16 @@ async function analizar(mio = generacion) {
   if (pendiente) registrarDesenlace(pendiente)
 
   pintar()
-  completarSolo()
+
+  // Separados a proposito, y en este orden. `completarSolo` retorna temprano
+  // cuando no hay acta que llenar, asi que el desenlace NO puede vivir adentro:
+  // ahi estuvo, y todo NO_INFRACCION se quedaba clavado en pantalla esperando que
+  // una persona apretara Siguiente.
+  // Por si quedó uno abierto del caso anterior: tapa la página entera y no se
+  // recupera solo. Un intento, sin esperar — si no hay ninguno no cuesta nada.
+  await aceptarAviso(1)
+  await completarSolo()
+  await decidirSolo(mio)
 }
 
 function claseDecision(decision) {
@@ -508,18 +517,6 @@ async function completarSolo() {
     completando = false
     pintar()
   }
-  await recortarSolo()
-  // El acta esta completa cuando se escribieron los seis campos Y se recorto la
-  // patente. Las dos cosas hacen falta: el portal revienta al enviar sin recorte,
-  // y un campo vacio emite un acta rota.
-  if (estado) {
-    estado = { ...estado, actaCompleta: !!estado.camposCompletos && !!estado.recorteHecho }
-  }
-  pintar()
-
-  // Lo ultimo, porque los dos navegan: todo lo que haya que hacer sobre este caso
-  // tiene que estar hecho antes.
-  if (!(await aprobarSolo())) await saltearSolo()
 }
 
 /**
@@ -567,14 +564,179 @@ function sumarAlResultado(texto) {
 /** Si el desenlace que esta ocurriendo lo disparo el asistente y no una persona. */
 let decidiendoSolo = false
 
+/**
+ * Si el clic que está ocurriendo tiene que anotarse en el registro.
+ *
+ * Un caso con tres infractores aprieta tres botones y es UN caso: anotar los tres
+ * contaría tres desenlaces sobre la misma fila. Se anota solamente el último.
+ */
+let registrarEsteClick = true
+
+/**
+ * Si el caso que se está cerrando emitió actas pero deja algún vehículo sin la
+ * suya. Cambia cómo se anota: `APROBADO_PARCIAL_BOT` en vez de `APROBADO_BOT`.
+ */
+let emisionParcial = false
+
 /** Aprieta un botón del portal marcando que el desenlace lo decidió el asistente. */
-function apretarSolo(boton) {
+function apretarSolo(boton, registrar = true) {
   decidiendoSolo = true
+  registrarEsteClick = registrar
   try {
     boton.click()
   } finally {
     decidiendoSolo = false
+    registrarEsteClick = true
   }
+}
+
+/**
+ * Las actas a cargar, en orden. Siempre al menos una.
+ *
+ * Una ráfaga puede tener MÁS DE UN infractor, y entonces el motor manda `actas`
+ * con una entrada por vehículo, cada una con sus propios cuatro frames: `foto1` de
+ * un auto y `foto1` del otro son frames distintos. En el caso normal —un solo
+ * infractor— `actas` viene vacía y los campos de arriba del veredicto ya son el
+ * acta única; se normalizan acá para que el resto del código tenga UN solo camino.
+ */
+function actasDelCaso(veredicto) {
+  if (!veredicto) return []
+  if (veredicto.actas && veredicto.actas.length) return veredicto.actas
+  return [
+    {
+      formulario: veredicto.formulario || {},
+      recuadro_patente: veredicto.recuadro_patente || {}
+    }
+  ]
+}
+
+const CAMPOS_DEL_ACTA = [
+  "dominio",
+  "camara",
+  "foto1",
+  "foto2",
+  "fotoVideoDesde",
+  "fotoVideoHasta"
+]
+
+/**
+ * Si un acta trae todo lo necesario para cargarla sin intervención.
+ *
+ * Se mira ANTES de apretar nada, y de TODAS las actas. Con varios infractores los
+ * botones emiten de a una: si la segunda no se puede cargar y ya se apretó
+ * "Aprobar y Generar otra" por la primera, queda una multa emitida y otra sin
+ * emitir, y nadie se entera —el operador ve un caso ya aprobado y pasa de largo—.
+ * Comprobarlas todas primero es lo que hace que sea todo o nada también acá.
+ */
+function actaCargable(acta) {
+  const f = (acta && acta.formulario) || {}
+  if (CAMPOS_DEL_ACTA.some((c) => f[c] === null || f[c] === undefined)) return false
+  const r = (acta && acta.recuadro_patente) || {}
+  return r.frame !== null && r.frame !== undefined && !!r.caja
+}
+
+// Las decisiones que el asistente saltea solo. `Siguiente` no rechaza: devuelve el
+// caso a la cola, así que saltear es diferir y no descartar. INFRACCION no está:
+// esa se aprueba o se deja para una persona, nunca se difiere.
+const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
+
+/**
+ * Qué hace el asistente con un veredicto ya analizado.
+ *
+ * `"APROBAR"`, `"SALTEAR"`, o `null` para no tocar nada y dejarlo a una persona.
+ *
+ * Está acá, pura y en un solo lugar, porque esta decisión vivía repartida entre
+ * tres funciones y ahí nació el bug: el desenlace colgaba del final de
+ * `completarSolo`, que retorna temprano cuando no hay formulario, así que ningún
+ * NO_INFRACCION llegaba a saltearse.
+ *
+ * La INFRACCIÓN con el acta incompleta se saltea. Aprobarla no es opción —le falta
+ * un campo o el recorte, y saldría un acta rota— y frenarse a esperar a una
+ * persona tampoco: por decisión del dueño del sistema, el bot no para nunca. El
+ * caso vuelve a la cola, que es reversible; si el motor sigue sin poder
+ * completarla, va a volver a aparecer y a saltearse, y eso se ve en el registro
+ * como INFRACCION → SALTEADO_BOT.
+ *
+ * `null` queda solo para lo que el bot no debe tocar: sin veredicto, caso ciego, o
+ * una decisión que el motor no conoce.
+ */
+function desenlaceDelBot(estadoActual) {
+  if (!estadoActual || estadoActual.ciego || !estadoActual.veredicto) return null
+  const decision = estadoActual.veredicto.decision
+  if (decision === "INFRACCION") {
+    // Dos condiciones distintas. La primera es MEDIDA sobre la primera acta: se
+    // escribieron los seis campos y se recortó la chapa, comprobado después de
+    // hacerlo. La segunda es PREVIA sobre todas: que el motor haya mandado todo lo
+    // necesario para cargar cada una, mirado antes de apretar el primer botón.
+    if (!estadoActual.actaCompleta) return "SALTEAR"
+    const actas = actasDelCaso(estadoActual.veredicto)
+    if (!actas.length || !actas.every(actaCargable)) return "SALTEAR"
+    return "APROBAR"
+  }
+  return SE_SALTEAN_SOLAS.has(decision) ? "SALTEAR" : null
+}
+
+/**
+ * Recorta, evalúa si el acta quedó completa, y aprueba o saltea.
+ *
+ * `mio` es la generación del análisis. Los dos botones navegan, así que si el
+ * operador ya pasó a otro caso no se aprieta nada: decidiría una ráfaga que
+ * nadie miró.
+ */
+async function decidirSolo(mio = generacion) {
+  if (mio !== generacion) return
+  await recortarSolo()
+  // El acta está completa cuando se escribieron los seis campos Y se recortó la
+  // patente. Las dos hacen falta: el portal revienta al enviar sin recorte, y un
+  // campo vacío emite un acta rota.
+  if (estado) {
+    estado = { ...estado, actaCompleta: !!estado.camposCompletos && !!estado.recorteHecho }
+  }
+  pintar()
+  if (mio !== generacion) return
+
+  const que = desenlaceDelBot(estado)
+  try {
+    if (que === "APROBAR") await aprobarSolo()
+    else if (que === "SALTEAR") await saltearSolo()
+  } catch (e) {
+    // Nada puede dejar un caso abierto sin que se note. Si algo revienta acá el
+    // bot se detiene en ese caso —no aprieta nada, porque no sabe en qué estado
+    // quedó el formulario— pero lo dice en el panel en vez de quedarse mudo.
+    sumarAlResultado(`Me quedé a mitad de camino (${e.message}). Terminá a mano.`)
+    pintar()
+  }
+}
+
+/** El que aprueba y nada más. */
+const ID_APROBAR = "aprobarBtn"
+
+/**
+ * El que aprueba y además deja armada OTRA acta sobre la misma ráfaga.
+ *
+ * Nombrado a propósito, aunque no se use: el asistente lo apretó una vez —estaba
+ * primero en la cadena de selectores— y generó de más. Sin el nombre acá, el
+ * próximo que lea `botonDeAprobar` no tiene cómo saber que la omisión es la
+ * decisión y no un olvido.
+ */
+const ID_APROBAR_Y_GENERAR_OTRA = "aprobar_next_Btn"
+
+/** El que devuelve el caso a la cola sin decidir nada. */
+const ID_SIGUIENTE = "siguienteBtn"
+
+/**
+ * El botón con el que el asistente aprueba, o `null` si no está.
+ *
+ * Sin respaldo a propósito. Si el de aprobar no está, no aprobar es la salida
+ * correcta —el caso cae en `saltearSolo` y vuelve a la cola—; apretar uno cuyo
+ * efecto de más nadie pidió, no.
+ *
+ * Que `DESENLACES` cuente los dos ids como APROBADO no contradice esto: ahí se
+ * observa lo que hizo una persona, y para medir su criterio los dos dan igual.
+ * Acá se elige cuál apretar, y ahí no dan igual.
+ */
+function botonDeAprobar(doc) {
+  return doc.querySelector(`#${ID_APROBAR}`)
 }
 
 /**
@@ -592,18 +754,320 @@ function apretarSolo(boton) {
  * delegó— sino de correctitud: aprobar con un campo vacío emite un acta rota, y
  * el portal además revienta al enviar sin recorte.
  */
-async function aprobarSolo() {
-  if (!estado || estado.ciego || !estado.veredicto) return false
-  if (estado.veredicto.decision !== "INFRACCION") return false
-  if (!estado.actaCompleta) return false
+/**
+ * Qué botones hay que apretar, en orden, para cerrar un caso.
+ *
+ * Toda la coreografía del portal en un solo lugar y sin tocar el DOM, porque es
+ * donde se decide si un caso queda emitido o vuelve a la cola:
+ *
+ * - Cada acta menos la última se cierra con "Aprobar y Generar otra", que la emite
+ *   y deja el formulario limpio para la siguiente sobre la misma ráfaga.
+ * - La última cierra el caso con "Aprobar".
+ *
+ * NO DEPENDE DE SI QUEDÓ ALGUIEN SIN ACTA. Estuvo hecho así —con una acta y algún
+ * vehículo pendiente se emitía con "Aprobar y Generar otra" y se cerraba con
+ * "Siguiente", devolviendo el caso a la cola— y el operador lo cambió: se emite lo
+ * que se pueda y el caso queda resuelto.
+ *
+ * La consecuencia, que él conoce: el vehículo que no se pudo multar NO se multa y
+ * el caso no vuelve a aparecer. A cambio no queda ningún formulario en blanco
+ * colgando, y no hay forma de que una ráfaga con actas ya emitidas se procese dos
+ * veces. Cuántas veces pasa se cuenta en `aprobados_parciales`.
+ */
+function secuenciaDeBotones(cuantasActas) {
+  if (!cuantasActas) return []
+  const pasos = []
+  for (let k = 0; k < cuantasActas; k++) {
+    pasos.push(k === cuantasActas - 1 ? ID_APROBAR : ID_APROBAR_Y_GENERAR_OTRA)
+  }
+  return pasos
+}
 
-  const boton =
-    document.querySelector("#aprobar_next_Btn") ||
-    document.querySelector("#aprobarBtn")
-  if (!boton) return false
-  apretarSolo(boton)
+/**
+ * Espera a que el portal pase al caso siguiente. `true` si pasó.
+ *
+ * Es la única forma de saber si el `Aprobar` prosperó sin depender de qué diga el
+ * modal que sale después. Cuando el acta se genera, el portal navega y las
+ * miniaturas cambian; cuando la rechaza, sale un aviso y el caso se queda.
+ */
+async function elCasoAvanzo(idAntes, intentos = 25) {
+  for (let i = 0; i < intentos; i++) {
+    await new Promise((listo) => setTimeout(listo, 200))
+    const ahora = idEvento(miniaturas().map((m) => m.url))
+    if (ahora && ahora !== idAntes) return true
+  }
+  return false
+}
+
+async function aprobarSolo() {
+  const veredicto = estado && estado.veredicto
+  const actas = actasDelCaso(veredicto)
+  if (!actas.length) return false
+
+  const pasos = secuenciaDeBotones(actas.length)
+  // No cambia qué botones se aprietan; cambia cómo se anota el caso. Es el número
+  // que dice cuántas multas se están dejando sin emitir.
+  emisionParcial = ((veredicto && veredicto.sin_acta) || 0) > 0
+  // Con qué caso arrancamos, para saber después si el portal llegó a pasar al
+  // siguiente o se quedó donde estaba.
+  const idDelCaso = idEvento(miniaturas().map((m) => m.url))
+  // Si el portal contestó que la secuencia ya está cargada. Se acumula sobre todo
+  // el recorrido porque un caso puede emitir varias actas y la repetida ser
+  // cualquiera de ellas.
+  let repetidaPorElPortal = false
+  // La fila se anota en el primer clic y ahi se borra, pero el recorrido puede
+  // cortarse despues: se guarda para poder corregir el desenlace si eso pasa.
+  const filaDelCaso = estado && estado.fila_id
+
+  for (let k = 0; k < actas.length; k++) {
+    // La primera ya está cargada: la llenó `completarSolo` y es la que el operador
+    // ve en el panel. De la segunda en adelante hay que cargarla acá, sobre el
+    // formulario en blanco que dejó "Aprobar y Generar otra".
+    if (k > 0) {
+      const r = await cargarActa(actas[k])
+      if (!r.ok) {
+        // Ya hay k actas emitidas y ésta no salió. Acá SÍ va `Siguiente`, y es la
+        // única excepción a "se cierra con Aprobar": el formulario en el que
+        // estamos parados quedó en blanco o a medio llenar —lo limpió el "Generar
+        // otra" anterior— y apretarle `Aprobar` emitiría un acta rota contra
+        // quién sabe quién. Abandonarlo es lo único correcto.
+        sumarAlResultado(
+          `Emití ${k} de ${actas.length} actas. La ${k + 1} no se pudo cargar ` +
+            `(${r.faltantes.join(", ") || r.recorte.motivo}). Devuelvo el caso a la cola.`
+        )
+        pintar()
+        // El desenlace se anoto en el primer clic, cuando el motor decia que las
+        // actas estaban todas. Se corrige ahora: el caso emitio algunas y vuelve a
+        // la cola, que es exactamente una aprobacion parcial.
+        if (!emisionParcial && filaDelCaso) {
+          enviarDecision(filaDelCaso, "APROBADO_PARCIAL_BOT")
+        }
+        await apretarSiguiente(false)
+        return true
+      }
+    }
+
+    const id = pasos[k]
+    const cierraElCaso = id === ID_APROBAR
+    const boton = cierraElCaso
+      ? botonDeAprobar(document)
+      : document.querySelector(`#${id}`)
+    if (!boton) return false
+
+    // Se anota UNA sola vez, en el PRIMER clic de aprobación: es un caso, no N
+    // desenlaces. En el primero y no en el último porque el recorrido puede
+    // cortarse a la mitad —una acta que no se pudo cargar—, y ahí el caso igual
+    // emitió actas. Anotando al final, esos casos no dejaban ningún rastro.
+    //
+    // Se anota como aprobación aunque después venga un `Siguiente`: lo que la
+    // métrica mide es si el bot emitió actas sin que nadie las mirara, y acá las
+    // emitió.
+    apretarSolo(boton, k === 0)
+    // Después de TODAS, no sólo de las que generan otra: el aviso sale también al
+    // apretar `Aprobar`, y ahí no se cerraba nunca. Un modal abierto tapa la
+    // página entera y el caso siguiente arranca contra una pantalla bloqueada.
+    if (esSecuenciaRepetida(await aceptarAviso())) repetidaPorElPortal = true
+  }
+
+  // ACEPTAR Y, SI NO PASÓ NADA, SIGUIENTE.
+  //
+  // El aviso que sale al aprobar no siempre es el de "se generó correctamente":
+  // el portal tiene su propia deteccion de duplicados y contesta "infracción
+  // repetida", y ahí el caso NO avanza. El bot aceptaba el modal, daba el caso por
+  // cerrado y se quedaba sentado para siempre, porque `vigia` sólo se dispara
+  // cuando cambia el caso y el caso seguía siendo el mismo.
+  //
+  // Se comprueba lo único que distingue los dos desenlaces sin leer el modal: si
+  // el portal pasó al siguiente. Si no pasó, se aprieta `Siguiente` y la cola
+  // sigue andando.
+  //
+  // Con el motivo que dio el portal cuando lo dio. `Siguiente` sólo devuelve el
+  // caso a la cola: mañana vuelve a salir y vuelve a chocar contra el mismo
+  // duplicado, para siempre. Anularlo por "Secuencia Repetida" lo cierra, y es
+  // exactamente lo que haría una persona leyendo ese mismo aviso.
+  if (repetidaPorElPortal) {
+    sumarAlResultado("El portal dice que la secuencia ya está cargada. La anulo por repetida.")
+    pintar()
+    if (await anularPorRepetida()) return true
+    sumarAlResultado("No pude anularla. Le doy Siguiente.")
+    pintar()
+  }
+  if (!(await elCasoAvanzo(idDelCaso))) {
+    sumarAlResultado("El portal no pasó al caso siguiente. Le doy Siguiente.")
+    pintar()
+    await apretarSiguiente(false)
+  }
   return true
 }
+
+/** Aprieta `Siguiente`, que devuelve el caso a la cola. */
+async function apretarSiguiente(registrar = true) {
+  const boton = document.querySelector(`#${ID_SIGUIENTE}`)
+  if (!boton) return false
+  apretarSolo(boton, registrar)
+  return true
+}
+
+/**
+ * Llena el formulario y recorta la chapa de un acta. Devuelve si quedó completa.
+ *
+ * Es lo mismo que hace `completarSolo` con la primera, sin tocar el estado del
+ * panel: acá se carga una de las siguientes, sobre un formulario que el portal ya
+ * limpió.
+ */
+async function cargarActa(acta) {
+  // NUNCA TIRA. `completarSolo` —que carga la primera— siempre tuvo su `try`, y
+  // ésta no lo tenía: una excepción acá subía por `aprobarSolo`, `decidirSolo` y
+  // `analizar`, y el flujo moría justo después de haber apretado "Aprobar y
+  // Generar otra". El caso quedaba pegado con el formulario en blanco, sin
+  // aprobar y sin saltear, esperando a una persona que no sabía que la esperaban.
+  //
+  // Devolver `ok: false` deja que el que llama decida, que es lo que corresponde:
+  // acá no se sabe qué hacer con el caso, allá sí.
+  try {
+    const { faltantes } = await completarFormulario(acta.formulario || {})
+    const donde = acta.recuadro_patente || {}
+    const recorte =
+      donde.caja && donde.frame !== undefined && donde.frame !== null
+        ? await recortarPatente(donde.frame, donde.caja)
+        : { ok: false, motivo: "el motor no dijo dónde está la chapa" }
+    return { ok: faltantes.length === 0 && recorte.ok, faltantes, recorte }
+  } catch (e) {
+    return { ok: false, faltantes: [], recorte: { ok: false, motivo: e.message } }
+  }
+}
+
+/**
+ * El botón "Aceptar" del aviso que sale al emitir un acta.
+ *
+ * El portal usa **bootbox**, que arma el modal así:
+ *
+ *     <div class="bootbox modal fade in" style="display: block">
+ *       …<div class="modal-footer">
+ *           <button data-bb-handler="success" class="btn btn-success">Aceptar</button>
+ *
+ * Se apunta por `data-bb-handler`, que es el rol del botón dentro del modal y no
+ * su texto ni su color: `btn-success` es presentación y "Aceptar" es idioma. El
+ * `.bootbox` de adelante lo ata a ESTE modal y no a cualquier otro de la página.
+ */
+const SELECTOR_ACEPTAR = '.bootbox .modal-footer button[data-bb-handler="success"]'
+
+/**
+ * Cierra el aviso de "Se generó correctamente la infracción".
+ *
+ * SIN CHEQUEO DE VISIBILIDAD. Estaba con `boton.offsetParent !== null` y ese es el
+ * motivo por el que el aviso se quedaba abierto: `offsetParent` no es una prueba
+ * de que algo esté a la vista, y adentro de un modal posicionado devuelve `null`
+ * aunque el botón esté ahí para apretar. Bootbox saca el modal del DOM al
+ * cerrarlo, así que encontrarlo YA significa que está abierto.
+ *
+ * Si no aparece ninguno sigue igual: el aviso puede no salir y quedarse esperando
+ * frenaría el caso entero.
+ */
+async function aceptarAviso(intentos = 30) {
+  for (let i = 0; i < intentos; i++) {
+    const boton = document.querySelector(SELECTOR_ACEPTAR)
+    if (boton) {
+      // El texto se lee ANTES de apretar: bootbox saca el modal del DOM al
+      // cerrarlo, asi que despues del click ya no hay nada que leer. Y hace falta
+      // leerlo, porque este mismo modal dice dos cosas opuestas —"se genero
+      // correctamente" y "infraccion repetida"— y el caso sigue distinto en cada
+      // una.
+      const cuerpo = document.querySelector(SELECTOR_CUERPO_AVISO)
+      const texto = cuerpo ? (cuerpo.textContent || "").trim() : ""
+      boton.click()
+      return texto
+    }
+    if (i < intentos - 1) await new Promise((listo) => setTimeout(listo, 100))
+  }
+  return ""
+}
+
+/** El cuerpo del aviso, de donde sale de qué está avisando. */
+const SELECTOR_CUERPO_AVISO = ".bootbox .modal-body"
+
+/**
+ * Si el aviso que contestó el portal es el de secuencia ya multada.
+ *
+ * Se busca `repetid` y no la frase entera: el portal dice "infracción repetida"
+ * en el aviso y "Secuencia Repetida" en la lista de motivos, y la redacción del
+ * medio no es algo sobre lo que valga la pena apostar. Lo que sí es estable es la
+ * raíz.
+ */
+function esSecuenciaRepetida(aviso) {
+  return /repetid/i.test(aviso || "")
+}
+
+/** El botón que anula el caso, y el código del motivo "Secuencia Repetida". */
+const ID_ANULAR = "anularFotoBtn"
+const MOTIVO_SECUENCIA_REPETIDA = "103"
+
+/**
+ * La opción "Secuencia Repetida" del combo de motivos.
+ *
+ * Se busca primero por VALOR y no por texto: `103` es el código que viaja al
+ * servidor, y el texto es idioma. Pero se confirma que ese 103 diga lo que
+ * creemos —si el portal renumera los motivos, anular con el código equivocado
+ * archiva el caso con una razón falsa, y eso queda escrito en el expediente—.
+ * Recién si no hay un 103 se cae al texto.
+ */
+function motivoDeRepetida(select) {
+  const opciones = Array.from(select.options || [])
+  const porCodigo = opciones.find((o) => o.value === MOTIVO_SECUENCIA_REPETIDA)
+  if (porCodigo && esSecuenciaRepetida(porCodigo.textContent)) return porCodigo
+  return opciones.find((o) => esSecuenciaRepetida(o.textContent)) || null
+}
+
+/**
+ * Anula el caso con motivo "Secuencia Repetida". Devuelve si llegó a anularlo.
+ *
+ * Es lo que corresponde cuando el portal contesta que la infracción ya está
+ * cargada: `Siguiente` devolvería el caso a la cola y volvería a salir mañana,
+ * para volver a chocar contra el mismo duplicado. Anular lo cierra.
+ *
+ * ANULAR ES LA ÚNICA ACCIÓN DEL BOT QUE NO SE PUEDE DESHACER SOLA, así que se
+ * hace únicamente cuando el portal ya dijo por qué, y con el motivo que él mismo
+ * nombró. Si algo del recorrido no aparece —el botón, el diálogo, el motivo— no
+ * se improvisa: se devuelve `false` y el que llama cae en `Siguiente`, que no
+ * cierra nada.
+ *
+ * El diálogo es jQuery UI, no bootbox: se cuelga del `.ui-dialog` que contiene a
+ * `#tipoDatoAnulacionDialog`, porque el botón Aceptar vive en el `buttonpane`,
+ * que es HERMANO del contenido y no descendiente. Anclarlo por `.btn-info` sería
+ * anclarlo al color.
+ */
+async function anularPorRepetida() {
+  const boton = document.querySelector(`#${ID_ANULAR}`)
+  if (!boton) return false
+  apretarSolo(boton, false)
+
+  const caja = await esperar(() => document.querySelector("#tipoDatoAnulacionDialog"))
+  const select = caja && caja.querySelector("#tipoDatoAnulacionSelect")
+  if (!select) return false
+
+  const motivo = motivoDeRepetida(select)
+  if (!motivo) return false
+  select.value = motivo.value
+  // El portal es jQuery: escucha `change`, no la asignación.
+  select.dispatchEvent(new Event("change", { bubbles: true }))
+
+  const dialogo = caja.closest(".ui-dialog")
+  const aceptar = dialogo && dialogo.querySelector(".ui-dialog-buttonpane button")
+  if (!aceptar) return false
+  apretarSolo(aceptar, false)
+  return true
+}
+
+/** Reintenta `buscar` hasta que devuelva algo. Sin esto, todo esto es una carrera. */
+async function esperar(buscar, intentos = 30) {
+  for (let i = 0; i < intentos; i++) {
+    const hallado = buscar()
+    if (hallado) return hallado
+    if (i < intentos - 1) await new Promise((listo) => setTimeout(listo, 100))
+  }
+  return null
+}
+
 
 /**
  * Saltea el caso cuando el motor no lo llamó infracción.
@@ -621,12 +1085,7 @@ async function aprobarSolo() {
  * caso, sólo que el motor no lo llamó infracción.
  */
 async function saltearSolo() {
-  if (!estado || estado.ciego || !estado.veredicto) return
-  if (!SE_SALTEAN_SOLAS.has(estado.veredicto.decision)) return
-  const boton = document.querySelector("#siguienteBtn")
-  if (!boton) return
-
-  apretarSolo(boton)
+  return apretarSiguiente(true)
 }
 
 /**
@@ -637,10 +1096,6 @@ async function saltearSolo() {
  * decidir. Guardarlo como si lo fuera contaría cada salteo como un desacuerdo del
  * motor y hundiría la tasa de aciertos sobre un número falso.
  */
-// Las decisiones que el asistente saltea solo. INFRACCION no esta: esa la aprueba
-// una persona, que es la garantia que sostiene todo lo demas.
-const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
-
 const DESENLACES = {
   aprobarBtn: "APROBADO",
   aprobar_next_Btn: "APROBADO",
@@ -691,8 +1146,31 @@ function enviarDecision(fila_id, desenlace) {
   })
 }
 
+/**
+ * Con qué nombre se anota un desenlace en el registro.
+ *
+ * Lo que decidió el bot va aparte de lo que decidió una persona: contarlos juntos
+ * daría una tasa de coincidencia perfecta para siempre, porque el motor se estaría
+ * comparando consigo mismo.
+ *
+ * Y la aprobación PARCIAL —emitió algunas actas de la ráfaga y devolvió el caso a
+ * la cola porque quedó algún vehículo sin acta— va aparte de la completa. El caso
+ * no quedó resuelto: va a volver a aparecer y una persona lo va a decidir de nuevo
+ * sobre una ráfaga que YA tiene actas emitidas. Sin separarla, un caso que emitió
+ * 2 de 3 se ve idéntico a uno que emitió las 3, y no hay forma de contar cuántas
+ * veces pasa.
+ */
+function nombreDelDesenlace(desenlace, { porElBot, parcial } = {}) {
+  if (!porElBot) return desenlace
+  if (parcial && desenlace === "APROBADO") return "APROBADO_PARCIAL_BOT"
+  return `${desenlace}_BOT`
+}
+
 function registrarDesenlace(desenlace) {
-  if (decidiendoSolo) desenlace = `${desenlace}_BOT`
+  desenlace = nombreDelDesenlace(desenlace, {
+    porElBot: decidiendoSolo,
+    parcial: emisionParcial
+  })
   const destino = destinoDecision(estado, desenlace, esperandoFilaId)
   desenlacePendiente = destino.pendiente
   if (!destino.fila_id) return
@@ -714,6 +1192,25 @@ if (typeof module !== "undefined" && module.exports) {
     htmlBotonCompletar,
     arranque,
     vigia,
+    botonDeAprobar,
+    desenlaceDelBot,
+    actasDelCaso,
+    actaCargable,
+    secuenciaDeBotones,
+    cargarActa,
+    elCasoAvanzo,
+    esSecuenciaRepetida,
+    motivoDeRepetida,
+    anularPorRepetida,
+    MOTIVO_SECUENCIA_REPETIDA,
+    SELECTOR_CUERPO_AVISO,
+    nombreDelDesenlace,
+    aceptarAviso,
+    ID_SIGUIENTE,
+    SELECTOR_ACEPTAR,
+    SE_SALTEAN_SOLAS,
+    ID_APROBAR,
+    ID_APROBAR_Y_GENERAR_OTRA,
     SELECTOR_DESENLACES,
     DESENLACES
   }
@@ -721,6 +1218,7 @@ if (typeof module !== "undefined" && module.exports) {
   document.addEventListener(
     "click",
     (ev) => {
+      if (!registrarEsteClick) return
       const boton = ev.target.closest(SELECTOR_DESENLACES)
       const desenlace = boton && DESENLACES[boton.id]
       if (!desenlace) return

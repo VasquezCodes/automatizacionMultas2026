@@ -203,3 +203,103 @@ def test_la_aprobacion_del_bot_no_cuenta_como_coincidencia(tmp_path):
     assert m["aprobados_bot"] == 1
     assert m["ciegos"] == 0, "no entra en la comparacion"
     assert m["coincidencias"] == 0
+
+
+def test_la_aprobacion_parcial_se_cuenta_aparte(tmp_path):
+    """Un caso que emitio 2 de 3 actas no es lo mismo que uno que emitio las 3.
+
+    El parcial vuelve a la cola: una persona lo va a decidir de nuevo sobre una
+    rafaga que YA tiene actas emitidas. Es la cifra que dice cuantas veces pasa.
+    """
+    from triage.registro import APROBADO_BOT, APROBADO_PARCIAL_BOT, Registro
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    for i, desenlace in enumerate([APROBADO_BOT, APROBADO_PARCIAL_BOT,
+                                   APROBADO_PARCIAL_BOT]):
+        fila = r.registrar_veredicto(
+            f"ev-{i}",
+            Veredicto(decision=Decision.INFRACCION, motivo="cruzo en rojo"),
+            True,
+        )
+        r.registrar_decision(fila, desenlace)
+
+    m = r.metricas()
+    assert m["aprobados_bot"] == 1
+    assert m["aprobados_parciales"] == 2
+    # Y ninguno de los dos contamina la coincidencia: el motor se compararia
+    # consigo mismo.
+    assert m["coincidencias"] == 0
+
+
+def test_solo_cuentan_las_patentes_de_multas_EMITIDAS(tmp_path):
+    """Un caso salteado no multo a nadie y no tiene por que bloquear al siguiente."""
+    from triage.registro import (APROBADO_BOT, APROBADO_PARCIAL_BOT, Registro,
+                                 SALTEADO_BOT)
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    for patente, desenlace in [("AAA111", APROBADO_BOT),
+                               ("BBB222", APROBADO_PARCIAL_BOT),
+                               ("CCC333", SALTEADO_BOT),
+                               ("DDD444", None)]:
+        fila = r.registrar_veredicto(
+            f"ev-{patente}",
+            Veredicto(decision=Decision.INFRACCION, motivo="x", patente=patente),
+            True,
+        )
+        if desenlace:
+            r.registrar_decision(fila, desenlace)
+
+    assert r.patentes_multadas(10) == {"AAA111", "BBB222"}
+    assert r.patentes_multadas() == {"BBB222"}, "por defecto se mira solo la ultima"
+
+
+def test_solo_se_miran_las_ultimas_N(tmp_path):
+    """La ventana es finita a proposito: una segunda infraccion real del mismo
+    vehiculo, horas despues, no tiene que caer adentro."""
+    from triage.registro import APROBADO_BOT, Registro
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    for i in range(6):
+        fila = r.registrar_veredicto(
+            f"ev-{i}",
+            Veredicto(decision=Decision.INFRACCION, motivo="x", patente=f"P{i:05d}"),
+            True,
+        )
+        r.registrar_decision(fila, APROBADO_BOT)
+
+    assert r.patentes_multadas(3) == {"P00003", "P00004", "P00005"}
+    assert "P00000" not in r.patentes_multadas(3), "la mas vieja ya salio de la ventana"
+
+
+
+def test_por_defecto_la_ventana_es_UNA_sola_multa(tmp_path):
+    """Un mismo vehiculo puede infringir varias veces.
+
+    La ventana no esta para detectar reincidentes sino para atajar el duplicado
+    inmediato: el mismo cruce visto por la otra camara de la esquina, servido a
+    continuacion. Una ventana ancha se traga infracciones legitimas.
+    """
+    from triage.registro import APROBADO_BOT, Registro
+
+    assert Registro.ULTIMAS_MULTAS == 1
+
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    for i, patente in enumerate(("AAA111", "BBB222", "AAA111")):
+        fila = r.registrar_veredicto(
+            f"ev-{i}",
+            Veredicto(decision=Decision.INFRACCION, motivo="x", patente=patente),
+            True,
+        )
+        r.registrar_decision(fila, APROBADO_BOT)
+    # El mismo vehiculo multado dos veces con otra en el medio: la primera ya salio
+    # de la ventana, asi que la tercera no se frena por parecerse a ella.
+    assert r.patentes_multadas() == {"AAA111"}

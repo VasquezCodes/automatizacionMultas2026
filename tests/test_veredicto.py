@@ -136,22 +136,42 @@ def test_los_recuperados_no_juzgan_el_orden():
     assert _orden_discrepante(lecturas) is None
 
 
-def test_tir_mayor_que_la_fase_roja_va_a_revision():
-    """El TIR no puede superar la duracion del rojo de esa esquina."""
-    from triage.veredicto import _tir_imposible
+def test_tir_del_cruce_mayor_que_la_fase_roja_va_a_revision():
+    """El TIR del CRUCE no puede superar la duracion del rojo de esa esquina."""
+    from triage.veredicto import _tir_del_cruce_imposible
 
-    lecturas = [_lectura(0, 2.0, 100.0), _lectura(1, 91.0, 189.0)]
-    problema = _tir_imposible(lecturas, {"rojo": 88})
+    problema = _tir_del_cruce_imposible(91.0, {"rojo": 88})
     assert problema is not None
-    assert "frame 1" in problema
+    assert "91" in problema and "88" in problema
+
+
+def test_solo_se_juzga_el_frame_del_cruce_no_la_rafaga_entera():
+    """El caso que rompio: la rafaga sigue disparando despues del cruce.
+
+    Medido sobre los 382 casos del 19/08: en `pocito/A`, con rojo real de 75 s, las
+    rafagas rechazadas iban de TIR 71 a 79. El cruce caia dentro del rojo y los
+    frames del final se pasaban, asi que el caso entero se abortaba por frames que
+    no sostienen ninguna afirmacion del acta.
+
+    El sesgo no era aleatorio: se comia los cruces al final del rojo, o sea el que
+    se adelanta al verde.
+    """
+    from triage.veredicto import _tir_del_cruce_imposible
+
+    # Cruce a los 73 s de un rojo de 75: es infraccion, aunque la rafaga siga
+    # hasta TIR 79.
+    assert _tir_del_cruce_imposible(73.0, {"rojo": 75}) is None
+    # Y el borde: 72.2 con rojo 72 es un caso REAL de `pocito/B` que se aprobo.
+    # Se sigue rechazando, pero ahora solo cuando el que se pasa es el cruce.
+    assert _tir_del_cruce_imposible(72.2, {"rojo": 72}) is not None
 
 
 def test_sin_duracion_de_rojo_acordada_no_se_juzga_el_tir():
-    """Si la rafaga no acordo cuanto dura el rojo, la guarda no concluye nada."""
-    from triage.veredicto import _tir_imposible
+    """Si la camara no tiene un rojo confirmado, la guarda no concluye nada."""
+    from triage.veredicto import _tir_del_cruce_imposible
 
-    assert _tir_imposible([_lectura(0, 91.0, 100.0)], {}) is None
-    assert _tir_imposible([_lectura(0, 91.0, 100.0)], {"amarillo": 3}) is None
+    assert _tir_del_cruce_imposible(91.0, {}) is None
+    assert _tir_del_cruce_imposible(91.0, {"amarillo": 3}) is None
 
 
 def test_consenso_de_fases_exige_mayoria_amplia(monkeypatch):
@@ -188,13 +208,12 @@ def test_una_duracion_de_rojo_absurda_no_dispara_la_guarda():
     0 segundos hacia que TODO frame lo superara y la rafaga entera se fuera a
     revision: paso en tres rafagas reales de la misma camara.
     """
-    from triage.veredicto import _tir_imposible
+    from triage.veredicto import _tir_del_cruce_imposible
 
-    lecturas = [_lectura(0, 19.0, 100.0), _lectura(1, 19.2, 100.2)]
-    assert _tir_imposible(lecturas, {"rojo": 0}) is None
-    assert _tir_imposible(lecturas, {"rojo": 75}) is None
+    assert _tir_del_cruce_imposible(19.2, {"rojo": 0}) is None
+    assert _tir_del_cruce_imposible(19.2, {"rojo": 75}) is None
     # Con un rojo plausible y un TIR que si lo supera, la guarda habla.
-    assert _tir_imposible([_lectura(0, 91.0, 100.0)], {"rojo": 75}) is not None
+    assert _tir_del_cruce_imposible(91.0, {"rojo": 75}) is not None
 
 
 def test_una_revision_conserva_los_frames_que_el_motor_ya_calculo():
@@ -226,8 +245,16 @@ def test_una_revision_conserva_los_frames_que_el_motor_ya_calculo():
 # --- Las fases son constantes de la esquina y se guardan por camara ---------
 
 
-def test_las_fases_se_votan_una_sola_vez_por_camara(monkeypatch):
-    """Seis pasadas del detector de texto, 1.8s de los 9.1 de leer una rafaga."""
+def test_hacen_falta_dos_rafagas_para_fijar_una_fase(monkeypatch):
+    """Una sola rafaga no alcanza, por mas unanime que sea.
+
+    Antes la primera que juntara mayoria fijaba el valor para siempre. Medido
+    sobre los 382 casos archivados el 19/08: en `pocito/A`, cuyo rojo real son
+    75 s, quedo fijado `71` y 19 rafagas se rechazaron enteras contra ese numero.
+    El error no es aleatorio dentro de una rafaga -el mismo frame borroso se lee
+    mal igual en todos los intentos-, asi que la mayoria interna no lo detecta.
+    Dos rafagas son dos escenas distintas: que coincidan significa algo.
+    """
     import numpy as np
 
     import triage.veredicto as V
@@ -242,12 +269,33 @@ def test_las_fases_se_votan_una_sola_vez_por_camara(monkeypatch):
     V.olvidar_fases("esquina-y")
     imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
 
-    primera = V.fases_consensuadas(imagenes, "esquina-y")
-    segunda = V.fases_consensuadas(imagenes, "esquina-y")
+    assert V.fases_consensuadas(imagenes, "esquina-y") == {}, "la primera se abstiene"
+    assert V.fases_consensuadas(imagenes, "esquina-y") == {"rojo": 88}, "la segunda corrobora"
+    assert len(veces) == 6, "voto en las dos primeras rafagas"
 
-    assert primera == segunda == {"rojo": 88}
-    assert len(veces) == 3, "volvio a votar sobre los frames en la segunda rafaga"
+    # Y de ahi en mas no vuelve a votar: son seis pasadas del detector de texto,
+    # 1.8s de los 9.1 que costaba leer una rafaga de 22 frames.
+    assert V.fases_consensuadas(imagenes, "esquina-y") == {"rojo": 88}
+    assert len(veces) == 6, "volvio a votar con el valor ya confirmado"
     V.olvidar_fases("esquina-y")
+
+
+def test_dos_rafagas_que_discrepan_no_fijan_nada(monkeypatch):
+    """Corroborar es coincidir. Dos lecturas distintas no confirman ninguna."""
+    import numpy as np
+
+    import triage.veredicto as V
+
+    V.olvidar_fases("esquina-z")
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 71})
+    assert V.fases_consensuadas(imagenes, "esquina-z") == {}
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 75})
+    assert V.fases_consensuadas(imagenes, "esquina-z") == {}, "discrepan: nada fijado"
+    # La tercera coincide con la segunda y recien ahi se fija.
+    assert V.fases_consensuadas(imagenes, "esquina-z") == {"rojo": 75}
+    V.olvidar_fases("esquina-z")
 
 
 def test_una_rafaga_que_se_abstiene_no_fija_nada(monkeypatch):
@@ -266,6 +314,155 @@ def test_una_rafaga_que_se_abstiene_no_fija_nada(monkeypatch):
 
     assert V.fases_consensuadas(imagenes, "esquina-ruidosa") == {}
 
+    # Dos rafagas unanimes despues, el valor queda fijado.
     monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 88})
+    assert V.fases_consensuadas(imagenes, "esquina-ruidosa") == {}
     assert V.fases_consensuadas(imagenes, "esquina-ruidosa") == {"rojo": 88}
     V.olvidar_fases("esquina-ruidosa")
+
+
+# --- el TIR no retrocede ----------------------------------------------------
+
+
+def test_el_tir_no_puede_retroceder_a_lo_largo_de_la_rafaga():
+    """El caso real que costo un acta.
+
+    Rafaga `812...20260816153056`: el frame 1 salio con TIR 9.2 mientras el 0 tenia
+    0.0 y el 6 tenia 0.2. Nueve segundos de rojo entre frames separados por
+    decimas. Ese valor fue tomado como el arranque del rojo, el cruce del frame 1
+    conto como "en rojo" con el semaforo todavia en amarillo, y salio una multa que
+    no correspondia.
+    """
+    from triage.veredicto import _tir_retrocede
+
+    lecturas = [
+        _lectura(0, 0.0, 100.0),
+        _lectura(1, 9.2, 100.2),      # el intruso
+        _lectura(2, 0.0, 100.4),
+        _lectura(6, 0.2, 101.2),
+    ]
+    problema = _tir_retrocede(lecturas)
+    assert problema is not None
+    assert "frame 1" in problema and "9.2" in problema
+
+
+def test_una_rafaga_normal_no_dispara_la_guarda_de_monotonia():
+    """Arranca en amarillo -TIR clavado en 0.0- y despues sube. Es lo normal."""
+    from triage.veredicto import _tir_retrocede
+
+    lecturas = [
+        _lectura(0, 0.0, 100.0),
+        _lectura(1, 0.0, 100.2),
+        _lectura(2, 0.0, 100.4),
+        _lectura(3, 0.2, 100.6),
+        _lectura(4, 0.4, 100.8),
+        _lectura(5, 2.0, 102.4),
+    ]
+    assert _tir_retrocede(lecturas) is None
+
+
+def test_la_monotonia_se_mide_por_indice_no_por_orden_de_llegada():
+    """Las lecturas pueden venir en cualquier orden; el invariante es por indice."""
+    from triage.veredicto import _tir_retrocede
+
+    assert _tir_retrocede([_lectura(5, 2.0, 102.0), _lectura(1, 0.2, 100.2)]) is None
+    assert _tir_retrocede([_lectura(5, 0.2, 102.0), _lectura(1, 2.0, 100.2)]) is not None
+
+
+def test_la_monotonia_tolera_el_redondeo_pero_no_una_decima():
+    """El contador se lee con una decima: cualquier retroceso real es de 0.1."""
+    from triage.veredicto import _tir_retrocede
+
+    assert _tir_retrocede([_lectura(0, 2.0, 100.0), _lectura(1, 2.0, 100.2)]) is None
+    assert _tir_retrocede([_lectura(0, 2.0, 100.0), _lectura(1, 1.9, 100.2)]) is not None
+
+
+# --- multas repetidas -------------------------------------------------------
+#
+# Dos caminos llevan a multar dos veces por un mismo cruce: las camaras A y B de
+# una esquina capturan al mismo vehiculo en el mismo cruce -dos eventos, una
+# infraccion-, y la cola devuelve los casos salteados, asi que un caso vuelve.
+
+
+def _infraccion(patente="AB123CD", actas=()):
+    from triage.dominio import Decision
+    from triage.veredicto import Acta, Formulario, Veredicto
+
+    return Veredicto(
+        decision=Decision.INFRACCION,
+        motivo="cruzo con el rojo iniciado",
+        patente=patente,
+        formulario=Formulario(dominio=patente),
+        actas=[Acta(patente=p, formulario=Formulario(dominio=p)) for p in actas],
+    )
+
+
+def test_una_patente_ya_multada_baja_el_caso_a_revision():
+    from triage.dominio import Decision
+    from triage.veredicto import _repetida
+
+    v = _repetida(_infraccion("AB123CD"), lambda: {"AB123CD", "ZZ999XX"})
+    assert v.decision is Decision.REVISION
+    assert "AB123CD" in v.motivo
+
+
+def test_una_patente_nueva_no_se_toca():
+    from triage.dominio import Decision
+    from triage.veredicto import _repetida
+
+    v = _repetida(_infraccion("AB123CD"), lambda: {"ZZ999XX"})
+    assert v.decision is Decision.INFRACCION
+
+
+def test_va_a_REVISION_y_no_a_NO_INFRACCION():
+    """Puede ser legitima: el mismo vehiculo cruzando en rojo otra vez, mas tarde.
+
+    Lo que no se puede es emitirla sola. Descartarla seria perder una infraccion
+    real; emitirla, cobrarle dos veces a una persona.
+    """
+    from triage.dominio import Decision
+    from triage.veredicto import _repetida
+
+    v = _repetida(_infraccion("AB123CD"), lambda: {"AB123CD"})
+    assert v.decision is Decision.REVISION
+    assert v.decision is not Decision.NO_INFRACCION
+    assert "a mano" in v.motivo
+
+
+def test_con_varias_actas_alcanza_una_repetida_para_frenar_el_caso():
+    """Emitir las demas y callar la repetida cerraria el caso con la duda adentro."""
+    from triage.dominio import Decision
+    from triage.veredicto import _repetida
+
+    v = _repetida(_infraccion("AB123CD", actas=("AB123CD", "EF456GH")),
+                  lambda: {"EF456GH"})
+    assert v.decision is Decision.REVISION
+    assert "EF456GH" in v.motivo
+
+
+def test_sin_consulta_de_patentes_no_cambia_nada():
+    """El guard es opcional: sin registro detras, el analisis sigue igual."""
+    from triage.dominio import Decision
+    from triage.veredicto import _repetida
+
+    assert _repetida(_infraccion(), None).decision is Decision.INFRACCION
+
+
+def test_si_la_consulta_falla_el_analisis_sigue():
+    """Un problema de disco no puede tumbar un veredicto ya calculado."""
+    from triage.dominio import Decision
+    from triage.veredicto import _repetida
+
+    def revienta():
+        raise RuntimeError("la base esta bloqueada")
+
+    assert _repetida(_infraccion(), revienta).decision is Decision.INFRACCION
+
+
+def test_lo_que_no_es_infraccion_no_se_mira():
+    from triage.dominio import Decision
+    from triage.veredicto import Veredicto, _repetida
+
+    v = Veredicto(decision=Decision.REVISION, motivo="patente ilegible",
+                  patente="AB123CD")
+    assert _repetida(v, lambda: {"AB123CD"}).motivo == "patente ilegible"

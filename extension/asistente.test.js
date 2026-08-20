@@ -17,6 +17,23 @@ const {
   htmlBotonCompletar,
   arranque,
   vigia,
+  botonDeAprobar,
+  desenlaceDelBot,
+  actasDelCaso,
+  actaCargable,
+  secuenciaDeBotones,
+  cargarActa,
+  nombreDelDesenlace,
+  aceptarAviso,
+  SELECTOR_ACEPTAR,
+  SELECTOR_CUERPO_AVISO,
+  esSecuenciaRepetida,
+  motivoDeRepetida,
+  anularPorRepetida,
+  MOTIVO_SECUENCIA_REPETIDA,
+  ID_SIGUIENTE,
+  ID_APROBAR,
+  ID_APROBAR_Y_GENERAR_OTRA,
   SELECTOR_DESENLACES,
   DESENLACES
 } = require("./asistente.js")
@@ -248,3 +265,472 @@ test("vigia: sin miniaturas no hay nada que preguntar ni que analizar", () => {
 
 
 
+
+
+/**
+ * Un `document` de mentira con los botones que se le pidan, por id.
+ *
+ * Alcanza con `querySelector` sobre `#id` porque es lo unico que hace
+ * `botonDeAprobar`, y lo que se prueba es CUAL elige teniendo los dos delante.
+ */
+function paginaCon(...ids) {
+  const botones = new Map(ids.map((id) => [id, { id, apretado: false }]))
+  return {
+    querySelector(selector) {
+      return botones.get(selector.replace(/^#/, "")) || null
+    }
+  }
+}
+
+test("botonDeAprobar: con los dos botones en la pagina, elige el de aprobar solo", () => {
+  // El bug que motivo este test: el asistente aprieta "Aprobar y Generar otra",
+  // que aprueba Y deja armada otra acta sobre la misma rafaga. Los dos botones
+  // conviven en el portal, asi que una cadena de selectores mal ordenada agarra
+  // el equivocado sin que nada falle.
+  const doc = paginaCon(ID_APROBAR_Y_GENERAR_OTRA, ID_APROBAR)
+  assert.strictEqual(botonDeAprobar(doc).id, ID_APROBAR)
+})
+
+test("botonDeAprobar: sin el boton de aprobar, no cae en el de generar otra", () => {
+  // Preferir no aprobar antes que apretar uno cuyo efecto de mas nadie pidio: el
+  // caso cae en saltearSolo y vuelve a la cola, que es reversible.
+  const doc = paginaCon(ID_APROBAR_Y_GENERAR_OTRA)
+  assert.strictEqual(botonDeAprobar(doc), null)
+})
+
+test("los dos ids de aprobar son distintos y los dos cuentan como APROBADO", () => {
+  // DESENLACES observa lo que hizo una PERSONA: ahi los dos son una aprobacion.
+  // La distincion importa solo al elegir cual apretar, que es otra funcion.
+  assert.notStrictEqual(ID_APROBAR, ID_APROBAR_Y_GENERAR_OTRA)
+  assert.strictEqual(DESENLACES[ID_APROBAR], "APROBADO")
+  assert.strictEqual(DESENLACES[ID_APROBAR_Y_GENERAR_OTRA], "APROBADO")
+})
+
+
+/** Un acta entera, como la manda el motor cuando pudo con todo. */
+function actaLlena(foto1 = 3) {
+  return {
+    formulario: {
+      dominio: "AB123CD",
+      camara: "A",
+      foto1,
+      foto2: foto1 + 5,
+      fotoVideoDesde: foto1 - 1,
+      fotoVideoHasta: foto1 + 7
+    },
+    recuadro_patente: { frame: foto1, caja: [1, 2, 3, 4] }
+  }
+}
+
+/** Un estado como el que deja `analizar`, con lo justo para decidir. */
+function conVeredicto(decision, extra = {}) {
+  const a = actaLlena()
+  return {
+    veredicto: {
+      decision,
+      formulario: a.formulario,
+      recuadro_patente: a.recuadro_patente
+    },
+    ...extra
+  }
+}
+
+test("desenlaceDelBot: NO_INFRACCION se saltea sola", () => {
+  // El bug que motivo este test: el desenlace colgaba del final de
+  // `completarSolo`, que retorna temprano cuando no hay acta que llenar. Un
+  // NO_INFRACCION no tiene formulario, asi que nunca llegaba a apretar Siguiente
+  // y el caso se quedaba clavado en pantalla esperando a una persona.
+  assert.strictEqual(desenlaceDelBot(conVeredicto("NO_INFRACCION")), "SALTEAR")
+})
+
+test("desenlaceDelBot: REVISION se saltea sola", () => {
+  assert.strictEqual(desenlaceDelBot(conVeredicto("REVISION")), "SALTEAR")
+})
+
+test("desenlaceDelBot: INFRACCION con el acta completa se aprueba", () => {
+  const e = conVeredicto("INFRACCION", { actaCompleta: true })
+  assert.strictEqual(desenlaceDelBot(e), "APROBAR")
+})
+
+test("desenlaceDelBot: INFRACCION con el acta incompleta se saltea, no se aprueba", () => {
+  // Aprobarla emitiria un acta rota -le falta un campo o el recorte-. Y frenarse
+  // a esperar a una persona no es opcion: el bot no para. Vuelve a la cola.
+  const e = conVeredicto("INFRACCION", { actaCompleta: false })
+  assert.strictEqual(desenlaceDelBot(e), "SALTEAR")
+})
+
+test("desenlaceDelBot: el unico camino a APROBAR es la infraccion con el acta completa", () => {
+  // La regla que sostiene todo: ninguna otra combinacion emite una multa.
+  const decisiones = ["INFRACCION", "REVISION", "NO_INFRACCION", "ALGO_NUEVO"]
+  const aprueban = []
+  for (const d of decisiones) {
+    for (const completa of [true, false]) {
+      for (const ciego of [true, false]) {
+        const e = conVeredicto(d, { actaCompleta: completa, ciego })
+        if (desenlaceDelBot(e) === "APROBAR") aprueban.push(`${d}/${completa}/${ciego}`)
+      }
+    }
+  }
+  assert.deepStrictEqual(aprueban, ["INFRACCION/true/false"])
+})
+
+test("desenlaceDelBot: sin veredicto, o cargando, no se toca nada", () => {
+  assert.strictEqual(desenlaceDelBot(null), null)
+  assert.strictEqual(desenlaceDelBot({ cargando: true }), null)
+  assert.strictEqual(desenlaceDelBot({ error: "el servicio no respondio" }), null)
+})
+
+test("desenlaceDelBot: un caso ciego no se decide solo", () => {
+  const e = conVeredicto("NO_INFRACCION", { ciego: true })
+  assert.strictEqual(desenlaceDelBot(e), null)
+})
+
+test("desenlaceDelBot: una decision que el motor no conoce no se toca", () => {
+  // Si el servicio agrega un veredicto nuevo, el bot se abstiene en vez de
+  // adivinar que hacer con el.
+  assert.strictEqual(desenlaceDelBot(conVeredicto("ALGO_NUEVO")), null)
+})
+
+
+// --- varias actas en una misma rafaga ---------------------------------------
+
+test("actasDelCaso: sin lista, el veredicto ES el acta unica", () => {
+  // El caso normal. Se normaliza para que el resto del codigo tenga un solo
+  // camino en vez de un `if` por cada uso.
+  const v = { formulario: { foto1: 3 }, recuadro_patente: { frame: 3, caja: [1, 2, 3, 4] } }
+  const actas = actasDelCaso(v)
+  assert.strictEqual(actas.length, 1)
+  assert.strictEqual(actas[0].formulario.foto1, 3)
+})
+
+test("actasDelCaso: con lista, se respetan el orden y los frames de cada una", () => {
+  // Los cuatro frames salen del cruce de ESE vehiculo: dos autos que cruzan con
+  // dos segundos de diferencia dan dos juegos distintos.
+  const v = { actas: [actaLlena(3), actaLlena(9)], formulario: actaLlena(3).formulario }
+  const actas = actasDelCaso(v)
+  assert.deepStrictEqual(actas.map((a) => a.formulario.foto1), [3, 9])
+  assert.deepStrictEqual(actas.map((a) => a.recuadro_patente.frame), [3, 9])
+})
+
+test("actasDelCaso: sin veredicto no hay actas", () => {
+  assert.deepStrictEqual(actasDelCaso(null), [])
+  assert.deepStrictEqual(actasDelCaso(undefined), [])
+})
+
+test("actaCargable: le falta un campo del formulario", () => {
+  for (const campo of ["dominio", "camara", "foto1", "foto2", "fotoVideoDesde", "fotoVideoHasta"]) {
+    const a = actaLlena()
+    a.formulario[campo] = null
+    assert.strictEqual(actaCargable(a), false, `paso sin ${campo}`)
+  }
+  assert.strictEqual(actaCargable(actaLlena()), true)
+})
+
+test("actaCargable: sin recuadro de chapa no se puede cargar", () => {
+  // El portal revienta al enviar sin recorte, asi que un acta sin recuadro no es
+  // cargable aunque tenga los seis campos.
+  const sinCaja = actaLlena()
+  sinCaja.recuadro_patente = { frame: 3 }
+  assert.strictEqual(actaCargable(sinCaja), false)
+  const sinFrame = actaLlena()
+  sinFrame.recuadro_patente = { caja: [1, 2, 3, 4] }
+  assert.strictEqual(actaCargable(sinFrame), false)
+  const vacio = actaLlena()
+  vacio.recuadro_patente = {}
+  assert.strictEqual(actaCargable(vacio), false)
+})
+
+test("desenlaceDelBot: dos actas completas se aprueban", () => {
+  const e = {
+    veredicto: { decision: "INFRACCION", actas: [actaLlena(3), actaLlena(9)] },
+    actaCompleta: true
+  }
+  assert.strictEqual(desenlaceDelBot(e), "APROBAR")
+})
+
+test("desenlaceDelBot: si la SEGUNDA acta no es cargable, no se aprueba ninguna", () => {
+  // Todo o nada. Los botones emiten de a una: si se aprieta "Aprobar y Generar
+  // otra" por la primera y la segunda no se puede cargar, queda una multa emitida
+  // y otra sin emitir, y nadie se entera.
+  const rota = actaLlena(9)
+  rota.recuadro_patente = {}
+  const e = {
+    veredicto: { decision: "INFRACCION", actas: [actaLlena(3), rota] },
+    actaCompleta: true
+  }
+  assert.strictEqual(desenlaceDelBot(e), "SALTEAR")
+})
+
+
+// --- la coreografia de botones ----------------------------------------------
+
+test("secuenciaDeBotones: una acta se cierra con Aprobar", () => {
+  assert.deepStrictEqual(secuenciaDeBotones(1), [ID_APROBAR])
+})
+
+test("secuenciaDeBotones: cada acta menos la ultima genera la siguiente", () => {
+  assert.deepStrictEqual(secuenciaDeBotones(3), [
+    ID_APROBAR_Y_GENERAR_OTRA,
+    ID_APROBAR_Y_GENERAR_OTRA,
+    ID_APROBAR
+  ])
+})
+
+test("secuenciaDeBotones: no depende de si quedo alguien sin acta", () => {
+  // Estuvo hecho al reves -con un pendiente se cerraba con Siguiente, devolviendo
+  // el caso a la cola- y el operador lo cambio: se emite lo que se pueda y el caso
+  // queda resuelto. El que no se pudo multar no se multa. Cuantas veces pasa se
+  // cuenta en `aprobados_parciales`, no se arregla apretando otro boton.
+  assert.deepStrictEqual(secuenciaDeBotones(1), [ID_APROBAR])
+  assert.deepStrictEqual(secuenciaDeBotones(2), [ID_APROBAR_Y_GENERAR_OTRA, ID_APROBAR])
+})
+
+test("secuenciaDeBotones: el caso SIEMPRE termina cerrado", () => {
+  // Ningun recorrido deja el caso abierto ni un formulario en blanco colgando.
+  for (let actas = 1; actas <= 5; actas++) {
+    const pasos = secuenciaDeBotones(actas)
+    assert.strictEqual(pasos[pasos.length - 1], ID_APROBAR, `actas=${actas}`)
+    assert.ok(!pasos.includes(ID_SIGUIENTE), "Siguiente no es parte del cierre normal")
+  }
+})
+
+test("secuenciaDeBotones: se emite exactamente una vez por acta", () => {
+  // Ni de mas -seria una multa duplicada- ni de menos.
+  for (let actas = 1; actas <= 5; actas++) {
+    assert.strictEqual(secuenciaDeBotones(actas).length, actas)
+  }
+})
+
+test("secuenciaDeBotones: sin actas no se aprieta nada", () => {
+  assert.deepStrictEqual(secuenciaDeBotones(0), [])
+})
+
+// --- como se anota cada desenlace -------------------------------------------
+
+test("nombreDelDesenlace: lo que decide una persona va tal cual", () => {
+  assert.strictEqual(nombreDelDesenlace("APROBADO", { porElBot: false }), "APROBADO")
+  assert.strictEqual(nombreDelDesenlace("SALTEADO", {}), "SALTEADO")
+})
+
+test("nombreDelDesenlace: lo del bot va aparte de lo humano", () => {
+  // Contarlos juntos daria una coincidencia perfecta para siempre: el motor se
+  // estaria comparando consigo mismo.
+  assert.strictEqual(
+    nombreDelDesenlace("APROBADO", { porElBot: true }), "APROBADO_BOT")
+  assert.strictEqual(
+    nombreDelDesenlace("SALTEADO", { porElBot: true }), "SALTEADO_BOT")
+})
+
+test("nombreDelDesenlace: la aprobacion parcial tiene su propio valor", () => {
+  // El caso emitio actas y AUN ASI volvio a la cola. Sin separarlo, uno que emitio
+  // 2 de 3 se ve identico a uno que emitio las 3.
+  assert.strictEqual(
+    nombreDelDesenlace("APROBADO", { porElBot: true, parcial: true }),
+    "APROBADO_PARCIAL_BOT"
+  )
+})
+
+test("nombreDelDesenlace: parcial solo aplica a la aprobacion", () => {
+  // Un salteo no emite nada, asi que no puede ser parcial.
+  assert.strictEqual(
+    nombreDelDesenlace("SALTEADO", { porElBot: true, parcial: true }),
+    "SALTEADO_BOT"
+  )
+})
+
+
+// --- el aviso que sale al emitir un acta ------------------------------------
+
+function conDoc(doc, fn) {
+  const antes = global.document
+  global.document = doc
+  try {
+    return fn()
+  } finally {
+    global.document = antes
+  }
+}
+
+test("aceptarAviso: aprieta el boton aunque offsetParent sea null", async () => {
+  // LA REGRESION. Estaba con `boton.offsetParent !== null` como chequeo de
+  // visibilidad, y adentro de un modal posicionado eso da null aunque el boton
+  // este ahi para apretar. El aviso se quedaba abierto y tapaba la pagina entera.
+  let apretado = false
+  const boton = { offsetParent: null, click: () => { apretado = true } }
+  const doc = { querySelector: (sel) => (sel === SELECTOR_ACEPTAR ? boton : null) }
+
+  const doc2 = {
+    querySelector: (sel) => (sel === SELECTOR_ACEPTAR ? boton : { textContent: " listo " })
+  }
+  assert.strictEqual(await conDoc(doc2, () => aceptarAviso(1)), "listo")
+  assert.strictEqual(apretado, true, "no lo apreto")
+})
+
+test("aceptarAviso: devuelve el texto del aviso, leido ANTES de cerrarlo", async () => {
+  // Bootbox saca el modal del DOM al cerrarlo. Si el texto se leyera despues del
+  // click no habria nada que leer, y sin el texto no se distingue "se genero
+  // correctamente" de "infraccion repetida", que dejan el caso en estados opuestos.
+  let cerrado = false
+  const boton = { click: () => { cerrado = true } }
+  const doc = {
+    querySelector: (sel) => {
+      if (sel === SELECTOR_ACEPTAR) return boton
+      if (sel === SELECTOR_CUERPO_AVISO) return { textContent: cerrado ? "" : "Infracción repetida" }
+      return null
+    }
+  }
+  assert.strictEqual(await conDoc(doc, () => aceptarAviso(1)), "Infracción repetida")
+})
+
+test("aceptarAviso: sin aviso devuelve false y no se cuelga", async () => {
+  // El aviso puede no salir. Quedarse esperando frenaria el caso entero.
+  const doc = { querySelector: () => null }
+  assert.strictEqual(await conDoc(doc, () => aceptarAviso(1)), "")
+})
+
+test("aceptarAviso: lo busca por el rol del boton en el modal", () => {
+  // `data-bb-handler` es lo que el boton HACE dentro del bootbox. `btn-success` es
+  // presentacion y "Aceptar" es idioma: los dos pueden cambiar sin avisar.
+  assert.ok(SELECTOR_ACEPTAR.includes('data-bb-handler="success"'))
+  assert.ok(SELECTOR_ACEPTAR.startsWith(".bootbox"), "atado a ESE modal")
+})
+
+
+// --- cargar un acta nunca puede tirar --------------------------------------
+//
+// El bug: `completarSolo` -que carga la primera- siempre tuvo su `try`, y
+// `cargarActa` no. Una excepcion subia por `aprobarSolo`, `decidirSolo` y
+// `analizar`, y el flujo moria justo despues de haber apretado "Aprobar y Generar
+// otra". El caso quedaba pegado con el formulario en blanco, sin aprobar y sin
+// saltear. Lo reporto el operador: "quiso multar a 2, uno no tenia placa legible y
+// se quedo pegado ahi".
+
+test("cargarActa: si completar el formulario tira, devuelve ok:false", async () => {
+  const antes = global.completarFormulario
+  global.completarFormulario = async () => { throw new Error("el select no existe") }
+  try {
+    const r = await cargarActa({ formulario: { foto1: 3 } })
+    assert.strictEqual(r.ok, false)
+    assert.match(r.recorte.motivo, /el select no existe/)
+  } finally {
+    global.completarFormulario = antes
+  }
+})
+
+test("cargarActa: sin recuadro de chapa devuelve ok:false y lo dice", async () => {
+  const antes = global.completarFormulario
+  global.completarFormulario = async () => ({ escritos: ["foto1"], faltantes: [] })
+  try {
+    const r = await cargarActa({ formulario: { foto1: 3 }, recuadro_patente: {} })
+    assert.strictEqual(r.ok, false)
+    assert.match(r.recorte.motivo, /d[oó]nde est[aá] la chapa/)
+  } finally {
+    global.completarFormulario = antes
+  }
+})
+
+test("cargarActa: con todo en orden devuelve ok:true", async () => {
+  const antesC = global.completarFormulario
+  const antesR = global.recortarPatente
+  global.completarFormulario = async () => ({ escritos: ["foto1"], faltantes: [] })
+  global.recortarPatente = async () => ({ ok: true, motivo: null })
+  try {
+    const r = await cargarActa({
+      formulario: { foto1: 3 },
+      recuadro_patente: { frame: 3, caja: [1, 2, 3, 4] }
+    })
+    assert.strictEqual(r.ok, true)
+  } finally {
+    global.completarFormulario = antesC
+    global.recortarPatente = antesR
+  }
+})
+
+
+// --- anulacion por secuencia repetida ---------------------------------------
+
+// Los motivos, copiados del `#tipoDatoAnulacionSelect` del portal.
+const MOTIVOS = [
+  ["100", "Sin Movimiento"], ["103", "Secuencia Repetida"], ["102", "Semáforo en verde"],
+  ["233", "Sin dominio u obstruido"], ["101", "Giro Permitido"],
+  ["234", "Invasión de Senda Peatonal"], ["235", "Dominio Extranjero"],
+  ["236", "Vehículos Oficiales"], ["237", "Motos (Únicamente Bariloche)"],
+  ["238", "Fuera de horario"], ["239", "Condición climática (lluvia, neblina, nieve)"],
+  ["240", "Fuera de foco"], ["241", "Poda pendiente"], ["242", "Vehículos adelantados"]
+]
+
+const comboDeMotivos = (pares = MOTIVOS) => ({
+  value: "",
+  options: pares.map(([value, textContent]) => ({ value, textContent })),
+  dispatchEvent: () => true
+})
+
+test("esSecuenciaRepetida: reconoce como lo dice el portal en los dos lugares", () => {
+  assert.ok(esSecuenciaRepetida("Infracción repetida"))
+  assert.ok(esSecuenciaRepetida("Secuencia Repetida"))
+  assert.ok(!esSecuenciaRepetida("Se generó correctamente la infracción"))
+  assert.ok(!esSecuenciaRepetida(""))
+  assert.ok(!esSecuenciaRepetida(undefined))
+})
+
+test("motivoDeRepetida: elige el 103 del combo real del portal", () => {
+  const opcion = motivoDeRepetida(comboDeMotivos())
+  assert.strictEqual(opcion.value, MOTIVO_SECUENCIA_REPETIDA)
+  assert.strictEqual(opcion.textContent, "Secuencia Repetida")
+})
+
+test("motivoDeRepetida: si el 103 pasa a decir otra cosa, no lo usa", () => {
+  // Anular manda el codigo al servidor y eso queda escrito en el expediente. Si el
+  // portal renumera los motivos, un 103 a ciegas archiva el caso con una razon
+  // falsa. Por eso el codigo se confirma contra el texto y, si no coincide, se cae
+  // al texto.
+  const raro = comboDeMotivos([["103", "Fuera de horario"], ["777", "Secuencia Repetida"]])
+  assert.strictEqual(motivoDeRepetida(raro).value, "777")
+})
+
+test("motivoDeRepetida: sin el motivo en la lista devuelve null", () => {
+  assert.strictEqual(motivoDeRepetida(comboDeMotivos([["100", "Sin Movimiento"]])), null)
+})
+
+function docDeAnulacion(select) {
+  const apretados = []
+  const aceptar = { click: () => apretados.push("aceptar") }
+  const dialogo = { querySelector: (sel) => (sel.includes("buttonpane") ? aceptar : null) }
+  const caja = {
+    querySelector: (sel) => (sel === "#tipoDatoAnulacionSelect" ? select : null),
+    closest: (sel) => (sel === ".ui-dialog" ? dialogo : null)
+  }
+  return {
+    apretados,
+    doc: {
+      querySelector: (sel) => {
+        if (sel === "#anularFotoBtn") return { click: () => apretados.push("anular") }
+        if (sel === "#tipoDatoAnulacionDialog") return select ? caja : null
+        return null
+      }
+    }
+  }
+}
+
+test("anularPorRepetida: anula con Secuencia Repetida seleccionada", async () => {
+  const select = comboDeMotivos()
+  const { doc, apretados } = docDeAnulacion(select)
+  const antes = global.Event
+  global.Event = class { constructor(tipo) { this.type = tipo } }
+  try {
+    assert.strictEqual(await conDoc(doc, () => anularPorRepetida()), true)
+  } finally {
+    global.Event = antes
+  }
+  assert.deepStrictEqual(apretados, ["anular", "aceptar"])
+  assert.strictEqual(select.value, MOTIVO_SECUENCIA_REPETIDA, "no dejo el motivo puesto")
+})
+
+test("anularPorRepetida: sin el motivo NO aprieta Aceptar", async () => {
+  // Anular es lo unico que hace el bot que no se deshace solo. Si el motivo que el
+  // portal nombro no esta en la lista, se abandona: el que llama cae en
+  // `Siguiente`, que devuelve el caso a la cola y no cierra nada.
+  const { doc, apretados } = docDeAnulacion(comboDeMotivos([["100", "Sin Movimiento"]]))
+  assert.strictEqual(await conDoc(doc, () => anularPorRepetida()), false)
+  assert.deepStrictEqual(apretados, ["anular"])
+})

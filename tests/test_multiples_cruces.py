@@ -11,24 +11,223 @@ necesita su propia acta" cuando hay una sola acta que emitir. Medido sobre las
 amarillo. Las 4 restantes tienen dos infractores de verdad.
 """
 
-from triage.veredicto import cruzo_en_rojo
+from triage.veredicto import (
+    EN_AMARILLO,
+    EN_ROJO,
+    SIN_DETERMINAR,
+    color_del_cruce,
+)
 
 
 def test_el_que_cruzo_con_el_rojo_iniciado_infringe():
-    assert cruzo_en_rojo(7, {5: 0.0, 6: 0.0, 7: 0.4}) is True
+    assert color_del_cruce(7, {5: 0.0, 6: 0.0, 7: 0.4}) == EN_ROJO
 
 
 def test_el_que_cruzo_en_amarillo_no_infringe():
-    """TIR 0.0 es el contador clavado mientras no hay rojo."""
-    assert cruzo_en_rojo(5, {5: 0.0, 6: 0.0, 7: 0.4}) is False
+    """TIR 0.0 es el contador clavado mientras no hay rojo.
 
-
-def test_un_frame_sin_TIR_determinado_cuenta_como_candidato():
-    """Callarse no es absolver.
-
-    Si no se pudo leer el TIR del frame donde cruzo, no hay con que afirmar que
-    fue en amarillo. Descartarlo dejaria pasar como unico infractor a otro
-    vehiculo y se emitiria un acta sin que nadie mire la duda; conservarlo manda
-    el caso a una persona, que es la direccion segura.
+    No es infractor: no se lo multa, y tampoco cuenta como que quedo algo
+    pendiente, porque no habia acta que hacerle.
     """
-    assert cruzo_en_rojo(9, {5: 0.0, 7: 0.4}) is True
+    assert color_del_cruce(5, {5: 0.0, 6: 0.0, 7: 0.4}) == EN_AMARILLO
+
+
+def test_un_frame_sin_TIR_determinado_no_es_ni_rojo_ni_amarillo():
+    """Callarse no es absolver, pero tampoco es condenar.
+
+    Esto viajaba como ROJO cuando ser candidato solo significaba mandar el caso a
+    revision: ahi "no se sabe" y "cruzo en rojo" llevaban al mismo lugar. Desde
+    que las actas se emiten de a una, esa equivalencia significa multar sin saber.
+    """
+    assert color_del_cruce(9, {5: 0.0, 7: 0.4}) == SIN_DETERMINAR
+    assert color_del_cruce(9, {5: 0.0, 7: 0.4}) != EN_ROJO
+
+
+# --- una acta por vehiculo --------------------------------------------------
+#
+# Cuando cruzan varios en rojo, cada uno necesita SU acta con SUS cuatro frames:
+# `foto1` y `foto2` salen del cruce de ese vehiculo, no de la rafaga. En el portal
+# se separan con el boton "Aprobar y Generar otra".
+
+
+class _Cruce:
+    def __init__(self, c_inicio):
+        self.c_inicio = c_inicio
+
+
+class _Infractor:
+    def __init__(self, c_inicio):
+        self.cruce = _Cruce(c_inicio)
+
+
+def _acta_lista(patente, foto1, foto2, desde, hasta):
+    from triage.dominio import Decision
+    from triage.veredicto import Formulario, Veredicto
+
+    return Veredicto(
+        decision=Decision.INFRACCION,
+        motivo=f"cruzo con el rojo iniciado",
+        patente=patente,
+        patente_score=0.99,
+        recuadro_patente={"frame": foto1, "caja": [1, 2, 3, 4]},
+        formulario=Formulario(dominio=patente, camara="A", foto1=foto1, foto2=foto2,
+                              fotoVideoDesde=desde, fotoVideoHasta=hasta),
+    )
+
+
+def _con_actas(monkeypatch, resultados, sin_juzgar=0):
+    """Corre `_varias_actas` con `_acta_de` reemplazada por `resultados`."""
+    import triage.veredicto as V
+
+    pendientes = iter(resultados)
+    monkeypatch.setattr(V, "_acta_de", lambda c, **kw: next(pendientes))
+    culpables = [_Infractor(4), _Infractor(9), _Infractor(14)][: len(resultados)]
+    return V._varias_actas(culpables, {}, sin_juzgar=sin_juzgar), culpables
+
+
+def test_dos_infractores_dan_dos_actas_cada_una_con_sus_frames(monkeypatch):
+    from triage.dominio import Decision
+
+    v, _ = _con_actas(monkeypatch, [
+        _acta_lista("AB123CD", 3, 8, 2, 10),
+        _acta_lista("EF456GH", 7, 14, 6, 16),
+    ])
+    assert v.decision is Decision.INFRACCION
+    assert len(v.actas) == 2
+
+    # Cada acta con SUS cuatro numeros: es la razon de existir de esta rama.
+    assert [a.formulario.foto1 for a in v.actas] == [3, 7]
+    assert [a.formulario.foto2 for a in v.actas] == [8, 14]
+    assert [a.formulario.fotoVideoDesde for a in v.actas] == [2, 6]
+    assert [a.formulario.fotoVideoHasta for a in v.actas] == [10, 16]
+    assert [a.patente for a in v.actas] == ["AB123CD", "EF456GH"]
+    # Y cada una con su propio recorte de chapa: recortar la del otro vehiculo
+    # pondria en el acta la patente equivocada.
+    assert [a.recuadro_patente["frame"] for a in v.actas] == [3, 7]
+
+
+def test_los_campos_de_arriba_son_los_de_la_primera_acta(monkeypatch):
+    """Para que el panel, el archivo y el registro sigan leyendo lo mismo."""
+    v, _ = _con_actas(monkeypatch, [
+        _acta_lista("AB123CD", 3, 8, 2, 10),
+        _acta_lista("EF456GH", 7, 14, 6, 16),
+    ])
+    assert v.patente == "AB123CD"
+    assert v.formulario.foto1 == 3
+    assert v.formulario == v.actas[0].formulario
+
+
+def test_se_multa_al_que_se_puede_y_el_resto_queda_pendiente(monkeypatch):
+    """Emision parcial, por decision del dueño del sistema.
+
+    Antes era todo o nada: si a una acta le faltaba algo, no se emitia ninguna. Se
+    emiten las que salen; las que no quedan contadas en `sin_acta`, y con eso el
+    asistente cierra el caso con `Siguiente` en vez de `Aprobar`.
+    """
+    from triage.dominio import Decision
+    from triage.veredicto import Veredicto
+
+    fallida = Veredicto(decision=Decision.REVISION,
+                        motivo="no se leyo ninguna patente con formato argentino")
+    v, _ = _con_actas(monkeypatch, [_acta_lista("AB123CD", 3, 8, 2, 10), fallida])
+
+    assert v.decision is Decision.INFRACCION
+    assert len(v.actas) == 1, "sale la que se pudo armar"
+    assert v.actas[0].patente == "AB123CD"
+    assert v.sin_acta == 1, "y queda constancia de que uno se quedo sin acta"
+    assert "frame 9" in v.motivo, "dice cual"
+    assert "formato argentino" in v.motivo, "y por que"
+
+
+def test_si_no_sale_ninguna_acta_el_caso_va_a_revision(monkeypatch):
+    from triage.dominio import Decision
+    from triage.veredicto import Veredicto
+
+    fallida = lambda: Veredicto(decision=Decision.REVISION, motivo="patente ilegible")
+    v, _ = _con_actas(monkeypatch, [fallida(), fallida()])
+    assert v.decision is Decision.REVISION
+    assert v.actas == []
+
+
+def test_un_vehiculo_sin_TIR_determinado_cuenta_como_pendiente(monkeypatch):
+    """No se lo multa -no consta que cruzara en rojo- pero no se lo da por cerrado.
+
+    Es la diferencia entre "cruzo en amarillo" y "no se sabe": el primero no es
+    infractor y no deja nada pendiente; el segundo si.
+    """
+    from triage.dominio import Decision
+
+    v, _ = _con_actas(monkeypatch, [_acta_lista("AB123CD", 3, 8, 2, 10)], sin_juzgar=1)
+    assert v.decision is Decision.INFRACCION
+    assert len(v.actas) == 1
+    assert v.sin_acta == 1
+    assert "sin determinar" in v.motivo
+
+
+def test_con_todas_las_actas_armadas_no_queda_nada_pendiente(monkeypatch):
+    """El caso limpio: se cierra con Aprobar."""
+    v, _ = _con_actas(monkeypatch, [
+        _acta_lista("AB123CD", 3, 8, 2, 10),
+        _acta_lista("EF456GH", 7, 14, 6, 16),
+    ])
+    assert v.sin_acta == 0
+    assert len(v.actas) == 2
+
+
+def test_dos_actas_con_la_misma_patente_no_se_emiten(monkeypatch):
+    """El error mas caro de esta rama: dos multas a la misma persona.
+
+    Si el seguimiento parte un vehiculo en dos trazas, se ve como dos infractores.
+    Se descartan LAS DOS -no hay con que elegir cual es la real- y quedan como
+    pendientes, asi que el caso vuelve a la cola.
+    """
+    from triage.dominio import Decision
+
+    v, _ = _con_actas(monkeypatch, [
+        _acta_lista("AB123CD", 3, 8, 2, 10),
+        _acta_lista("AB123CD", 7, 14, 6, 16),
+    ])
+    assert v.decision is Decision.REVISION, "no queda ninguna que emitir"
+    assert v.actas == []
+    assert "AB123CD" in v.motivo
+    assert "seguimiento" in v.motivo
+
+
+def test_una_patente_repetida_no_arrastra_a_los_demas(monkeypatch):
+    """Los otros vehiculos si se multan: la duda es sobre el par repetido.
+
+    Descartar los tres seria castigar a la deteccion buena por el error de la otra.
+    """
+    from triage.dominio import Decision
+
+    v, _ = _con_actas(monkeypatch, [
+        _acta_lista("AB123CD", 3, 8, 2, 10),
+        _acta_lista("AB123CD", 7, 14, 6, 16),
+        _acta_lista("ZZ999XX", 11, 18, 10, 20),
+    ])
+    assert v.decision is Decision.INFRACCION
+    assert [a.patente for a in v.actas] == ["ZZ999XX"]
+    assert v.sin_acta == 2, "las dos repetidas quedan pendientes"
+
+
+def test_el_que_no_se_pudo_acotar_no_impide_multar_al_de_atras(monkeypatch):
+    """El caso que planteo el operador, en la rama que arma las actas.
+
+    El de adelante cruza pegado al arranque del rojo y su cruce no queda acotado;
+    el que viene atras cruza con el rojo corriendo. Sale UNA acta -la del de
+    atras- y el de adelante queda contado como pendiente.
+    """
+    from triage.dominio import Decision
+    from triage.veredicto import Veredicto
+
+    sin_acotar = Veredicto(
+        decision=Decision.REVISION,
+        motivo="el cruce no queda acotado dentro del rojo: se lo vio detras de la "
+               "linea en el frame 3, con el semaforo todavia en amarillo",
+    )
+    v, _ = _con_actas(monkeypatch, [sin_acotar, _acta_lista("EF456GH", 7, 14, 6, 16)])
+
+    assert v.decision is Decision.INFRACCION
+    assert [a.patente for a in v.actas] == ["EF456GH"], "se multa al de atras"
+    assert v.sin_acta == 1, "y el de adelante queda contado"
+    assert "acotado" in v.motivo

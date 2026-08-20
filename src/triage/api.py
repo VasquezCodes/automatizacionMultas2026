@@ -54,8 +54,6 @@ class PedidoCalibracion(BaseModel):
     salida: list[tuple[int, int]] = []
     margen_acta: int = 0
     margen_video: int = 5
-
-
 log = logging.getLogger("triage")
 
 # Cada cuantos casos se saltea uno "ciego" -analizado y registrado, pero sin
@@ -113,6 +111,10 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
             # justamente esos los que despues no se pueden revisar: la rafaga vive
             # en URLs con token que vencen en horas, asi que si no se guarda
             # ahora, no queda nada.
+            # Frena la multa cuya patente ya se emitio hace poco: el mismo cruce
+            # visto por la otra camara de la esquina, o el mismo caso que volvio a
+            # la cola. Va a revision, no se descarta.
+            ya_multadas=registro.patentes_multadas,
             archivador=lambda crudos, imagenes, v: guardar_caso(
                 directorio_datos / "casos", pedido.evento_id, crudos, imagenes, v
             ),

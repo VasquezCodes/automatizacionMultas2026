@@ -177,8 +177,13 @@ def test_el_que_dobla_sale_por_otro_tramo_de_la_polilinea():
     infractores = analizar_cruces([dobla], ENTRADA, [lejano, cordon], TAMANO)
     assert [(i.cruce.c_inicio, i.cruce.c_fin) for i in infractores] == [(3, 4)]
 
-    # Sin el tramo del cordon es justamente el caso que se escapaba.
-    assert analizar_cruces([dobla], ENTRADA, [lejano], TAMANO) == []
+    # Sin el tramo del cordon el vehiculo no cruza ninguna salida. Antes eso lo
+    # descartaba en silencio -el caso que se escapaba-. Ahora, como seguia
+    # andando cuando se acabo la rafaga, se devuelve marcado para que lo mire una
+    # persona: la calibracion esta incompleta y el caso tiene que verse.
+    sin_cordon = analizar_cruces([dobla], ENTRADA, [lejano], TAMANO)
+    assert len(sin_cordon) == 1
+    assert sin_cordon[0].salida_confirmada is False
 
 
 def test_la_salida_cuenta_desde_que_entro_a_la_senda():
@@ -260,3 +265,114 @@ def test_un_tramo_de_salida_rozado_antes_de_entrar_sigue_contando_al_salir():
         "cruzo el tramo de salida en el frame 5, despues de entrar en el 3"
     )
     assert infractores[0].cruce.c_fin == 5
+
+
+# --- c_previo: lo que acota el cruce por abajo ------------------------------
+#
+# `c_inicio` dice cuando se lo vio del OTRO lado, no cuando cruzo: entre un frame
+# y el siguiente pasan decimas. `c_previo` es el ultimo en que se lo vio TODAVIA
+# DETRAS, y los dos juntos acotan el instante del cruce. Sin el, un vehiculo visto
+# en amarillo detras de la linea y en rojo del otro lado salia con acta.
+
+
+def test_c_previo_es_el_ultimo_frame_detras_de_la_linea():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 900.0, 1000.0),     # todavia detras (ruedas en 1000 > 800)
+        (2, 700.0, 780.0),      # ya cruzo la ENTRADA
+        (3, 600.0, 700.0),
+        (4, 500.0, 600.0),      # sale
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_inicio == 2
+    assert i.cruce.c_previo == 1, "el ultimo frame en que estaba de este lado"
+
+
+def test_c_previo_salta_los_frames_que_el_seguimiento_perdio():
+    """Si el detector no lo vio en el frame 1, la cota es el 0.
+
+    La cota se ensancha y la regla se vuelve MAS estricta, que es la direccion
+    correcta: con menos evidencia se puede afirmar menos.
+    """
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (2, 700.0, 780.0),      # aparece ya cruzando; el frame 1 no se vio
+        (4, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_inicio == 2
+    assert i.cruce.c_previo == 0
+
+
+def test_un_vehiculo_que_aparece_ya_pasado_no_es_candidato():
+    """La referencia sale de la PRIMERA deteccion: si ya venia pasado, no cruzo.
+
+    Es distinto de `c_previo is None`: aca directamente no hay infractor.
+    """
+    t = traza_avanzando([
+        (0, 700.0, 780.0),      # primera deteccion YA del otro lado de ENTRADA
+        (1, 600.0, 700.0),
+        (2, 500.0, 600.0),
+    ])
+    assert analizar_cruces([t], ENTRADA, [SALIDA], TAMANO) == []
+
+
+def test_c_previo_es_None_cuando_cruza_en_su_primera_deteccion():
+    """Aparece justo sobre la linea: no hay ningun frame que acote por abajo."""
+    t = traza_avanzando([
+        (0, 720.0, 800.0),      # ruedas EXACTAMENTE sobre la linea
+        (1, 600.0, 700.0),
+        (2, 500.0, 600.0),
+    ])
+    infractores = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)
+    assert len(infractores) == 1
+    assert infractores[0].cruce.c_inicio == 0
+    assert infractores[0].cruce.c_previo is None
+
+
+
+# --- parado sobre la senda vs. se acabo la rafaga ---------------------------
+#
+# Las dos cosas terminan igual -cruzo la entrada y nunca la salida- y no son lo
+# mismo. Descartar al que seguia andando tira una infraccion real al balde sin que
+# nadie se entere, que es el error mas caro de este sistema. Medido el 20/08 sobre
+# 205 analisis: 45 casos -el 22%- salian como "el vehiculo no cruza la linea".
+
+
+def test_el_que_seguia_andando_al_acabarse_la_rafaga_no_se_descarta():
+    """Cruzo la entrada, iba en marcha, y la rafaga se corto antes de la salida.
+
+    Pasa cuando la linea de salida quedo marcada lejos: en `pocito/813/B` hay 516
+    px entre la linea de detencion y la salida.
+    """
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 900.0, 1000.0),
+        (2, 700.0, 780.0),      # cruza la ENTRADA (800)
+        (3, 620.0, 700.0),      # sigue subiendo, sin llegar a la SALIDA (650)
+    ])
+    infractores = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO, ultimo_frame=3)
+    assert len(infractores) == 1
+    assert infractores[0].salida_confirmada is False, "va a revision, no a la nada"
+    assert infractores[0].cruce.c_inicio == 2
+
+
+def test_el_parado_sobre_la_senda_se_sigue_descartando():
+    """La distincion es el MOVIMIENTO, no el frame en que termina la traza."""
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 900.0, 1000.0),
+        (2, 780.0, 790.0),      # entra a la senda
+        (3, 779.0, 789.0),      # y ahi se queda: 1.4 px entre frames
+    ])
+    assert analizar_cruces([t], ENTRADA, [SALIDA], TAMANO, ultimo_frame=3) == []
+
+
+def test_el_umbral_de_movimiento_es_chico_a_proposito():
+    """Equivocarse hacia "andaba" cuesta una revision; hacia "parado", una multa.
+
+    Un vehiculo lejos de la camara se mueve poco en pixeles, asi que el umbral
+    tiene que quedar apenas por encima del temblor de la caja del detector.
+    """
+    from triage.cruce import PIXELES_PARA_ESTAR_EN_MARCHA
+    assert 3 <= PIXELES_PARA_ESTAR_EN_MARCHA <= 10

@@ -195,3 +195,79 @@ test("encuadreDelPreview: una chapa chica igual da una region mirable", () => {
   )
   assert.ok(e.region[2] - e.region[0] >= 220, "la region no es la chapa pelada")
 })
+
+
+// --- un recortador por acta -------------------------------------------------
+//
+// Con varias actas sobre la misma rafaga hay que recortar una chapa por vehiculo,
+// en frames distintos. El recortador de la primera puede quedar abierto, y
+// entonces "hay un solo recortador, es el mio" deja de ser cierto.
+
+const { recortadorDe } = require("./portal.js")
+
+/** Un `document` de mentira con los holders que se le pidan. */
+function paginaConHolders(rutas) {
+  const holders = rutas.map((ruta) => {
+    const h = {
+      _ruta: ruta,
+      querySelector: (sel) => (sel === "img" ? { src: ruta } : null),
+      querySelectorAll: () => [
+        { getBoundingClientRect: () => ({ width: 400, height: 300 }) }
+      ]
+    }
+    return h
+  })
+  return {
+    holders,
+    doc: { querySelectorAll: (sel) => (sel === ".jcrop-holder" ? holders : []) }
+  }
+}
+
+function conDocumento(doc, fn) {
+  const antes = global.document
+  global.document = doc
+  try {
+    return fn()
+  } finally {
+    global.document = antes
+  }
+}
+
+test("recortadorDe: elige por ruta cuando coincide", () => {
+  const { doc } = paginaConHolders(["x/W15_003A.jpg", "x/W15_009A.jpg"])
+  const r = conDocumento(doc, () => recortadorDe({ src: "x/W15_009A.jpg?sig=z" }))
+  assert.strictEqual(r.img.src, "x/W15_009A.jpg")
+})
+
+test("recortadorDe: con un solo recortador y sin previos, es el nuestro", () => {
+  // La copia puede llegar con otra ruta. Exigir coincidencia dejaba el recorte
+  // sin hacer, y con una sola acta por rafaga no habia ninguno abierto de antes.
+  const { doc } = paginaConHolders(["x/copia_rara.jpg"])
+  const r = conDocumento(doc, () => recortadorDe({ src: "x/W15_003A.jpg" }))
+  assert.ok(r, "deberia agarrar el unico que hay")
+})
+
+test("recortadorDe: NO se lleva el recortador que quedo abierto de la acta anterior", () => {
+  // El bug: la acta 2 pide el frame 9, no coincide por ruta con el holder del
+  // frame 3 que quedo abierto, y caia en el respaldo del unico. Resultado: el
+  // acta del segundo vehiculo con el recorte del primero, y sin ninguna señal.
+  const { doc, holders } = paginaConHolders(["x/W15_003A.jpg"])
+  const previos = new Set(holders)
+  const r = conDocumento(doc, () =>
+    recortadorDe({ src: "x/W15_009A.jpg" }, previos)
+  )
+  assert.strictEqual(r, null, "prefiere no recortar antes que recortar el frame ajeno")
+})
+
+test("recortadorDe: si aparece uno nuevo despues del click, ese si", () => {
+  const viejo = paginaConHolders(["x/W15_003A.jpg"])
+  const previos = new Set(viejo.holders)
+  // El portal abre el de la acta 2 con una ruta que no coincide (otra copia).
+  const ahora = paginaConHolders(["x/W15_003A.jpg", "x/copia_de_la_2.jpg"])
+  ahora.holders[0] = viejo.holders[0]        // el viejo sigue siendo el mismo nodo
+  const r = conDocumento(ahora.doc, () =>
+    recortadorDe({ src: "x/W15_009A.jpg" }, previos)
+  )
+  assert.ok(r, "el nuevo es el nuestro")
+  assert.strictEqual(r.img.src, "x/copia_de_la_2.jpg")
+})

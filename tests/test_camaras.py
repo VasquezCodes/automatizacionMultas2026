@@ -121,3 +121,38 @@ def test_camara_desconocida_levanta_excepcion(tmp_path):
     repo = RepositorioCamaras(tmp_path / "camaras.json")
     with pytest.raises(CamaraNoCalibrada):
         repo.obtener("rawson/99/A")
+
+
+def test_una_camara_sin_margen_escrito_usa_el_de_por_defecto(tmp_path):
+    """`margen_lampara` esta en 0: apagado por decision del operador.
+
+    Existia para cubrir el retardo de la lampara -hay frames con el TIR ya en rojo
+    y el gabinete todavia en amarillo- pero como instrumento es romo: corta por TIR
+    y se lleva puestas las actas buenas con TIR bajo. Medido sobre 149 actas, en
+    0.6 rechazaba 33 y el invariante de rojo por si solo rechaza 11.
+    """
+    import json
+
+    from triage.camaras import MARGEN_LAMPARA_SIN_ROI, RepositorioCamaras
+
+    ruta = tmp_path / "camaras.json"
+    ruta.write_text(json.dumps({
+        "cam/x": {"linea": {"x1": 0, "y1": 1, "x2": 2, "y2": 3}, "salida": [],
+                  "margen_acta": 0, "margen_video": 5},
+    }), encoding="utf-8")
+    assert RepositorioCamaras(ruta).obtener("cam/x").margen_lampara == MARGEN_LAMPARA_SIN_ROI
+    assert MARGEN_LAMPARA_SIN_ROI == 0.0
+
+
+def test_un_margen_escrito_a_mano_manda(tmp_path):
+    """Se puede subir por camara si alguna lo necesita."""
+    import json
+
+    from triage.camaras import RepositorioCamaras
+
+    ruta = tmp_path / "camaras.json"
+    ruta.write_text(json.dumps({
+        "cam/x": {"linea": {"x1": 0, "y1": 1, "x2": 2, "y2": 3}, "salida": [],
+                  "margen_acta": 0, "margen_video": 5, "margen_lampara": 0.5},
+    }), encoding="utf-8")
+    assert RepositorioCamaras(ruta).obtener("cam/x").margen_lampara == 0.5
