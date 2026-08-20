@@ -1029,3 +1029,61 @@ def test_correr_al_margen_respeta_el_margen_de_foto1():
     """
     assert _con_retardo(correr=True, margen_foto1=1).evidencia.foto1 == 6
     assert _con_retardo(correr=True, margen_foto1=3).evidencia.foto1 == 5
+
+
+def test_NINGUN_campo_del_acta_queda_por_debajo_del_margen(subtests=None):
+    """EL INVARIANTE, sobre los cuatro campos y no sobre los dos que se tocaron.
+
+    "Ningun campo del formulario debe estar en amarillo" no es una propiedad de
+    `foto1`: es de las cuatro. `foto1` y el arranque del video se eligen ahora por
+    encima del margen; `foto2` y el fin del video caen despues del cruce y por eso
+    normalmente lo pasan solos, pero "normalmente" no es una garantia — con un
+    margen mas grande que el TIR del cruce podrian no pasarlo.
+
+    Esto barre combinaciones de rafaga, cruce, margen y modo, y exige que CADA vez
+    que sale una infraccion los cuatro campos esten por encima del margen. Si
+    alguno no llega, el unico desenlace aceptable es REVISION.
+    """
+    rafagas = [
+        [0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0],
+        [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4],
+        [0.0, 0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5],
+    ]
+    revisiones = infracciones = 0
+    for tirs in rafagas:
+        frames = rafaga(tirs)
+        for c_inicio in range(1, len(tirs) - 2):
+            for margen_lampara in (0.0, 0.2, 0.4, 0.6, 1.0):
+                for correr in (False, True):
+                    r = seleccionar_evidencia(
+                        frames=frames,
+                        cruce=Cruce(c_inicio=c_inicio, c_fin=c_inicio + 1,
+                                    c_previo=c_inicio - 1),
+                        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+                        margen_acta=2, margen_video=2, margen_foto1=3,
+                        margen_lampara=margen_lampara, correr_al_margen=correr,
+                    )
+                    if r.decision is not Decision.INFRACCION:
+                        revisiones += 1
+                        continue
+                    infracciones += 1
+                    ev = r.evidencia
+                    campos = {
+                        "foto1": ev.foto1, "foto2": ev.foto2,
+                        "video_desde": ev.video_desde, "video_hasta": ev.video_hasta,
+                    }
+                    for nombre, idx in campos.items():
+                        if idx is None:
+                            continue
+                        tir = tirs[idx]
+                        assert tir > 0, (
+                            f"{nombre} en amarillo (frame {idx}, TIR {tir}) "
+                            f"cruce={c_inicio} margen={margen_lampara} correr={correr}"
+                        )
+                        assert tir > margen_lampara, (
+                            f"{nombre} por debajo del margen (frame {idx}, TIR {tir} "
+                            f"<= {margen_lampara}) cruce={c_inicio} correr={correr}"
+                        )
+    # Que el barrido haya ejercitado las dos ramas y no solo la de rechazo.
+    assert infracciones > 50, f"solo {infracciones} infracciones, el barrido no prueba nada"
+    assert revisiones > 0
