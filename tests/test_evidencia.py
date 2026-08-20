@@ -940,3 +940,92 @@ def test_sin_TIR_en_el_frame_del_cruce_no_revienta():
     # La evidencia ya calculada se devuelve: no depende del TIR del cruce.
     assert r.evidencia is not None
     assert r.evidencia.foto1 is not None
+
+
+# --- correr foto1 por encima del retardo de la lampara -------------------------
+#
+# En las camaras con retardo, el primer frame "en rojo" segun el contador todavia
+# muestra amarillo. Verificado a ojo sobre `pocito/3/812/B` el 20/08: con TIR 0.2
+# la lampara de arriba esta apagada y la del medio amarilla; con TIR 0.4 el
+# contador rojo y la flecha roja ya estan encendidos.
+#
+# Elegir `foto1` en la franja de abajo y rechazar el caso despues tira infracciones
+# legitimas: medido sobre esa camara, 9 de 120 actas caian asi, y en las 9 el
+# vehiculo habia cruzado con TIR entre 0.4 y 0.8, o sea en rojo de verdad.
+
+# Cruce en el frame 7 (TIR 0.8), con frames de sobra entre el arranque y el cruce.
+CON_RETARDO = rafaga([0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6])
+
+
+def _con_retardo(correr, margen_foto1=3, cruce=Cruce(c_inicio=7, c_fin=8, c_previo=6)):
+    return seleccionar_evidencia(
+        frames=CON_RETARDO,
+        cruce=cruce,
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=2,
+        margen_video=2,
+        margen_foto1=margen_foto1,
+        margen_lampara=0.2,
+        correr_al_margen=correr,
+    )
+
+
+def test_sin_correr_al_margen_el_caso_se_rechaza_como_hasta_ahora():
+    """Es lo que hace `florencio_varela/FV5/B`, y no se toca sin medirlo ahi."""
+    r = _con_retardo(correr=False)
+    assert r.decision is Decision.REVISION
+    assert "lámpara" in r.motivo
+    assert r.evidencia is None
+
+
+def test_correr_al_margen_mueve_foto1_al_primer_frame_con_la_lampara_encendida():
+    """El frame 4 tiene TIR 0.2 y la lampara en amarillo: `foto1` pasa al 5."""
+    r = _con_retardo(correr=True)
+    assert r.decision is Decision.INFRACCION, r.motivo
+    assert r.evidencia.foto1 == 5, "el primero con TIR > 0.2"
+
+
+def test_el_arranque_del_video_tampoco_baja_del_margen():
+    """`foto1 - 1` cae justo en la franja amarilla, y ahi arrancaba el clip.
+
+    Sin esto el acta se armaba con `foto1` corrido pero `fotoVideoDesde` en
+    amarillo, y el caso volvia a caer en revision por el otro campo.
+    """
+    r = _con_retardo(correr=True)
+    assert r.evidencia.video_desde == 5, "no puede ser el frame 4, que esta en 0.2"
+
+
+def test_si_no_queda_ningun_frame_sobre_el_margen_se_rechaza(monkeypatch):
+    """"Si no hay lugar, rechazar": el cruce ocurre antes de que la lampara encienda.
+
+    Cruce en el frame 5 (TIR 0.4): el unico frame en rojo anterior es el 4, con
+    TIR 0.2, que no pasa el margen. No hay `foto1` posible y el caso va a revision
+    en vez de salir con la primera foto en amarillo.
+    """
+    r = _con_retardo(correr=True, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4))
+    assert r.decision is Decision.REVISION
+    assert r.evidencia is None
+
+
+def test_correr_al_margen_sin_margen_no_cambia_nada():
+    """Las 61 camaras con margen 0 tienen que comportarse exactamente igual."""
+    comun = dict(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=7, c_fin=8, c_previo=6),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=2, margen_video=2, margen_lampara=0,
+    )
+    apagado = seleccionar_evidencia(**comun, correr_al_margen=False)
+    prendido = seleccionar_evidencia(**comun, correr_al_margen=True)
+    assert apagado.decision is prendido.decision
+    assert apagado.evidencia == prendido.evidencia
+
+
+def test_correr_al_margen_respeta_el_margen_de_foto1():
+    """Correr `foto1` no puede pisar la preferencia de cuantos frames antes va.
+
+    Con margen 1 el objetivo es el frame 6; con 3, el 4 — que no pasa la lampara,
+    asi que cae al mas temprano que si pasa, el 5.
+    """
+    assert _con_retardo(correr=True, margen_foto1=1).evidencia.foto1 == 6
+    assert _con_retardo(correr=True, margen_foto1=3).evidencia.foto1 == 5

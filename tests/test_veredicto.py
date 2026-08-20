@@ -532,4 +532,5 @@ def _config_minima():
     from types import SimpleNamespace
 
     return SimpleNamespace(margen_acta=0, margen_video=0, margen_foto1=0,
-                           margen_lampara=0.0, margen_fin_rojo=2.0)
+                           margen_lampara=0.0, margen_fin_rojo=2.0,
+                           correr_al_margen=False)

@@ -876,6 +876,7 @@ def _acta_de(
         margen_foto1=config.margen_foto1,
         margen_lampara=config.margen_lampara,
         margen_fin_rojo=config.margen_fin_rojo,
+        correr_al_margen=config.correr_al_margen,
         # La misma cota que usa `_tir_del_cruce_imposible`, con el mismo piso de
         # plausibilidad: un rojo leído por debajo de 20s es una lectura mala, y
         # creerle rechazaría todo frame del acta.

@@ -180,6 +180,20 @@ class ConfigCamara:
     # Lo pone `margen_por_defecto` según haya gabinete marcado o no. Se puede fijar
     # a mano y ahí manda lo que se fije.
     margen_lampara: float = MARGEN_LAMPARA_SIN_ROI
+    # Que hacer cuando un frame del acta no llega al margen de la lampara.
+    #
+    # False -por defecto- rechaza el caso entero: va a revision y lo mira una
+    # persona. True elige los frames del acta directamente por encima del margen,
+    # o sea corre `foto1` al primer frame con la lampara encendida, y solo rechaza
+    # si no queda ninguno antes del cruce.
+    #
+    # Va por camara y arranca apagado a proposito. Cambia a que se le llama "en
+    # rojo" para armar un acta, y eso solo se puede afirmar donde el retardo se
+    # midio de verdad. En `pocito/3/812/B` esta medido: con TIR 0.2 el gabinete
+    # esta en amarillo y con 0.4 el contador y la flecha rojos ya estan
+    # encendidos. Sin `correr_al_margen`, esa camara mandaba a revision 9 de cada
+    # 120 actas cuyo vehiculo habia cruzado en rojo.
+    correr_al_margen: bool = False
     margen_fin_rojo: float = MARGEN_FIN_ROJO
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
@@ -228,6 +242,7 @@ class RepositorioCamaras:
             margen_foto1=datos.get("margen_foto1", 3),
             margen_video=datos["margen_video"],
             margen_lampara=datos.get("margen_lampara", MARGEN_LAMPARA_SIN_ROI),
+            correr_al_margen=bool(datos.get("correr_al_margen", False)),
             margen_fin_rojo=datos.get("margen_fin_rojo", MARGEN_FIN_ROJO),
         )
 

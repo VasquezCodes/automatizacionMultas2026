@@ -50,7 +50,9 @@ def _primer_frame_rojo(frames: list[Frame]) -> int | None:
     return min(rojos) if rojos else None
 
 
-def _arranque_del_video(foto1: int, tir_por_indice: dict[int, float]) -> int:
+def _arranque_del_video(
+    foto1: int, tir_por_indice: dict[int, float], piso_rojo: float = 0.0
+) -> int:
     """Dónde arranca el clip: un frame antes del acta, pero con el rojo corriendo.
 
     La regla se movió tres veces y conviene dejar el recorrido, porque el criterio
@@ -77,10 +79,11 @@ def _arranque_del_video(foto1: int, tir_por_indice: dict[int, float]) -> int:
     rechazó la ráfaga sin ningún frame en rojo. Está para que la función sea total.
     """
     candidato = foto1 - 1
-    if tir_por_indice.get(candidato, 0.0) > 0:
+    if tir_por_indice.get(candidato, 0.0) > piso_rojo:
         return candidato
     en_rojo = [
-        i for i in sorted(tir_por_indice) if i >= candidato and tir_por_indice[i] > 0
+        i for i in sorted(tir_por_indice)
+        if i >= candidato and tir_por_indice[i] > piso_rojo
     ]
     return en_rojo[0] if en_rojo else foto1
 
@@ -88,6 +91,8 @@ def _arranque_del_video(foto1: int, tir_por_indice: dict[int, float]) -> int:
 def _frame_del_acta(
     indices: list[int], visibilidad: Visibilidad, c_inicio: int, r: int,
     margen: int = 3,
+    tir_por_indice: dict[int, float] | None = None,
+    piso_rojo: float = 0.0,
 ) -> tuple[int, CalidadFoto1] | None:
     """El mejor frame ANTERIOR al cruce para documentar de dónde venía el vehículo.
 
@@ -141,6 +146,21 @@ def _frame_del_acta(
             continue
         anteriores = [i for i in indices if v <= i < c_inicio]
         en_rojo = [i for i in anteriores if i >= r]
+        if piso_rojo:
+            # CORRER `foto1` EN VEZ DE RECHAZAR EL CASO.
+            #
+            # En las camaras con retardo de lampara, el primer frame "en rojo"
+            # segun el contador todavia muestra amarillo. Elegir `foto1` ahi y
+            # rechazar el caso despues tira infracciones legitimas: medido sobre
+            # `pocito/812/B`, 9 de 120 actas caian asi, y en las 9 el vehiculo
+            # habia cruzado con TIR entre 0.4 y 0.8 — o sea en rojo de verdad.
+            #
+            # Filtrar los candidatos ANTES de elegir corre `foto1` al primer frame
+            # con la lampara encendida. Si no queda ninguno antes del cruce la
+            # lista se vacia, `del_acta` sale None y el caso va a revision: "si no
+            # hay lugar, rechazar" sale solo, sin una rama aparte.
+            tirs = tir_por_indice or {}
+            en_rojo = [i for i in en_rojo if tirs.get(i, 0.0) > piso_rojo]
         if en_rojo:
             # El margen es una preferencia y no un requisito, pero cuando no entra
             # el respaldo tiene que ser el frame MAS LEJOS de la linea, no el mas
@@ -171,6 +191,7 @@ def seleccionar_evidencia(
     margen_lampara: float = 0.6,
     techo_tir: float | None = None,
     margen_fin_rojo: float = 2.0,
+    correr_al_margen: bool = False,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")
@@ -240,8 +261,13 @@ def seleccionar_evidencia(
     # que corresponda, en vez de rechazar el caso por un hueco.
     determinados = sorted(tir_por_indice)
 
+    # Con `correr_al_margen` los frames del acta se ELIGEN por encima del retardo
+    # de la lampara, en vez de elegirse por el contador y rechazarse despues. Es
+    # por camara porque cambia a que se le llama "en rojo" para armar el acta, y
+    # eso solo tiene sentido donde el retardo esta medido.
+    piso_rojo = margen_lampara if correr_al_margen else 0.0
     del_acta = _frame_del_acta(determinados, visibilidad, cruce.c_inicio, r,
-                               margen_foto1)
+                               margen_foto1, tir_por_indice, piso_rojo)
 
     if not salida_confirmada:
         # Revisión, pero con lo que sí se sabe. Lo único que falta cuando no se vio
@@ -258,7 +284,7 @@ def seleccionar_evidencia(
             parcial = Evidencia(
                 foto1=foto1,
                 foto2=None,
-                video_desde=_arranque_del_video(foto1, tir_por_indice),
+                video_desde=_arranque_del_video(foto1, tir_por_indice, piso_rojo),
                 video_hasta=None,
                 calidad_foto1=calidad,
             )
@@ -324,7 +350,7 @@ def seleccionar_evidencia(
         )
     foto2 = holgados[0] if holgados else despejado[-1]
 
-    video_desde = _arranque_del_video(foto1, tir_por_indice)
+    video_desde = _arranque_del_video(foto1, tir_por_indice, piso_rojo)
     # El video, al revés: se corta en el último frame determinado que no pase del
     # margen, porque estirarlo hasta un hueco no agrega nada verificable.
     video_hasta = max(i for i in elegibles if i <= foto2 + margen_video)
@@ -349,9 +375,21 @@ def seleccionar_evidencia(
     }
     # Y no alcanza con TIR > 0: LA LÁMPARA LLEGA TARDE AL CONTADOR.
     #
-    # Medido sobre 177 frames de `pocito/3/812/B`: el gabinete sigue mostrando
-    # amarillo hasta TIR 0.4, y desde 0.6 el rojo está encendido en todos. Un acta
-    # armada con frames de esa franja tiene el TIR en rojo y la foto en amarillo.
+    # CUIDADO: acá decía "el gabinete de `pocito/3/812/B` sigue mostrando amarillo
+    # hasta TIR 0.4, y desde 0.6 el rojo está encendido en todos", y está mal.
+    # Verificado a ojo el 20/08 sobre ocho frames de esa cámara: con TIR 0.2 la
+    # lámpara de arriba está apagada y la del medio amarilla, con el contador y la
+    # flecha apagados; con TIR 0.4 —cuatro muestras de días distintos— el contador
+    # rojo y la flecha roja están encendidos, igual que con 0.6.
+    #
+    # El error probablemente venga de medir brillo sobre la lámpara: la roja
+    # encendida se sobreexpone y se quema a blanco con halo amarillento, que es el
+    # modo de falla que CLAUDE.md documenta y por el que se descartó el ROI. Las
+    # señales que sí desempatan son el contador y la flecha, que son rojos aparte.
+    #
+    # Importa porque el número de más no es gratis: con 0.4 o 0.6 en esta cámara se
+    # sacrifican actas buenas. El margen correcto acá es 0.2. Un acta armada con
+    # frames por debajo tiene el TIR en rojo y la foto en amarillo.
     # El cruce puede ser una infracción legítima —el de la ráfaga que lo destapó
     # cruzó con TIR 0.8— y la primera foto del acta igual no se sostiene.
     #
