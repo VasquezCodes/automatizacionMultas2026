@@ -30,6 +30,8 @@ const {
   esSecuenciaRepetida,
   motivoDeRepetida,
   anularPorRepetida,
+  dialogoDeAnulacion,
+  cerrarAnulacion,
   MOTIVO_SECUENCIA_REPETIDA,
   ID_SIGUIENTE,
   ID_APROBAR,
@@ -692,45 +694,111 @@ test("motivoDeRepetida: sin el motivo en la lista devuelve null", () => {
   assert.strictEqual(motivoDeRepetida(comboDeMotivos([["100", "Sin Movimiento"]])), null)
 })
 
-function docDeAnulacion(select) {
+// Un portal de mentira que se comporta como el de verdad: jQuery UI deja el
+// dialogo en el DOM con `display: none`, y cuando lo ABRE resetea el formulario.
+// Ese reseteo es lo que rompio la primera version -el motivo quedaba en "Sin
+// Movimiento", el primero de la lista- asi que el doble tiene que hacerlo.
+function portalDeAnulacion({ pares = MOTIVOS, demoraEnAbrir = 150, conAceptar = true } = {}) {
   const apretados = []
+  const select = comboDeMotivos(pares)
   const aceptar = { click: () => apretados.push("aceptar") }
-  const dialogo = { querySelector: (sel) => (sel.includes("buttonpane") ? aceptar : null) }
+  const cruz = { click: () => { marco.style.display = "none"; apretados.push("cerrar") } }
+  const marco = {
+    style: { display: "none" },
+    querySelector: (sel) => {
+      if (sel.includes("buttonpane")) return conAceptar ? aceptar : null
+      if (sel.includes("titlebar-close")) return cruz
+      return null
+    }
+  }
   const caja = {
     querySelector: (sel) => (sel === "#tipoDatoAnulacionSelect" ? select : null),
-    closest: (sel) => (sel === ".ui-dialog" ? dialogo : null)
+    closest: (sel) => (sel === ".ui-dialog" ? marco : null)
   }
-  return {
-    apretados,
-    doc: {
-      querySelector: (sel) => {
-        if (sel === "#anularFotoBtn") return { click: () => apretados.push("anular") }
-        if (sel === "#tipoDatoAnulacionDialog") return select ? caja : null
-        return null
+  const abrir = () => {
+    marco.style.display = "block"
+    select.value = pares[0][0]   // EL RESETEO: vuelve al primero de la lista
+  }
+  const doc = {
+    querySelector: (sel) => {
+      if (sel === "#anularFotoBtn") {
+        return { click: () => { apretados.push("anular"); setTimeout(abrir, demoraEnAbrir) } }
       }
+      if (sel === "#tipoDatoAnulacionDialog") return caja
+      return null
     }
+  }
+  return { doc, apretados, select, marco }
+}
+
+async function conDocAsync(doc, fn) {
+  // `conDoc` restaura `global.document` en su `finally`, que corre ANTES de que
+  // una funcion async termine. Todo lo que espera necesita esta version.
+  const antesDoc = global.document
+  const antesEvent = global.Event
+  global.document = doc
+  global.Event = class { constructor(tipo) { this.type = tipo } }
+  try {
+    return await fn()
+  } finally {
+    global.document = antesDoc
+    global.Event = antesEvent
   }
 }
 
-test("anularPorRepetida: anula con Secuencia Repetida seleccionada", async () => {
-  const select = comboDeMotivos()
-  const { doc, apretados } = docDeAnulacion(select)
-  const antes = global.Event
-  global.Event = class { constructor(tipo) { this.type = tipo } }
-  try {
-    assert.strictEqual(await conDoc(doc, () => anularPorRepetida()), true)
-  } finally {
-    global.Event = antes
-  }
-  assert.deepStrictEqual(apretados, ["anular", "aceptar"])
-  assert.strictEqual(select.value, MOTIVO_SECUENCIA_REPETIDA, "no dejo el motivo puesto")
+test("dialogoDeAnulacion: existir en el DOM no es estar abierto", () => {
+  // LA CONFUSION QUE ROMPIO LA PRIMERA VERSION. jQuery UI no saca el dialogo del
+  // DOM al cerrarlo: le pone `display: none`. Tomar "el nodo existe" por "el
+  // dialogo esta abierto" hacia elegir el motivo antes de tiempo.
+  const { doc, marco } = portalDeAnulacion()
+  assert.strictEqual(conDoc(doc, () => dialogoDeAnulacion()), null, "cerrado")
+  marco.style.display = "block"
+  assert.ok(conDoc(doc, () => dialogoDeAnulacion()), "abierto")
 })
 
-test("anularPorRepetida: sin el motivo NO aprieta Aceptar", async () => {
-  // Anular es lo unico que hace el bot que no se deshace solo. Si el motivo que el
-  // portal nombro no esta en la lista, se abandona: el que llama cae en
-  // `Siguiente`, que devuelve el caso a la cola y no cierra nada.
-  const { doc, apretados } = docDeAnulacion(comboDeMotivos([["100", "Sin Movimiento"]]))
-  assert.strictEqual(await conDoc(doc, () => anularPorRepetida()), false)
-  assert.deepStrictEqual(apretados, ["anular"])
+test("anularPorRepetida: espera a que el dialogo ABRA y recien ahi elige el motivo", async () => {
+  // LA REGRESION, con el portal comportandose como el real: el motivo se elige,
+  // el dialogo abre despues y resetea el combo. Sin releer el valor del DOM, el
+  // caso se anulaba con "Sin Movimiento".
+  const { doc, apretados, select } = portalDeAnulacion({ demoraEnAbrir: 150 })
+  assert.strictEqual(await conDocAsync(doc, () => anularPorRepetida()), true)
+  assert.deepStrictEqual(apretados, ["anular", "aceptar"])
+  assert.strictEqual(select.value, MOTIVO_SECUENCIA_REPETIDA,
+    "se anulo con el motivo equivocado")
+})
+
+test("anularPorRepetida: no aprieta Aceptar antes de confirmar el motivo", async () => {
+  // El orden importa y es lo unico que separa "anulado por repetida" de "anulado
+  // por Sin Movimiento", que es una razon falsa escrita en el expediente.
+  const { doc, apretados, select } = portalDeAnulacion({ demoraEnAbrir: 400 })
+  await conDocAsync(doc, () => anularPorRepetida())
+  assert.strictEqual(apretados.indexOf("aceptar"), apretados.length - 1)
+  assert.strictEqual(select.value, MOTIVO_SECUENCIA_REPETIDA)
+})
+
+test("anularPorRepetida: sin el motivo en la lista NO anula, y cierra el dialogo", async () => {
+  // Anular es lo unico que hace el bot que no se deshace solo. Y el dialogo es
+  // modal: dejarlo abierto tapa la pagina entera y el bot no puede ni dar
+  // Siguiente. Paso el 20/08 y el caso quedo congelado en pantalla.
+  const { doc, apretados } = portalDeAnulacion({ pares: [["100", "Sin Movimiento"]] })
+  assert.strictEqual(await conDocAsync(doc, () => anularPorRepetida(6)), false)
+  assert.ok(!apretados.includes("aceptar"), "no puede anular con otro motivo")
+  assert.ok(apretados.includes("cerrar"), "dejo el modal tapando la pagina")
+})
+
+test("anularPorRepetida: si el dialogo nunca abre, tampoco lo deja abierto", async () => {
+  const { doc, apretados } = portalDeAnulacion({ demoraEnAbrir: 100000 })
+  assert.strictEqual(await conDocAsync(doc, () => anularPorRepetida(4)), false)
+  assert.deepStrictEqual(apretados, ["anular"], "no anulo nada a ciegas")
+})
+
+test("anularPorRepetida: sin boton Aceptar no se cuelga", async () => {
+  const { doc, apretados } = portalDeAnulacion({ conAceptar: false })
+  assert.strictEqual(await conDocAsync(doc, () => anularPorRepetida(8)), false)
+  assert.ok(!apretados.includes("aceptar"))
+})
+
+test("cerrarAnulacion: sin dialogo abierto no hace nada y no rompe", () => {
+  const { doc } = portalDeAnulacion()
+  assert.strictEqual(conDoc(doc, () => cerrarAnulacion()), false)
 })

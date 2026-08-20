@@ -231,3 +231,108 @@ def test_el_que_no_se_pudo_acotar_no_impide_multar_al_de_atras(monkeypatch):
     assert [a.patente for a in v.actas] == ["EF456GH"], "se multa al de atras"
     assert v.sin_acta == 1, "y el de adelante queda contado"
     assert "acotado" in v.motivo
+
+
+def test_cada_acta_se_lleva_las_lecturas_de_SU_chapa(monkeypatch):
+    """Dos infractores son dos personas distintas y dos chapas distintas.
+
+    `_varias_actas` copia campo por campo del veredicto de cada vehiculo al `Acta`,
+    asi que un campo que no se copie se pierde en silencio: el caso archivado
+    tendria las lecturas del primero y nada del segundo, y revisar por que se
+    cargo la patente del segundo -que es otra multa contra otra persona- seria
+    imposible.
+    """
+    primera = _acta_lista("AB123CD", 3, 8, 2, 10).model_copy(
+        update={"lecturas_patente": [{"frame": 3, "elegido": "AB123CD"}]}
+    )
+    segunda = _acta_lista("EF456GH", 7, 14, 6, 16).model_copy(
+        update={"lecturas_patente": [{"frame": 7, "elegido": "EF456GH"}]}
+    )
+    v, _ = _con_actas(monkeypatch, [primera, segunda])
+
+    assert [a.lecturas_patente[0]["elegido"] for a in v.actas] == [
+        "AB123CD", "EF456GH",
+    ]
+    assert [a.lecturas_patente[0]["frame"] for a in v.actas] == [3, 7]
+
+
+def _acta_fallida(motivo, lecturas):
+    from triage.dominio import Decision
+    from triage.veredicto import Veredicto
+
+    return Veredicto(decision=Decision.REVISION, motivo=motivo,
+                     lecturas_patente=lecturas)
+
+
+def test_las_lecturas_del_que_NO_llego_a_acta_tampoco_se_pierden(monkeypatch):
+    """LA PERDIDA SESGADA.
+
+    A cada vehiculo se le llamo a la API, conteste lo que conteste. Abajo solo
+    sobreviven los que se multan, asi que sin arrastrarlas se pierde justo la
+    respuesta de los que NO se pudieron cargar — que es la poblacion que hay que
+    mirar para saber si el criterio rechaza de mas. Guardar solo el lado que salio
+    bien es peor que no guardar nada: deja una muestra sesgada hacia el optimismo.
+    """
+    con_acta = _acta_lista("AF123CH", 3, 8, 2, 10).model_copy(
+        update={"lecturas_patente": [{"frame": 3, "elegido": "AF123CH"}]}
+    )
+    sin_acta = _acta_fallida("no se leyo ninguna patente con formato argentino",
+                             [{"frame": 7, "elegido": None}])
+    v, _ = _con_actas(monkeypatch, [con_acta, sin_acta])
+
+    # La que se multa viaja en su acta.
+    assert [a.lecturas_patente[0]["frame"] for a in v.actas] == [3]
+    # La que no llego a acta viaja arriba, etiquetada con SU vehiculo: el frame de
+    # la lectura es el de la imagen leida y no alcanza para separar vehiculos.
+    assert [l["frame"] for l in v.lecturas_patente] == [7]
+    assert v.lecturas_patente[0]["vehiculo"] == 9, "el frame en que cruzo el segundo"
+
+
+def test_arriba_no_se_repiten_las_lecturas_de_la_primera_acta(monkeypatch):
+    """EL DOBLE CONTEO.
+
+    Los campos de arriba son una copia de la primera acta para que todo lo que ya
+    lee un veredicto siga funcionando. Copiar tambien las lecturas hacia que quien
+    las junte sumara dos veces al primer vehiculo.
+    """
+    primera = _acta_lista("AF123CH", 3, 8, 2, 10).model_copy(
+        update={"lecturas_patente": [{"frame": 3}]})
+    segunda = _acta_lista("MNP347", 7, 14, 6, 16).model_copy(
+        update={"lecturas_patente": [{"frame": 7}]})
+    v, _ = _con_actas(monkeypatch, [primera, segunda])
+
+    assert v.lecturas_patente == [], "arriba solo van las que no tienen acta"
+    assert [a.lecturas_patente[0]["frame"] for a in v.actas] == [3, 7]
+
+
+def test_sin_ninguna_acta_las_lecturas_de_todos_igual_quedan(monkeypatch):
+    """El caso que MAS importa medir es justamente el que no deja acta."""
+    v, _ = _con_actas(monkeypatch, [
+        _acta_fallida("chapa ilegible", [{"frame": 2}]),
+        _acta_fallida("chapa extranjera", [{"frame": 5}]),
+    ])
+
+    from triage.dominio import Decision
+
+    assert v.decision is Decision.REVISION
+    assert v.actas == []
+    assert sorted(l["frame"] for l in v.lecturas_patente) == [2, 5]
+    assert sorted(l["vehiculo"] for l in v.lecturas_patente) == [4, 9]
+
+
+def test_las_lecturas_de_una_patente_repetida_tampoco_se_tiran(monkeypatch):
+    """Descartar las actas repetidas es correcto; tirar su evidencia no.
+
+    Es la rama que el propio docstring llama "el error mas caro que puede cometer
+    esta rama", y era la que se quedaba sin ningun rastro de por que.
+    """
+    una = _acta_lista("AF123CH", 3, 8, 2, 10).model_copy(
+        update={"lecturas_patente": [{"frame": 3}]})
+    otra = _acta_lista("AF123CH", 7, 14, 6, 16).model_copy(
+        update={"lecturas_patente": [{"frame": 7}]})
+    v, _ = _con_actas(monkeypatch, [una, otra])
+
+    from triage.dominio import Decision
+
+    assert v.decision is Decision.REVISION, "las dos se descartan"
+    assert sorted(l["frame"] for l in v.lecturas_patente) == [3, 7]

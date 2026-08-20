@@ -31,7 +31,7 @@ from triage.overlay.serie import (
     leer_rafaga,
     ordenar_temporalmente,
 )
-from triage.lector_dominio import leer_dominio
+from triage.lector_dominio import leer_dominio, lecturas_a_json
 from triage.rafaga import es_multicarril, parsear_rafaga
 from triage.vehiculos import detectar_cajas
 
@@ -79,6 +79,8 @@ class Acta(BaseModel):
     patente: str | None = None
     patente_score: float = 0.0
     recuadro_patente: dict = {}
+    # Lo que contesto la API sobre la chapa de ESTE vehiculo. Ver `Veredicto`.
+    lecturas_patente: list[dict] = []
 
 
 class Veredicto(BaseModel):
@@ -104,6 +106,19 @@ class Veredicto(BaseModel):
     # a la caja del vehiculo, y aplicarla en un frame lejano la corre de lugar
     # -medido, cayo sobre el costado del vehiculo en vez de la chapa-.
     recuadro_patente: dict = {}
+    # Lo que contesto la API de patentes, frame por frame y sin filtrar: cada
+    # chapa que dijo haber detectado, sus lecturas alternativas con sus scores, y
+    # lo que cree sobre de que pais es. En el orden en que lo contesto.
+    #
+    # Se guarda para que la regla de que patente se carga sola sea MEDIBLE. Esa
+    # regla cambio el 20/08 -antes mandaba el formato argentino, ahora manda el
+    # score- y no habia con que evaluar el cambio: de toda la respuesta se
+    # conservaba el ganador y su score. Con esto, cualquier caso archivado alcanza
+    # para reconstruir que habria elegido cada regla.
+    #
+    # No lo lee nadie en caliente. Es para el analisis y para poder discutir un
+    # caso viejo con lo que la API dijo de verdad.
+    lecturas_patente: list[dict] = []
     formulario: Formulario = Formulario()
     # Una entrada por vehiculo a multar, en el orden en que hay que cargarlas.
     #
@@ -735,11 +750,38 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
     pendientes = len(fallidas) + sin_juzgar
     cruzaron = len(culpables) + sin_juzgar
 
+    # LAS LECTURAS DE LOS QUE NO LLEGARON A ACTA NO SE TIRAN.
+    #
+    # A cada vehiculo se le llamo a la API de patentes, conteste lo que conteste, y
+    # esa respuesta es lo que despues permite revisar por que el caso salio como
+    # salio. Abajo solo sobreviven los que se multan, asi que sin esto se pierde
+    # justo la respuesta de los vehiculos que NO se pudieron cargar — que es la
+    # poblacion que hay que mirar para saber si el criterio rechaza de mas.
+    #
+    # Perder ese lado es peor que no guardar nada: deja una muestra sesgada hacia
+    # los casos que salieron bien, que es la direccion en la que los numeros de
+    # este proyecto ya mintieron una vez.
+    #
+    # Se comparan por identidad y no por igualdad: dos actas distintas con los
+    # mismos campos son iguales para pydantic, y `in` descartaria una de verdad.
+    #
+    # Cada lectura se etiqueta con el frame en que SU vehiculo cruzo la linea. Sin
+    # eso, las lecturas de varios vehiculos quedan mezcladas en una sola lista y no
+    # hay forma de volver a separarlas: el `frame` que trae cada lectura es el de
+    # la imagen que se leyo, y dos vehiculos pueden haberse leido en el mismo.
+    emitidas = {id(a) for _c, a in salieron}
+    sobrantes = [
+        {**lectura, "vehiculo": c.cruce.c_inicio}
+        for c, a in armadas
+        if id(a) not in emitidas
+        for lectura in a.lecturas_patente
+    ]
+
     if not salieron:
         return _revision(
             f"cruzaron la senda en rojo {cruzaron} vehiculos y no se pudo armar "
             f"ninguna acta: " + "; ".join(fallidas or ["ninguno tiene el TIR leído"])
-        )
+        ).model_copy(update={"lecturas_patente": sobrantes})
 
     actas = [a for _c, a in salieron]
     if pendientes:
@@ -760,12 +802,20 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
         update={
             "motivo": motivo,
             "sin_acta": pendientes,
+            # SOLO las sobrantes, no las de `actas[0]`. Los campos de arriba son
+            # una copia de la primera acta —para que todo lo que ya lee un
+            # veredicto siga funcionando— pero las lecturas no se pueden duplicar
+            # asi: quien las junte sumaria dos veces el primer vehiculo y contaria
+            # de mas. Cada acta lleva las suyas; arriba van las que no tienen acta
+            # donde vivir.
+            "lecturas_patente": sobrantes,
             "actas": [
                 Acta(
                     formulario=a.formulario,
                     patente=a.patente,
                     patente_score=a.patente_score,
                     recuadro_patente=a.recuadro_patente,
+                    lecturas_patente=a.lecturas_patente,
                 )
                 for a in actas
             ],
@@ -907,6 +957,7 @@ def _acta_de(
             "patente": dominio.texto,
             "patente_score": dominio.score,
             "patente_valida": dominio.confiable,
+            "lecturas_patente": lecturas_a_json(dominio.lecturas),
             "calidad_foto1": ev.calidad_foto1.value,
             "recuadro_patente": _recuadro_de_chapa(
                 dominio, traza_del_caso, ev, tamano

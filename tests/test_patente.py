@@ -69,3 +69,118 @@ def test_error_de_api_no_rompe_devuelve_vacio():
     resultado = leer_patente(b"jpeg", api_key="x", client=client)
     assert resultado.texto is None
     assert resultado.formato_valido is False
+
+
+# --- lo que contesto la API, guardado tal cual --------------------------------
+
+import json
+import pathlib
+
+# Respuesta REAL de PlateRecognizer, grabada el 20/08 sobre el recorte de chapa
+# del caso `pocito/3/812/...T003` — la chapa chilena que se cargo como `PXG255` y
+# se aprobo sola. Es la unica forma de que estos tests midan contra lo que la API
+# contesta de verdad y no contra lo que suponemos que contesta.
+RESPUESTA_REAL = json.loads(
+    (pathlib.Path(__file__).parent / "datos" / "platerecognizer_812B_chapa_chilena.json")
+    .read_text(encoding="utf-8")
+)
+
+
+def test_guarda_los_candidatos_de_la_respuesta_real():
+    """La API ofrece VARIAS lecturas de la misma chapa y antes se tiraban todas.
+
+    De toda la respuesta se conservaba el texto ganador y su score. Con eso no hay
+    con que medir si la regla de seleccion rechaza de mas o de menos.
+    """
+    from triage.patente import detecciones_de
+
+    detecciones = detecciones_de(RESPUESTA_REAL["results"])
+    assert len(detecciones) == 1
+    d = detecciones[0]
+    assert d.texto == "PXG275"
+    assert d.score == 0.765
+    assert d.dscore == 0.595
+    assert d.region == "hk", "lo que la API cree del pais, que hoy se tira"
+    assert d.region_score == 0.125
+    assert [(c.texto, c.score) for c in d.candidatos] == [
+        ("PXG275", 0.765),
+        ("PXG575", 0.737),
+        ("PXO275", 0.699),
+        ("PXO575", 0.671),
+    ]
+
+
+def test_los_candidatos_apretados_son_la_señal_que_delata_la_chapa_extranjera():
+    """Cuatro lecturas dentro de una decima, que difieren en los caracteres ambiguos.
+
+    Eso es el lector diciendo que no puede resolverlos. Una lectura firme tiene el
+    primer candidato bien despegado del segundo. Es la señal que habria atajado
+    este caso, y hasta ahora no se guardaba: el score del ganador solo (0.765) no
+    la muestra.
+    """
+    from triage.patente import detecciones_de
+
+    candidatos = detecciones_de(RESPUESTA_REAL["results"])[0].candidatos
+    assert candidatos[0].score - candidatos[1].score < 0.03
+    assert all(c.formato_valido for c in candidatos), (
+        "las cuatro tienen forma argentina: por eso el formato no la atajaba"
+    )
+
+
+def test_conserva_el_orden_en_que_contesto_la_api():
+    """Sin el orden original no se puede reconstruir que habria elegido la regla vieja.
+
+    La regla vieja se quedaba con el PRIMER resultado de formato argentino, no con
+    el mejor. Reordenar al guardar haria irreproducible justo la comparacion para
+    la que se guarda.
+    """
+    from triage.patente import detecciones_de
+
+    crudo = [
+        {"plate": "zz111zz", "score": 0.10},
+        {"plate": "ab123cd", "score": 0.90},
+        {"plate": "efg456", "score": 0.50},
+    ]
+    assert [d.texto for d in detecciones_de(crudo)] == ["ZZ111ZZ", "AB123CD", "EFG456"]
+
+
+def test_una_respuesta_incompleta_no_rompe():
+    """La API es de un tercero. Un campo que falta no puede tumbar el analisis."""
+    from triage.patente import detecciones_de
+
+    detecciones = detecciones_de(
+        [{"plate": "ab123cd"}, {}, {"plate": "x", "score": "no es un numero",
+                                    "region": "tampoco es un dict", "candidates": None}]
+    )
+    assert len(detecciones) == 3
+    assert detecciones[0].score == 0.0
+    assert detecciones[1].texto == ""
+    assert detecciones[2].region is None
+    assert detecciones[2].candidatos == ()
+
+
+def test_elegir_candidato_deja_la_respuesta_entera_en_el_resultado():
+    from triage.patente import elegir_candidato
+
+    elegido = elegir_candidato(RESPUESTA_REAL["results"])
+    assert elegido.texto == "PXG275"
+    assert len(elegido.detecciones) == 1
+    assert len(elegido.detecciones[0].candidatos) == 4
+
+
+def test_leer_patente_devuelve_los_candidatos_de_punta_a_punta():
+    """De la respuesta HTTP al resultado, sin que nadie los pierda por el camino."""
+    cliente = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=RESPUESTA_REAL))
+    )
+    resultado = leer_patente(b"jpeg", api_key="x", client=cliente)
+    assert resultado.texto == "PXG275"
+    assert [c.texto for c in resultado.detecciones[0].candidatos] == [
+        "PXG275", "PXG575", "PXO275", "PXO575",
+    ]
+
+
+def test_sin_respuesta_las_detecciones_quedan_vacias_y_no_none():
+    """Vacio, no `None`: el que lo lea no tiene que preguntarse cual de los dos es."""
+    cliente = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+    assert leer_patente(b"jpeg", api_key="x", client=cliente).detecciones == ()

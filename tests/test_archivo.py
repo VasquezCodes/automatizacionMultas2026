@@ -132,3 +132,65 @@ def test_una_rafaga_con_dos_actas_guarda_la_evidencia_de_las_dos(tmp_path):
     assert (carpeta / "acta2_video_hasta_11.jpg").read_bytes() == crudos[11]
     # Y el acta unica no cambia de nombre: sigue siendo `foto1_NN.jpg`.
     assert not (carpeta / "foto1_01.jpg").exists()
+
+
+def test_el_caso_archivado_conserva_lo_que_contesto_la_api_de_patentes(tmp_path):
+    """Si no llega hasta el JSON, no sirve de nada haberlo capturado.
+
+    Es la razon de ser del campo: un caso archivado tiene que alcanzar, solo, para
+    reconstruir que patente habria elegido cada regla de seleccion. Si la cadena
+    se corta en cualquier eslabon —el modelo, el `model_dump`, el archivador— eso
+    deja de ser cierto y nadie se entera hasta que hace falta.
+    """
+    from triage.lector_dominio import lecturas_a_json, lecturas_de
+    from triage.patente import Candidato, Deteccion, ResultadoPatente
+
+    det = Deteccion(texto="PXG275", score=0.765, formato_valido=True, dscore=0.595,
+                    region="hk", region_score=0.125,
+                    candidatos=(Candidato("PXG275", 0.765, True),
+                                Candidato("PXG575", 0.737, True)))
+    lecturas = lecturas_a_json(
+        lecturas_de([(4, ResultadoPatente("PXG275", 0.765, True, (det,)))])
+    )
+
+    imagenes = {i: np.zeros((100, 200, 3), np.uint8) for i in range(4)}
+    v = Veredicto(
+        decision=Decision.REVISION,
+        motivo="la chapa no se leyo con confianza",
+        patente="PXG275",
+        lecturas_patente=lecturas,
+    )
+    carpeta = guardar_caso(tmp_path, "evt-chapa-dudosa", {}, imagenes, v)
+
+    guardado = json.loads((carpeta / "veredicto.json").read_text(encoding="utf-8"))
+    candidatos = guardado["lecturas_patente"][0]["detecciones"][0]["candidatos"]
+    assert [c["texto"] for c in candidatos] == ["PXG275", "PXG575"]
+    assert guardado["lecturas_patente"][0]["frame"] == 4
+
+
+def test_cada_acta_archiva_sus_propias_lecturas(tmp_path):
+    """Dos infractores son dos chapas distintas: no comparten lecturas.
+
+    Guardar solo las del primero haria imposible revisar por que se cargo la
+    patente del segundo, que es una multa contra otra persona.
+    """
+    from triage.veredicto import Acta
+
+    imagenes = {i: np.zeros((100, 200, 3), np.uint8) for i in range(4)}
+    v = Veredicto(
+        decision=Decision.INFRACCION,
+        motivo="cruzaron dos en rojo",
+        formulario=Formulario(dominio="AA111AA", foto1=1, foto2=2),
+        actas=[
+            Acta(formulario=Formulario(dominio="AA111AA"), patente="AA111AA",
+                 lecturas_patente=[{"frame": 1, "elegido": "AA111AA"}]),
+            Acta(formulario=Formulario(dominio="BB222BB"), patente="BB222BB",
+                 lecturas_patente=[{"frame": 3, "elegido": "BB222BB"}]),
+        ],
+    )
+    carpeta = guardar_caso(tmp_path, "evt-dos-actas", {}, imagenes, v)
+
+    guardado = json.loads((carpeta / "veredicto.json").read_text(encoding="utf-8"))
+    assert [a["lecturas_patente"][0]["elegido"] for a in guardado["actas"]] == [
+        "AA111AA", "BB222BB",
+    ]

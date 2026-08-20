@@ -888,10 +888,13 @@ async function aprobarSolo() {
   if (repetidaPorElPortal) {
     sumarAlResultado("El portal dice que la secuencia ya está cargada. La anulo por repetida.")
     pintar()
-    if (await anularPorRepetida()) return true
-    sumarAlResultado("No pude anularla. Le doy Siguiente.")
-    pintar()
+    if (!(await anularPorRepetida())) {
+      sumarAlResultado("No pude anularla. Le doy Siguiente.")
+      pintar()
+    }
   }
+  // La comprobación de abajo corre TAMBIÉN después de anular, a propósito: que el
+  // botón Aceptar se haya apretado no prueba que el portal haya avanzado.
   if (!(await elCasoAvanzo(idDelCaso))) {
     sumarAlResultado("El portal no pasó al caso siguiente. Le doy Siguiente.")
     pintar()
@@ -1036,37 +1039,77 @@ function motivoDeRepetida(select) {
  * que es HERMANO del contenido y no descendiente. Anclarlo por `.btn-info` sería
  * anclarlo al color.
  */
-async function anularPorRepetida() {
+async function anularPorRepetida(intentos = 30) {
   const boton = document.querySelector(`#${ID_ANULAR}`)
   if (!boton) return false
   apretarSolo(boton, false)
 
-  const caja = await esperar(() => document.querySelector("#tipoDatoAnulacionDialog"))
-  const select = caja && caja.querySelector("#tipoDatoAnulacionSelect")
-  if (!select) return false
-
-  const motivo = motivoDeRepetida(select)
-  if (!motivo) return false
-  select.value = motivo.value
-  // El portal es jQuery: escucha `change`, no la asignación.
-  select.dispatchEvent(new Event("change", { bubbles: true }))
-
-  const dialogo = caja.closest(".ui-dialog")
-  const aceptar = dialogo && dialogo.querySelector(".ui-dialog-buttonpane button")
-  if (!aceptar) return false
-  apretarSolo(aceptar, false)
-  return true
-}
-
-/** Reintenta `buscar` hasta que devuelva algo. Sin esto, todo esto es una carrera. */
-async function esperar(buscar, intentos = 30) {
   for (let i = 0; i < intentos; i++) {
-    const hallado = buscar()
-    if (hallado) return hallado
-    if (i < intentos - 1) await new Promise((listo) => setTimeout(listo, 100))
+    const abierto = dialogoDeAnulacion()
+    if (abierto) {
+      const select = abierto.caja.querySelector("#tipoDatoAnulacionSelect")
+      const motivo = select && motivoDeRepetida(select)
+      if (motivo) {
+        select.value = motivo.value
+        // El portal es jQuery, que escucha el evento y no la asignación. jQuery
+        // engancha eventos nativos, así que este `change` le llega igual.
+        select.dispatchEvent(new Event("change", { bubbles: true }))
+        await demorar(250)
+        // SE VUELVE A LEER DEL DOM. Es la única prueba de que quedó puesto, y sin
+        // ella esto ya falló una vez: el motivo se eligió en el instante entre que
+        // el nodo aparece y que jQuery UI ABRE el diálogo, y al abrirlo el portal
+        // resetea el formulario. El combo volvió a "Sin Movimiento" —el primero de
+        // la lista— y el caso se anuló, o casi, con el motivo equivocado.
+        if (select.value === motivo.value) {
+          const aceptar = abierto.marco.querySelector(SELECTOR_ACEPTAR_ANULACION)
+          if (aceptar) {
+            apretarSolo(aceptar, false)
+            return true
+          }
+        }
+      }
+    }
+    await demorar(100)
   }
-  return null
+
+  // NO SE DEJA EL DIÁLOGO ABIERTO. Es modal: tapa la página entera, y con él
+  // arriba ni `Siguiente` ni nada del caso siguiente se puede apretar. Que la
+  // anulación no salga es recuperable —el caso vuelve a la cola—; dejar la
+  // pantalla bloqueada frena al bot para siempre.
+  cerrarAnulacion()
+  return false
 }
+
+/** El botón Aceptar del diálogo de anulación, por su lugar y no por su color. */
+const SELECTOR_ACEPTAR_ANULACION = ".ui-dialog-buttonpane button"
+
+/**
+ * El diálogo de anulación, sólo si está ABIERTO. `{caja, marco}` o `null`.
+ *
+ * Que el nodo exista no significa que el diálogo esté abierto: jQuery UI lo deja
+ * en el DOM y lo esconde poniéndole `display: none` al marco. Confundir las dos
+ * cosas es exactamente el error que hacía elegir el motivo demasiado temprano.
+ *
+ * `caja` es el contenido —de donde cuelga el combo— y `marco` es el `.ui-dialog`
+ * que lo envuelve, donde vive el botón Aceptar: está en el `buttonpane`, que es
+ * HERMANO del contenido y no descendiente.
+ */
+function dialogoDeAnulacion() {
+  const caja = document.querySelector("#tipoDatoAnulacionDialog")
+  const marco = caja && caja.closest(".ui-dialog")
+  if (!marco || (marco.style && marco.style.display === "none")) return null
+  return { caja, marco }
+}
+
+/** Cierra el diálogo sin anular nada, por la cruz del encabezado. */
+function cerrarAnulacion() {
+  const abierto = dialogoDeAnulacion()
+  const cruz = abierto && abierto.marco.querySelector(".ui-dialog-titlebar-close")
+  if (cruz) cruz.click()
+  return Boolean(cruz)
+}
+
+const demorar = (ms) => new Promise((listo) => setTimeout(listo, ms))
 
 
 /**
@@ -1202,6 +1245,8 @@ if (typeof module !== "undefined" && module.exports) {
     esSecuenciaRepetida,
     motivoDeRepetida,
     anularPorRepetida,
+    dialogoDeAnulacion,
+    cerrarAnulacion,
     MOTIVO_SECUENCIA_REPETIDA,
     SELECTOR_CUERPO_AVISO,
     nombreDelDesenlace,

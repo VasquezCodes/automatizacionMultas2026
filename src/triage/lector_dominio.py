@@ -25,12 +25,12 @@ confiable, para que el panel lo muestre con la advertencia y el operador decida
 mirando la foto. Ahorra tipear sin afirmar nada.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import cv2
 
 from triage.chapa import Detector, recortes, ubicar
-from triage.patente import ResultadoPatente, leer_patente
+from triage.patente import Deteccion, ResultadoPatente, leer_patente
 from triage.patente_local import SCORE_OBJETIVO, resolver, tiene_ambiguos
 
 # Cuantos frames se leen antes de rendirse. La chapa ya esta ubicada, asi que cada
@@ -75,6 +75,35 @@ def ampliar(trozo):
 
 
 @dataclass(frozen=True)
+class LecturaDeChapa:
+    """Lo que contesto la API sobre UN frame de la chapa, tal cual lo contesto.
+
+    POR QUE SE GUARDA
+
+    La regla de que patente se carga sola cambio el 20/08 —antes se recorria la
+    lista buscando FORMATO argentino y ahora manda el SCORE— y no habia con que
+    medir el cambio: de la respuesta de la API se guardaba el texto ganador y el
+    score, y nada mas. Sin las lecturas alternativas, discutir si la regla nueva
+    rechaza de mas o de menos es intercambiar opiniones.
+
+    Con esto, cada caso archivado alcanza para reconstruir que habria elegido cada
+    regla, y la discusion pasa a ser una cuenta.
+
+    Y ADEMAS ES UNA SEÑAL, no solo un registro. Medido sobre la chapa chilena de
+    `812/B`: la API contesto `pxg275 0.765`, `pxg575 0.737`, `pxo275 0.699`,
+    `pxo575 0.671` — cuatro lecturas apretadas dentro de una decima, que difieren
+    justo en los caracteres ambiguos. Eso es un lector diciendo que no puede
+    resolverlos. Una lectura firme tiene un candidato bien despegado del segundo.
+    """
+
+    frame: int
+    elegido: str | None
+    score: float
+    formato_valido: bool
+    detecciones: tuple[Deteccion, ...]
+
+
+@dataclass(frozen=True)
 class Dominio:
     """La patente leida y si se puede cargar sin que la mire una persona.
 
@@ -91,6 +120,10 @@ class Dominio:
     # la lectura falle: el operador igual va a tener que recortar la chapa a mano
     # en el portal, y saber donde esta le sirve lo mismo.
     ventana: object | None = None
+    # Todas las lecturas crudas, una por frame leido. Se conservan pase lo que
+    # pase con la decision: los casos que MAS importa poder revisar son justamente
+    # los que no llegaron a cargarse.
+    lecturas: tuple[LecturaDeChapa, ...] = ()
 
 
 def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
@@ -207,4 +240,32 @@ def leer_dominio(
         )
     from dataclasses import replace
 
-    return replace(decidir(intentadas), ventana=ubicacion.ventana)
+    return replace(
+        decidir(intentadas),
+        ventana=ubicacion.ventana,
+        lecturas=lecturas_de(intentadas),
+    )
+
+
+def lecturas_a_json(lecturas: tuple[LecturaDeChapa, ...]) -> list[dict]:
+    """Las lecturas como JSON plano, para que viajen adentro del veredicto.
+
+    Un solo lugar donde se define la forma en disco: el que la lea despues —el
+    script de medicion, o alguien mirando un caso archivado— tiene una sola
+    definicion contra la cual leerla.
+    """
+    return [asdict(l) for l in lecturas]
+
+
+def lecturas_de(intentadas: list[tuple[int, ResultadoPatente]]) -> tuple[LecturaDeChapa, ...]:
+    """Empaqueta lo que contesto la API en cada frame, en el orden en que se leyo."""
+    return tuple(
+        LecturaDeChapa(
+            frame=frame,
+            elegido=lectura.texto,
+            score=lectura.score,
+            formato_valido=lectura.formato_valido,
+            detecciones=lectura.detecciones,
+        )
+        for frame, lectura in intentadas
+    )

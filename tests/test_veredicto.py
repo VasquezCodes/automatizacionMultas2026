@@ -466,3 +466,70 @@ def test_lo_que_no_es_infraccion_no_se_mira():
     v = Veredicto(decision=Decision.REVISION, motivo="patente ilegible",
                   patente="AB123CD")
     assert _repetida(v, lambda: {"AB123CD"}).motivo == "patente ilegible"
+
+
+def test_acta_de_deja_en_el_veredicto_lo_que_contesto_la_api(monkeypatch):
+    """EL ESLABON QUE NO ESTABA CUBIERTO.
+
+    Todo lo demas se testeaba inyectando el JSON a mano, asi que se podia vaciar
+    `lecturas_a_json(dominio.lecturas)` a `[]` en `_acta_de` y la suite entera
+    seguia verde: las lecturas se capturaban, se empaquetaban, y no llegaban al
+    veredicto que se archiva.
+    """
+    import triage.veredicto as V
+    from triage.dominio import CalidadFoto1, Decision, Evidencia
+    from triage.evidencia import ResultadoEvidencia
+    from triage.lector_dominio import Dominio, LecturaDeChapa
+    from triage.patente import Candidato, Deteccion
+
+    det = Deteccion(texto="AF123CH", score=0.96, formato_valido=True, dscore=0.8,
+                    region="ar", region_score=0.9,
+                    candidatos=(Candidato("AF123CH", 0.96, True),
+                                Candidato("AF123CN", 0.71, True)))
+    dominio = Dominio(texto="AF123CH", score=0.96, confiable=True, frame=4,
+                      lecturas=(LecturaDeChapa(4, "AF123CH", 0.96, True, (det,)),))
+
+    monkeypatch.setattr(V, "seleccionar_evidencia", lambda **kw: ResultadoEvidencia(
+        Decision.INFRACCION, "cruzo con el rojo iniciado",
+        Evidencia(foto1=4, foto2=8, video_desde=3, video_hasta=9,
+                  calidad_foto1=CalidadFoto1.COMPLETO)))
+    monkeypatch.setattr(V, "leer_dominio", lambda *a, **kw: dominio)
+    monkeypatch.setattr(V, "_recuadro_de_chapa", lambda *a, **kw: {"frame": 4, "caja": [1, 2, 3, 4]})
+    monkeypatch.setattr(V, "detector_del_entorno", lambda: object())
+    monkeypatch.setattr(V, "detectar_emergencia", lambda *a, **kw: None)
+    monkeypatch.setattr(V, "cargar_vocabulario", lambda ruta: ())
+
+    class _Url:
+        camara = "pocito/3/812/B"
+
+    from types import SimpleNamespace
+    from triage.dominio import Cruce
+
+    elegido = SimpleNamespace(
+        traza=None, cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),
+        visibilidad=None, salida_confirmada=True,
+    )
+    veredicto = V._acta_de(
+        elegido, frames=[], tir_por_indice={4: 1.2}, fases={},
+        config=_config_minima(), imagenes={},
+        frames_url=[_Url()],
+        repo_camaras=SimpleNamespace(ruta=__import__("pathlib").Path("datos/camaras.json")),
+        api_key="x", tamano=(1440, 2560),
+    )
+
+    assert veredicto.decision is Decision.INFRACCION
+    assert veredicto.patente == "AF123CH"
+    assert len(veredicto.lecturas_patente) == 1, "la respuesta de la API no llego"
+    lectura = veredicto.lecturas_patente[0]
+    assert lectura["frame"] == 4
+    assert [c["texto"] for c in lectura["detecciones"][0]["candidatos"]] == [
+        "AF123CH", "AF123CN",
+    ]
+
+
+def _config_minima():
+    """La config de camara que `_acta_de` toca antes de elegir la evidencia."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(margen_acta=0, margen_video=0, margen_foto1=0,
+                           margen_lampara=0.0, margen_fin_rojo=2.0)

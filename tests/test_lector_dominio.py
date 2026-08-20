@@ -134,3 +134,154 @@ def test_la_ampliacion_tiene_tope():
 
     diminuto = np.zeros((4, 10, 3), np.uint8)
     assert ampliar(diminuto).shape[1] <= 10 * AMPLIACION_MAXIMA
+
+
+# --- las lecturas crudas, que viajan hasta el caso archivado ------------------
+
+def test_las_lecturas_se_empaquetan_con_su_frame_y_en_orden():
+    """Se guarda una lectura por frame leido, en el orden en que se leyeron.
+
+    El frame importa: sin el no se puede volver a la imagen que produjo esa
+    lectura, y volver a la imagen es para lo que se guarda.
+    """
+    from triage.patente import Candidato, Deteccion
+    from triage.lector_dominio import lecturas_de
+
+    det = Deteccion(texto="AB123CD", score=0.9, formato_valido=True, dscore=0.8,
+                    region="ar", region_score=0.7,
+                    candidatos=(Candidato("AB123CD", 0.9, True),))
+    intentadas = [
+        (4, ResultadoPatente("AB123CD", 0.9, True, (det,))),
+        (7, ResultadoPatente(None, 0.0, False, ())),
+    ]
+    lecturas = lecturas_de(intentadas)
+    assert [l.frame for l in lecturas] == [4, 7]
+    assert lecturas[0].detecciones[0].candidatos[0].texto == "AB123CD"
+    assert lecturas[1].elegido is None, "un frame sin lectura tambien se guarda"
+
+
+def test_un_frame_que_no_leyo_nada_igual_queda_registrado():
+    """Los casos que MAS importa poder revisar son los que no llegaron a cargarse.
+
+    Guardar solo los frames que dieron algo dejaria sin rastro justo al caso que
+    salio a revision por no haber podido leer la chapa.
+    """
+    from triage.lector_dominio import lecturas_de
+
+    lecturas = lecturas_de([(3, ResultadoPatente(None, 0.0, False, ()))])
+    assert len(lecturas) == 1
+    assert lecturas[0].detecciones == ()
+
+
+def test_las_lecturas_se_serializan_a_json_plano():
+    """El veredicto se archiva con `json.dumps`: nada que no sea JSON puede viajar."""
+    import json
+
+    from triage.patente import Candidato, Deteccion
+    from triage.lector_dominio import lecturas_a_json, lecturas_de
+
+    det = Deteccion(texto="PXG275", score=0.765, formato_valido=True, dscore=0.595,
+                    region="hk", region_score=0.125,
+                    candidatos=(Candidato("PXG275", 0.765, True),
+                                Candidato("PXG575", 0.737, True)))
+    crudo = lecturas_a_json(lecturas_de([(4, ResultadoPatente("PXG275", 0.765, True, (det,)))]))
+    json.dumps(crudo)  # tiene que poder escribirse tal cual
+    assert crudo[0]["frame"] == 4
+    assert crudo[0]["detecciones"][0]["region"] == "hk"
+    assert [c["texto"] for c in crudo[0]["detecciones"][0]["candidatos"]] == [
+        "PXG275", "PXG575",
+    ]
+
+
+# --- de la respuesta HTTP al Dominio, sin inyectar nada por el medio ----------
+#
+# LO QUE FALTABA. Todos los tests de arriba llaman a los empaquetadores sueltos o
+# construyen el JSON a mano, asi que se podia vaciar `lecturas_de(intentadas)` a
+# `()` y la suite entera seguia verde. Este test corre la cadena de verdad: cliente
+# HTTP -> leer_patente -> detecciones_de -> leer_dominio -> Dominio.lecturas.
+
+def test_las_lecturas_llegan_desde_la_respuesta_HTTP_hasta_el_Dominio(monkeypatch):
+    import json
+    from pathlib import Path
+
+    import httpx
+    import numpy as np
+
+    import triage.lector_dominio as LD
+    from triage.chapa import Ubicacion
+
+    respuesta = json.loads(
+        (Path(__file__).parent / "datos" / "platerecognizer_812B_chapa_chilena.json")
+        .read_text(encoding="utf-8")
+    )
+    # Dos frames: la chapa se lee en varios y cada lectura tiene que quedar.
+    chapa = np.full((30, 90, 3), 200, np.uint8)
+    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[4, 7]))
+    monkeypatch.setattr(LD, "recortes", lambda *a, **k: [(4, chapa), (7, chapa)])
+
+    cliente = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=respuesta))
+    )
+    dominio = LD.leer_dominio(
+        imagenes={}, traza=None, api_key="x", detector=object(), client=cliente
+    )
+
+    assert len(dominio.lecturas) == 2, "una lectura por frame leido"
+    assert [l.frame for l in dominio.lecturas] == [4, 7]
+    candidatos = dominio.lecturas[0].detecciones[0].candidatos
+    assert [c.texto for c in candidatos] == ["PXG275", "PXG575", "PXO275", "PXO575"]
+    assert dominio.lecturas[0].detecciones[0].region == "hk"
+
+
+def test_las_lecturas_quedan_aunque_la_patente_no_se_pueda_cargar(monkeypatch):
+    """El caso que MAS importa poder revisar es el que salio a revision.
+
+    Si las lecturas solo sobrevivieran cuando la patente se carga, la muestra
+    quedaria sesgada hacia los casos que salieron bien — que es la direccion en la
+    que los numeros de este proyecto ya mintieron una vez.
+    """
+    import httpx
+    import numpy as np
+
+    import triage.lector_dominio as LD
+    from triage.chapa import Ubicacion
+
+    # Sin formato argentino: `decidir` no carga nada y el caso va a revision.
+    sin_formato = {"results": [{"plate": "xxxx99", "score": 0.9,
+                                "candidates": [{"plate": "xxxx99", "score": 0.9}]}]}
+    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[2]))
+    monkeypatch.setattr(LD, "recortes",
+                        lambda *a, **k: [(2, np.full((30, 90, 3), 200, np.uint8))])
+    cliente = httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=sin_formato))
+    )
+    dominio = LD.leer_dominio(
+        imagenes={}, traza=None, api_key="x", detector=object(), client=cliente
+    )
+
+    assert dominio.confiable is False, "no se puede cargar"
+    assert dominio.texto is None
+    assert len(dominio.lecturas) == 1, "y sin embargo la respuesta quedo guardada"
+    assert dominio.lecturas[0].detecciones[0].texto == "XXXX99"
+
+
+def test_una_respuesta_hostil_no_tumba_el_analisis(monkeypatch):
+    """La API es de un tercero. Una excepcion aca no se lleva puesta la patente:
+    se lleva puesto el analisis del caso entero, semaforo incluido."""
+    import httpx
+    import numpy as np
+
+    import triage.lector_dominio as LD
+    from triage.chapa import Ubicacion
+
+    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[2]))
+    monkeypatch.setattr(LD, "recortes",
+                        lambda *a, **k: [(2, np.full((30, 90, 3), 200, np.uint8))])
+    for cuerpo in ({"results": None}, {"results": [{"plate": None}]}, [], "texto"):
+        cliente = httpx.Client(
+            transport=httpx.MockTransport(lambda r, c=cuerpo: httpx.Response(200, json=c))
+        )
+        dominio = LD.leer_dominio(
+            imagenes={}, traza=None, api_key="x", detector=object(), client=cliente
+        )
+        assert dominio.confiable is False, f"con {cuerpo!r}"
