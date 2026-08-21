@@ -140,8 +140,15 @@ def test_una_camara_sin_margen_escrito_usa_el_de_por_defecto(tmp_path):
         "cam/x": {"linea": {"x1": 0, "y1": 1, "x2": 2, "y2": 3}, "salida": [],
                   "margen_acta": 0, "margen_video": 5},
     }), encoding="utf-8")
-    assert RepositorioCamaras(ruta).obtener("cam/x").margen_lampara == MARGEN_LAMPARA_SIN_ROI
-    assert MARGEN_LAMPARA_SIN_ROI == 0.0
+    config = RepositorioCamaras(ruta).obtener("cam/x")
+    assert config.margen_lampara == MARGEN_LAMPARA_SIN_ROI
+    assert MARGEN_LAMPARA_SIN_ROI == 0.2, (
+        "cuatro camaras miradas a ojo, de dos municipios, dan las cuatro 0.2"
+    )
+    # Y prendido: con el margen global en 0.2, dejarlo apagado haria que las 61
+    # camaras sin medir empiecen a RECHAZAR en masa. Correr `foto1` es la opcion
+    # barata; rechazar manda a revision una infraccion que puede ser buena.
+    assert config.correr_al_margen is True
 
 
 def test_un_margen_escrito_a_mano_manda(tmp_path):

@@ -17,30 +17,44 @@ class CamaraNoCalibrada(Exception):
     """No hay línea de detención para esta cámara. Requiere dos clics del operador."""
 
 
-# Cuánto TIR se le exige a los frames del acta en una cámara SIN el gabinete
-# marcado. EN CERO: apagado por decisión del operador.
+# Cuánto TIR se le exige a los frames del acta en una cámara sin el retardo medido.
 #
-# POR QUÉ SE APAGÓ, para que no lo vuelva a encender el que lea esto de apuro.
+# ESTO ESTUVO EN CERO Y AHORA VALE 0.2. El comentario de antes explicaba por qué
+# estaba apagado y su razonamiento sigue siendo válido —conviene leerlo antes de
+# tocar este número— pero medía OTRA cosa:
 #
-# Existe porque la lámpara llega tarde al contador: hay frames con el TIR ya en
-# rojo y el gabinete todavía en amarillo, y un acta armada con ellos muestra el
-# amarillo. Eso es real y está medido — en UNA cámara, donde el retardo vale 0.4 s.
+#   «en 0.6 rechazaba 33 actas de 149 y el invariante de rojo por sí solo rechaza
+#   11: el margen agregaba 22 rechazos, el 15% de todas las actas, y sobre `812/B`
+#   no atrapaba ni una mala que el invariante no atrapara ya.»
 #
-# El problema es que como instrumento es romo: corta por TIR, así que se lleva
-# puestas las actas buenas con TIR bajo junto con las malas. Medido sobre las 149
-# actas archivadas, en 0.6 rechazaba 33 y el invariante de rojo por sí solo rechaza
-# 11: el margen agregaba 22 rechazos —el 15% de todas las actas— y sobre `812/B`,
-# la única cámara con la lámpara medida, no atrapaba ni una mala que el invariante
-# no atrapara ya.
+# Dos diferencias, y las dos importan:
 #
-# O sea: costo cierto sobre las 57 cámaras contra un beneficio medido en una, y
-# ninguna acta mala de más atrapada. El operador lo rechazó y tiene razón.
+# - ERA 0.6, NO 0.2. El 0.6 salía de una medición por brillo sobre la lámpara que
+#   resultó equivocada: la roja encendida se sobreexpone y se quema a blanco con
+#   halo amarillento, que es el modo de falla que CLAUDE.md documenta y por el que
+#   se descartó la ROI. Mirando el contador y la flecha —que son rojos aparte— el
+#   retardo real de `812/B` es 0.2, no 0.6. Los 22 rechazos de más eran, en buena
+#   parte, el costo de un número inflado.
 #
-# LO QUE QUEDA CUBRIENDO ESE HUECO es el invariante de rojo, que no se configura
-# —un campo con TIR 0.0 está en amarillo y punto— y la ROI del gabinete donde esté
-# marcada y validada, que sobre `812/B` atrapa las mismas 4 actas malas sacrificando
-# cero buenas. Ése es el camino: medir en vez de suponer, cámara por cámara.
-MARGEN_LAMPARA_SIN_ROI = 0.0
+# - RECHAZABA EN VEZ DE CORRER `foto1`. Ese era el "instrumento romo": cortaba por
+#   TIR y tiraba el caso entero. Con `correr_al_margen` los frames del acta se
+#   ELIGEN por encima del margen, así que en la mayoría de los casos no se pierde
+#   nada: `foto1` se corre un frame y el acta sale igual. Sólo se rechaza cuando no
+#   queda ningún frame con la lámpara encendida antes del cruce.
+#
+# QUÉ LO RESPALDA HOY: cuatro cámaras con el gabinete mirado a ojo, de dos
+# municipios distintos —`pocito/812/B`, `florencio_varela/FV5/B`, `156/A` y
+# `182/B`— y las cuatro dan exactamente 0.2. Ninguna dio otro valor. Eso sugiere
+# que el retardo es de la familia de controladores y no de cada esquina.
+#
+# QUÉ NO LO RESPALDA: son 4 de 65. Aplicar 0.2 a las 61 restantes es una
+# extrapolación, y está tomada a sabiendas. Se apoya en que el lado malo es barato:
+# en una cámara sin retardo, exigir 0.2 sólo corre `foto1` un frame más tarde, que
+# es una foto igual de buena. El lado caro sería lo contrario —dar por rojo un
+# frame en amarillo— y eso es lo que este número evita.
+#
+# Si aparece una cámara donde 0.2 se queda corto o sobra, se le pone el suyo.
+MARGEN_LAMPARA_SIN_ROI = 0.2
 
 # Cuanto antes del final de la fase roja se dejan de tomar frames para el acta.
 #
@@ -187,13 +201,21 @@ class ConfigCamara:
     # o sea corre `foto1` al primer frame con la lampara encendida, y solo rechaza
     # si no queda ninguno antes del cruce.
     #
-    # Va por camara y arranca apagado a proposito. Cambia a que se le llama "en
-    # rojo" para armar un acta, y eso solo se puede afirmar donde el retardo se
-    # midio de verdad. En `pocito/3/812/B` esta medido: con TIR 0.2 el gabinete
-    # esta en amarillo y con 0.4 el contador y la flecha rojos ya estan
-    # encendidos. Sin `correr_al_margen`, esa camara mandaba a revision 9 de cada
-    # 120 actas cuyo vehiculo habia cruzado en rojo.
-    correr_al_margen: bool = False
+    # ARRANCA PRENDIDO. Estuvo apagado mientras `margen_lampara` valia 0 por
+    # defecto: ahi el flag no hacia nada en casi ninguna camara y prenderlo era la
+    # excepcion. Con el margen en 0.2 para todas, dejarlo apagado significaria que
+    # 61 camaras sin medir empiecen a RECHAZAR casos en masa, que es exactamente
+    # el "instrumento romo" que se rechazo una vez.
+    #
+    # Correr `foto1` es la opcion barata de las dos: en una camara sin retardo
+    # mueve la foto un frame mas tarde y listo; rechazar manda a revision manual
+    # una infraccion que puede ser buena. Medido sobre `pocito/3/812/B`: sin esto,
+    # esa camara mandaba a revision 9 de cada 120 actas cuyo vehiculo habia
+    # cruzado en rojo.
+    #
+    # En `False` vuelve al comportamiento viejo: el caso entero va a revision si
+    # algun campo no llega al margen.
+    correr_al_margen: bool = True
     margen_fin_rojo: float = MARGEN_FIN_ROJO
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
@@ -242,7 +264,7 @@ class RepositorioCamaras:
             margen_foto1=datos.get("margen_foto1", 3),
             margen_video=datos["margen_video"],
             margen_lampara=datos.get("margen_lampara", MARGEN_LAMPARA_SIN_ROI),
-            correr_al_margen=bool(datos.get("correr_al_margen", False)),
+            correr_al_margen=bool(datos.get("correr_al_margen", True)),
             margen_fin_rojo=datos.get("margen_fin_rojo", MARGEN_FIN_ROJO),
         )
 

@@ -191,7 +191,7 @@ def seleccionar_evidencia(
     margen_lampara: float = 0.6,
     techo_tir: float | None = None,
     margen_fin_rojo: float = 2.0,
-    correr_al_margen: bool = False,
+    correr_al_margen: bool = True,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")

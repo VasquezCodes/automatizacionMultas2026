@@ -682,11 +682,32 @@ def test_el_acta_no_se_arma_con_frames_donde_la_lampara_sigue_en_amarillo():
         margen_acta=1,
         margen_video=1,
         margen_lampara=1.0,
+        correr_al_margen=False,   # esta rama es la que rechaza; ver el test de abajo
     )
     # foto1 cae en TIR <= 0.8: no llega al margen.
     assert r.decision is Decision.REVISION
     assert "lámpara" in r.motivo
     assert "foto1" in r.motivo
+
+
+def test_si_no_hay_ningun_frame_sobre_el_margen_correr_tampoco_salva_el_caso():
+    """Con el default de hoy —correr en vez de rechazar— este caso igual cae.
+
+    Es la misma rafaga del test de arriba: con margen 1.0, NINGUN frame anterior al
+    cruce llega (el mas alto es 0.8). No hay `foto1` posible, asi que correr no
+    tiene a donde correr y el caso va a revision igual. Lo que cambia es el motivo:
+    ya no es "no llega al margen de lampara" sino que no hay frame para la foto.
+    """
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=1,
+        margen_video=1,
+        margen_lampara=1.0,
+    )
+    assert r.decision is Decision.REVISION
+    assert r.evidencia is None
 
 
 def test_con_el_rojo_corriendo_hace_rato_el_margen_no_molesta():
@@ -858,9 +879,37 @@ def test_el_margen_de_lampara_rechaza_el_frame_que_lo_iguala():
         margen_video=2,
         margen_foto1=2,                    # apunta a foto1 = frame 1, TIR 0.2
         margen_lampara=0.2,
+        correr_al_margen=False,   # esta rama es la que rechaza; ver el test de abajo
     )
     assert r.decision is Decision.REVISION
     assert "lámpara" in r.motivo
+
+
+def test_la_misma_rafaga_de_FV5_hoy_sale_con_acta_en_vez_de_rechazarse():
+    """El default cambio: se corre `foto1` en vez de tirar el caso.
+
+    Misma rafaga y mismo cruce que el test de arriba. `foto1` apuntaba al frame 1
+    (TIR 0.2, amarillo) y ahora se corre al 2 (TIR 0.4), que es el primero con la
+    lampara encendida y sigue estando antes del cruce. El arranque del video lo
+    acompaña: `foto1 - 1` vuelve a caer en 0.2, asi que sube al 2 tambien.
+
+    Es una infraccion legitima —el vehiculo cruzo en el frame 3, TIR 0.8— que
+    antes se iba a revision manual solo porque la primera foto caia un frame
+    antes de tiempo.
+    """
+    fv5 = rafaga([0.0, 0.2, 0.4, 0.8, 1.2, 1.6, 2.0, 2.6, 3.0, 3.4])
+    r = seleccionar_evidencia(
+        frames=fv5,
+        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=1,
+        margen_video=2,
+        margen_foto1=2,
+        margen_lampara=0.2,
+    )
+    assert r.decision is Decision.INFRACCION, r.motivo
+    assert r.evidencia.foto1 == 2, "corrido del 1 al 2"
+    assert r.evidencia.video_desde == 2, "el arranque tampoco puede bajar del margen"
 
 
 def test_con_el_margen_en_cero_no_rechaza_nada_de_mas():
