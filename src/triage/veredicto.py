@@ -19,8 +19,11 @@ from triage.emergencia import (
     detectar as detectar_emergencia,
     motivo as motivo_emergencia,
 )
+import json
 import logging
+import os
 import threading
+from pathlib import Path
 from triage.asociacion import asociar
 from triage.chapa import detector_del_entorno, recuadro_en
 from triage.evidencia import seleccionar_evidencia
@@ -379,17 +382,88 @@ _fases_por_camara: dict[str, dict[str, int]] = {}
 # salvo compararlo con la proxima.
 _candidatas_por_camara: dict[str, dict[str, int]] = {}
 _candado_fases = threading.Lock()
+# De que archivo salio lo que hay en memoria, para no releerlo en cada rafaga.
+_origen_de_las_fases: Path | None = None
 
 
-def olvidar_fases(camara: str) -> None:
+def olvidar_fases(camara: str, ruta: Path | None = None) -> None:
     """Descarta las fases guardadas de una camara. Para tests y recalibraciones."""
+    global _origen_de_las_fases
     with _candado_fases:
         _fases_por_camara.pop(camara, None)
         _candidatas_por_camara.pop(camara, None)
+        if ruta is not None:
+            _guardar_fases(ruta)
+        _origen_de_las_fases = None
+
+
+def ruta_de_fases(repo_camaras) -> Path | None:
+    """Donde viven las fases aprendidas: al lado de la config de camaras.
+
+    Mismo criterio que el vocabulario de emergencia. Devuelve None si no hay
+    repositorio -pasa en los tests-, y ahi no se persiste nada.
+    """
+    ruta = getattr(repo_camaras, "ruta", None)
+    return Path(ruta).parent / "fases_camaras.json" if ruta else None
+
+
+def _cargar_fases(ruta: Path) -> None:
+    """Trae lo aprendido en corridas anteriores. Se llama con el candado tomado."""
+    global _origen_de_las_fases
+    if _origen_de_las_fases == ruta:
+        return
+    try:
+        datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        datos = {}
+    if isinstance(datos, dict):
+        for camara, guardado in datos.items():
+            if not isinstance(guardado, dict):
+                continue
+            for clave, destino in (("confirmadas", _fases_por_camara),
+                                   ("candidatas", _candidatas_por_camara)):
+                valores = guardado.get(clave)
+                if isinstance(valores, dict):
+                    destino.setdefault(camara, {}).update(
+                        {f: int(v) for f, v in valores.items()
+                         if isinstance(v, int) and not isinstance(v, bool)}
+                    )
+    _origen_de_las_fases = ruta
+
+
+def _guardar_fases(ruta: Path) -> None:
+    """Deja lo aprendido en disco. Se llama con el candado tomado.
+
+    Se escribe a un temporal y se reemplaza: el servicio analiza rafagas en
+    paralelo y un archivo a medio escribir se leeria como vacio, que aca significa
+    perder la calibracion de todas las camaras a la vez.
+
+    Un fallo al escribir no se propaga: perder la persistencia degrada el techo a
+    lo que era antes -se reaprende en la proxima rafaga-, y tumbar el analisis de
+    un caso por no poder escribir un archivo auxiliar es mucho peor.
+    """
+    camaras = set(_fases_por_camara) | set(_candidatas_por_camara)
+    datos = {
+        c: {"confirmadas": _fases_por_camara.get(c, {}),
+            "candidatas": _candidatas_por_camara.get(c, {})}
+        for c in sorted(camaras)
+    }
+    try:
+        ruta = Path(ruta)
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp = ruta.with_suffix(ruta.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(datos, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        os.replace(tmp, ruta)
+    except OSError:
+        log.warning("no se pudo guardar %s: las fases se reaprenden", ruta)
 
 
 def fases_consensuadas(
-    imagenes: dict[int, np.ndarray], camara: str | None = None
+    imagenes: dict[int, np.ndarray],
+    camara: str | None = None,
+    ruta: Path | None = None,
 ) -> dict[str, int]:
     """Duraciones de fase sobre las que la ráfaga está ampliamente de acuerdo.
 
@@ -414,6 +488,8 @@ def fases_consensuadas(
     """
     if camara is not None:
         with _candado_fases:
+            if ruta is not None:
+                _cargar_fases(ruta)
             confirmadas = _fases_por_camara.get(camara)
         # Se corta por `rojo` y no por "hay algo": es el unico valor que se usa, y
         # con "hay algo" una camara que confirmo `verde` primero no volveria a
@@ -452,6 +528,8 @@ def fases_consensuadas(
     # La primera rafaga de cada camara se abstiene, y esta bien: el guard es la
     # tercera verificacion del overlay, no la unica.
     with _candado_fases:
+        if ruta is not None:
+            _cargar_fases(ruta)
         candidatas = _candidatas_por_camara.get(camara, {})
         corroboradas = {f: v for f, v in acordadas.items() if candidatas.get(f) == v}
         _candidatas_por_camara[camara] = acordadas
@@ -459,6 +537,8 @@ def fases_consensuadas(
             _fases_por_camara[camara] = {
                 **_fases_por_camara.get(camara, {}), **corroboradas
             }
+        if ruta is not None:
+            _guardar_fases(ruta)
         return dict(_fases_por_camara.get(camara, {}))
 
 
@@ -634,7 +714,7 @@ def _analizar(
     except RafagaIlegible as e:
         return _revision(str(e))
 
-    fases = fases_consensuadas(imagenes, clave)
+    fases = fases_consensuadas(imagenes, clave, ruta_de_fases(repo_camaras))
     for guarda in (
         _incoherencia(lecturas),
         _orden_discrepante(lecturas),

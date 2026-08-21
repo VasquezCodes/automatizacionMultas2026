@@ -534,3 +534,195 @@ def _config_minima():
     return SimpleNamespace(margen_acta=0, margen_video=0, margen_foto1=0,
                            margen_lampara=0.0, margen_fin_rojo=2.0,
                            correr_al_margen=False)
+
+
+# --- las fases aprendidas sobreviven al reinicio del servicio -----------------
+#
+# EL CASO QUE LO DESTAPO: `san_francisco/F14/A`, rafaga del 17/08. El overlay dice
+# `ROJO: 63 seg.` y el acta salio con `foto2` en TIR 66.0 y el fin del video en
+# 67.0, las dos con el semaforo YA EN VERDE. El techo existe y funciona; lo que
+# fallo es que nunca llego a activarse.
+#
+# El motivo: una fase se da por buena recien cuando DOS rafagas distintas leen lo
+# mismo, y eso vivia solo en memoria. Esa camara tiene una sola rafaga archivada,
+# asi que nunca hubo segunda. Y peor: cada reinicio del servicio borraba lo
+# aprendido de TODAS las camaras, con lo que la cuenta volvia a empezar de cero
+# una y otra vez.
+
+
+def _reiniciar_el_servicio():
+    """Simula arrancar de nuevo: se pierde la memoria, queda lo que esta en disco."""
+    import triage.veredicto as V
+
+    V._fases_por_camara.clear()
+    V._candidatas_por_camara.clear()
+    V._origen_de_las_fases = None
+
+
+def test_lo_aprendido_sobrevive_al_reinicio(monkeypatch, tmp_path):
+    """Sin esto, cada reinicio dejaba a las 65 camaras otra vez sin techo."""
+    import numpy as np
+
+    import triage.veredicto as V
+
+    ruta = tmp_path / "fases_camaras.json"
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 63})
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+    _reiniciar_el_servicio()
+
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {}, "la primera se abstiene"
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {"rojo": 63}
+
+    _reiniciar_el_servicio()
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {"rojo": 63}, (
+        "el techo tiene que estar puesto desde la primera rafaga despues del reinicio"
+    )
+
+
+def test_la_corroboracion_se_acumula_entre_reinicios(monkeypatch, tmp_path):
+    """La rafaga 1 y la 2 pueden caer en corridas distintas del servicio.
+
+    Es lo normal, no la excepcion: `san_francisco` tiene una veintena de camaras
+    con una a cuatro rafagas cada una. Si la candidata no se guarda, ninguna llega
+    nunca a la segunda.
+    """
+    import numpy as np
+
+    import triage.veredicto as V
+
+    ruta = tmp_path / "fases_camaras.json"
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 63})
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+
+    _reiniciar_el_servicio()
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {}
+    _reiniciar_el_servicio()   # el servicio se cayo entre una rafaga y la otra
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {"rojo": 63}, (
+        "la candidata de la corrida anterior tiene que seguir ahi"
+    )
+
+
+def test_dos_rafagas_que_discrepan_no_fijan_nada_tampoco_en_disco(monkeypatch, tmp_path):
+    """Persistir no puede aflojar la regla: corroborar sigue siendo coincidir."""
+    import numpy as np
+
+    import triage.veredicto as V
+
+    ruta = tmp_path / "fases_camaras.json"
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+    _reiniciar_el_servicio()
+
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 71})
+    assert V.fases_consensuadas(imagenes, "sf/F06/B", ruta) == {}
+    _reiniciar_el_servicio()
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 75})
+    assert V.fases_consensuadas(imagenes, "sf/F06/B", ruta) == {}, "discrepan"
+    _reiniciar_el_servicio()
+    assert V.fases_consensuadas(imagenes, "sf/F06/B", ruta) == {"rojo": 75}, "ahora si"
+
+
+def test_un_archivo_ilegible_no_tumba_el_analisis(monkeypatch, tmp_path):
+    """Perder la persistencia degrada el techo; tumbar un caso es mucho peor."""
+    import numpy as np
+
+    import triage.veredicto as V
+
+    ruta = tmp_path / "fases_camaras.json"
+    ruta.write_text("{ esto no es json", encoding="utf-8")
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 63})
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+    _reiniciar_el_servicio()
+
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {}
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {"rojo": 63}
+
+
+def test_sin_ruta_no_se_escribe_nada(monkeypatch, tmp_path):
+    """El comportamiento viejo sigue disponible: sin archivo, todo en memoria."""
+    import numpy as np
+
+    import triage.veredicto as V
+
+    monkeypatch.setattr(V, "leer_fases", lambda imagen: {"rojo": 63})
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+    _reiniciar_el_servicio()
+
+    V.fases_consensuadas(imagenes, "sf/F99/A")
+    V.fases_consensuadas(imagenes, "sf/F99/A")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_la_ruta_sale_de_donde_vive_la_config_de_camaras():
+    """Mismo criterio que el vocabulario de emergencia: al lado de camaras.json."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import triage.veredicto as V
+
+    repo = SimpleNamespace(ruta=Path("datos/camaras.json"))
+    assert V.ruta_de_fases(repo) == Path("datos/fases_camaras.json")
+    assert V.ruta_de_fases(None) is None, "sin repo no se persiste"
+
+
+def test_despues_del_reinicio_no_vuelve_a_votar(monkeypatch, tmp_path):
+    """Leer el disco ANTES de votar, no despues.
+
+    Sin la lectura temprana el resultado sale igual -el valor esta en disco y se
+    carga mas abajo- pero se paga una votacion entera al pedo en cada rafaga: seis
+    pasadas del detector de texto, 1.8 s de los 9.1 que cuesta leer una rafaga.
+    Que el valor final coincida es justo lo que hace que este bug pase inadvertido.
+    """
+    import numpy as np
+
+    import triage.veredicto as V
+
+    ruta = tmp_path / "fases_camaras.json"
+    veces = []
+    monkeypatch.setattr(V, "leer_fases",
+                        lambda imagen: (veces.append(1), {"rojo": 63})[1])
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+    _reiniciar_el_servicio()
+
+    V.fases_consensuadas(imagenes, "sf/F14/A", ruta)
+    V.fases_consensuadas(imagenes, "sf/F14/A", ruta)
+    votos_hasta_confirmar = len(veces)
+
+    _reiniciar_el_servicio()
+    assert V.fases_consensuadas(imagenes, "sf/F14/A", ruta) == {"rojo": 63}
+    assert len(veces) == votos_hasta_confirmar, (
+        "volvio a votar sobre una camara que ya estaba confirmada en disco"
+    )
+
+
+def test_el_analisis_le_pasa_la_ruta_de_verdad(monkeypatch, tmp_path):
+    """EL ESLABON QUE NO ESTABA CUBIERTO.
+
+    Todo lo de arriba le pasa la ruta a mano. Se podia sacar el argumento de la
+    unica llamada real -en `_analizar`- y la suite entera seguia verde: las fases
+    se persistian en los tests y en produccion no, que es donde importa.
+    """
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import triage.veredicto as V
+
+    recibido = {}
+
+    def espia(imagenes, camara=None, ruta=None):
+        recibido["camara"], recibido["ruta"] = camara, ruta
+        return {}
+
+    monkeypatch.setattr(V, "fases_consensuadas", espia)
+    monkeypatch.setattr(V, "leer_rafaga", lambda imagenes, clave: [])
+    monkeypatch.setattr(V, "ordenar_temporalmente", lambda lecturas: [])
+    repo = SimpleNamespace(ruta=tmp_path / "camaras.json")
+
+    try:
+        V._analizar({}, [], None, repo, "", clave="FOTOS/sf/3/F14/A")
+    except Exception:
+        pass   # lo que pase despues no importa: lo que se mide es la llamada
+
+    assert recibido["camara"] == "FOTOS/sf/3/F14/A"
+    assert recibido["ruta"] == Path(tmp_path / "fases_camaras.json"), (
+        "el analisis real no esta persistiendo las fases"
+    )
