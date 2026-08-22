@@ -174,14 +174,21 @@ cuota o no llegó a salir, no consta que la chapa no se lea.
 ```js
 const MOTIVOS_DE_ANULACION = {
   REPETIDA:    { codigo: "103", raiz: /repetid/i },
-  SIN_DOMINIO: { codigo: null,  raiz: /sin\s*dominio|obstru/i },
+  SIN_DOMINIO: { codigo: "233", raiz: /sin\s*dominio|obstru/i },
 }
 ```
 
-  Se busca por código y se confirma por texto; si no hay código conocido se busca
-  por la raíz del texto. **El código de `SIN_DOMINIO` se fija en cuanto se lea del
-  combo real** — buscar sólo por texto funciona pero deja el motivo colgando de la
-  redacción del portal.
+  Se busca por código y **se confirma por texto**, igual que hoy: el código es lo
+  que viaja al servidor y el texto es idioma, pero si el portal renumera los
+  motivos, anular con el código equivocado archiva el caso con una razón falsa y
+  eso queda escrito en el expediente. Recién si no hay un `233` que diga lo que
+  esperamos se cae a buscar por la raíz del texto.
+
+  Combo real leído del portal el 22/08 — el `233` está entre catorce opciones, y
+  varias de las otras corresponden a cosas que el motor ya sabe detectar
+  (`236 Vehículos Oficiales` contra `detectar_emergencia`, `235 Dominio
+  Extranjero` contra el rechazo por formato no argentino). **Ninguna de esas entra
+  en este trabajo**; quedan anotadas acá para no tener que volver a leer el combo.
 
 - Se conserva íntegra la salida segura que ya tiene: si falta el botón, el diálogo
   o la opción, devuelve `false` y el que llama cae en `saltearSolo`, que no cierra
