@@ -76,6 +76,16 @@ test("claseDecision: REVISION tiene su propia clase, distinta de NO_INFRACCION",
   assert.notStrictEqual(revision, noInfraccion)
 })
 
+test("claseDecision: ANULAR tiene su propia clase, distinta de NO_INFRACCION", () => {
+  // Es el unico desenlace que cierra un expediente sin vuelta. Pintado igual que
+  // NO_INFRACCION, el operador que mira trabajar al bot no puede distinguir de un
+  // vistazo un caso CERRADO PARA SIEMPRE de uno diferido a la cola.
+  const anular = claseDecision("ANULAR")
+  assert.strictEqual(anular, "triage-anulado")
+  assert.notStrictEqual(anular, claseDecision("NO_INFRACCION"))
+  assert.notStrictEqual(anular, claseDecision("REVISION"))
+})
+
 test("textoPatente: sin patente leída", () => {
   assert.strictEqual(textoPatente({ patente: null, patente_score: 0 }), "sin leer")
 })

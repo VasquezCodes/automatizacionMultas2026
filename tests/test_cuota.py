@@ -110,3 +110,24 @@ def test_un_valor_ilegible_en_el_entorno_cae_al_default(monkeypatch):
 
     monkeypatch.setenv("PLATE_RECOGNIZER_RPS", "ocho")
     assert limitador_del_entorno().por_segundo == RPS_POR_DEFECTO
+
+
+def test_un_rps_negativo_cae_al_default_en_vez_de_apagar_el_limitador(monkeypatch):
+    """UN NEGATIVO APAGABA EL LIMITE EN SILENCIO.
+
+    `Limitador` trata cualquier `por_segundo` no positivo como intervalo 0.0, o
+    sea sin espera: un `-8` en el `.env` devolvia al regimen del 20/08, con 24 de
+    60 llamadas en 429, y nada lo decia. Mismo razonamiento que `frames_a_leer`.
+    """
+    from triage.cuota import RPS_POR_DEFECTO, limitador_del_entorno
+
+    monkeypatch.setenv("PLATE_RECOGNIZER_RPS", "-8")
+    assert limitador_del_entorno().por_segundo == RPS_POR_DEFECTO
+
+
+def test_el_cero_sigue_significando_sin_limite(monkeypatch):
+    """El apagado documentado no se pierde: `0` es explicito y quiere decir eso."""
+    from triage.cuota import limitador_del_entorno
+
+    monkeypatch.setenv("PLATE_RECOGNIZER_RPS", "0")
+    assert limitador_del_entorno().por_segundo == 0.0

@@ -236,6 +236,15 @@ body:has(#triage-asistente.triage-abierto) {
 .triage-revision .triage-decision {
   color: #60a5fa;
 }
+/* ANULAR es el unico desenlace irreversible: cierra el expediente y el caso no
+   vuelve a la cola. Por eso no comparte color con NO_INFRACCION, que tambien
+   quiere decir "no se multa" pero difiere en vez de cerrar. Va en violeta —ni
+   rojo, ni amarillo, ni el azul de REVISION— y ademas subrayado, para que se
+   distinga sin depender del color. */
+.triage-anulado .triage-decision {
+  color: #c084fc;
+  text-decoration: underline;
+}
 
 /* Patente con alguna advertencia: sin formato argentino válido, o leída con
    menos confianza que el objetivo del motor (0.90). Se carga igual, pero

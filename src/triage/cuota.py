@@ -62,5 +62,11 @@ def limitador_del_entorno() -> Limitador:
     try:
         rps = float(os.environ.get("PLATE_RECOGNIZER_RPS", RPS_POR_DEFECTO))
     except ValueError:
-        rps = RPS_POR_DEFECTO
-    return Limitador(rps)
+        return Limitador(RPS_POR_DEFECTO)
+    # Un negativo tampoco se respeta, y por un motivo peor que el del ilegible:
+    # `Limitador` trata todo lo no positivo como intervalo 0.0, asi que un `-8`
+    # APAGA el limite en silencio y devuelve al regimen medido el 20/08 -24 de 60
+    # llamadas en 429- sin que nada lo diga. El `0` en cambio si se respeta: es el
+    # apagado documentado de `Limitador`, y ahi la config esta pidiendo lo que
+    # quiere decir.
+    return Limitador(rps if rps >= 0 else RPS_POR_DEFECTO)

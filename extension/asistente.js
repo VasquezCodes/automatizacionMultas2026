@@ -256,9 +256,19 @@ async function analizar(mio = generacion) {
   await decidirSolo(mio)
 }
 
+/**
+ * Con qué color se pinta la decisión del motor.
+ *
+ * `ANULAR` tiene la suya y no comparte con `NO_INFRACCION`: las dos significan
+ * que no se emite multa, pero una devuelve el caso a la cola y la otra CIERRA el
+ * expediente sin vuelta. El operador que mira trabajar al bot tiene que poder
+ * distinguirlas de un vistazo, que es justo el argumento por el que `REVISION`
+ * dejó de pintarse como `NO_INFRACCION`.
+ */
 function claseDecision(decision) {
   if (decision === "INFRACCION") return "triage-rojo"
   if (decision === "REVISION") return "triage-revision"
+  if (decision === "ANULAR") return "triage-anulado"
   return "triage-amarillo"
 }
 
