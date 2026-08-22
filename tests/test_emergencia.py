@@ -140,3 +140,53 @@ def test_los_terminos_nuevos_no_marcan_cualquier_cosa():
     v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
     assert coincidencias(["GUARDERIA", "INFANTIL"], v) == set()
     assert coincidencias(["REMIS", "PARTICULAR"], v) == set()
+
+
+# --- el patrullero de iguazu/3/408/B, 22/08 --------------------------------
+#
+# Salio con acta. El detector CORRIO sobre su traza y no lo marco: la rotulacion
+# va espejada en el capo -para que se lea en el retrovisor- y en diagonal sobre la
+# puerta, y a la escala unica del recorte entero el OCR solo veia la patente.
+#
+# Medido sobre los dos frames archivados del vehiculo: la marca aparece recien al
+# partir el recorte en bandas y mirarlas tambien espejadas. Con el recorte entero,
+# a cualquier escala entre 2x y 6x, no aparece nunca.
+
+CASO_PATRULLERO = (
+    "datos/casos/gvialblobcontainer_FOTOS_iguazu_3_408_"
+    "40820260822080403_T025_40820260822080403_T025_00B.jpg"
+)
+# Las cajas salen de correr el detector de vehiculos sobre esos dos frames y
+# quedarse con la que contiene el `recuadro_patente` que el propio caso archivo.
+PATRULLERO = {
+    "acta2_foto1_28.jpg": (28, (369, 343, 641, 628)),
+    "acta2_foto2_31.jpg": (31, (602, 492, 1074, 860)),
+}
+
+
+def test_marca_al_patrullero_con_la_rotulacion_espejada():
+    """Un patrullero no se multa nunca, aunque lleve el rotulo al reves."""
+    import pathlib
+
+    import pytest
+
+    base = pathlib.Path(CASO_PATRULLERO)
+    if not base.exists():
+        pytest.skip("falta el caso archivado del patrullero")
+
+    import cv2
+
+    from triage.asociacion import Deteccion, Traza
+    from triage.emergencia import detectar
+
+    imagenes, detecciones = {}, []
+    for archivo, (frame, (x1, y1, x2, y2)) in PATRULLERO.items():
+        imagenes[frame] = cv2.imread(str(base / archivo))
+        detecciones.append(Deteccion(frame=frame, track_id=1, x1=x1, y1=y1,
+                                     x2=x2, y2=y2, confianza=0.9))
+
+    marca = detectar(imagenes, Traza(track_id=1, detecciones=detecciones))
+    assert "POLICIA" in marca.terminos, (
+        f"el patrullero tiene que quedar marcado; se leyó {marca.terminos}"
+    )
+    assert marca.frames == [28, 31], "los dos frames tienen que aportar"

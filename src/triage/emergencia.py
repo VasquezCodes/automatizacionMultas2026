@@ -90,6 +90,36 @@ FRAMES_A_MIRAR = 5
 # número recortado duplicaba la cobertura.
 ESCALA_RECORTE = 2.0
 
+# EN CUÁNTAS BANDAS SE PARTE EL RECORTE, Y A QUÉ ALTURA SE LLEVA CADA UNA.
+#
+# El recorte entero no alcanza. La entrada del reconocedor se renormaliza por el
+# lado corto, así que en una caja de vehículo completa las letras del rótulo
+# quedan chicas por más que se agrande el recorte: subir la escala de 2x a 6x NO
+# hace aparecer la marca, sólo la patente. Partirlo en bandas sí, porque cada
+# banda entra con el lado corto ocupado por la letra.
+#
+# Medido sobre el patrullero de `iguazu/3/408/B` del 22/08, que salió con acta:
+#
+#     recorte entero, 2x .. 6x     ->  'AF9B9BV'    (sólo la patente)
+#     banda, llevada a 736 px      ->  'POLICIA'    (exacto)
+#
+# ALTURA_DE_BANDA no es un número elegido a ojo: es la resolución de trabajo del
+# motor, que renormaliza el lado corto a 736. Llevar la banda ahí con bicúbico da
+# la MISMA imagen final que dejársela al motor, pero remuestreada mejor —él usa
+# lineal—, y eso es la diferencia entre leer y no leer. Como la escala sale de
+# dividir por el alto de la banda, se adapta sola al tamaño del vehículo: antes
+# hacían falta dos escalas fijas para cubrir un vehículo lejano y uno cercano.
+BANDAS = 3
+ALTURA_DE_BANDA = 736
+
+# Y SE MIRA TAMBIÉN LA IMAGEN ESPEJADA.
+#
+# Los vehículos de emergencia llevan el rótulo invertido en el capó justamente
+# para que se lea derecho en el retrovisor del que va adelante. Sobre ese
+# patrullero, la lectura que da la marca es la espejada en los DOS frames; sin
+# espejar, la mejor lectura queda a 2 letras y no entra en la tolerancia.
+ESPEJAR = True
+
 
 @dataclass(frozen=True)
 class Emergencia:
@@ -219,6 +249,30 @@ def leer_rotulacion(imagenes, traza, frames_a_mirar: int = FRAMES_A_MIRAR) -> di
     alto, ancho = next(iter(imagenes.values())).shape[:2]
     elegidas = sorted(traza.detecciones, key=lambda d: -d.area())[:frames_a_mirar]
 
+    def leidos(imagen) -> list[str]:
+        resultado, _ = ocr(imagen)
+        return [t for _, t, _ in (resultado or [])]
+
+    def vistas(recorte):
+        """El recorte entero y sus bandas, a cada escala y en las dos manos."""
+        # El entero a `ESCALA_RECORTE` va PRIMERO y sin tocar: es exactamente lo
+        # que se miraba antes, asi que lo nuevo solo puede sumar lecturas. La
+        # ambulancia de la 000019 se detecta por aca.
+        yield cv2.resize(recorte, None, fx=ESCALA_RECORTE, fy=ESCALA_RECORTE,
+                         interpolation=cv2.INTER_CUBIC)
+        alto_rec = recorte.shape[0]
+        for i in range(BANDAS):
+            desde, hasta = alto_rec * i // BANDAS, alto_rec * (i + 1) // BANDAS
+            banda = recorte[desde:hasta]
+            if banda.size == 0:
+                continue
+            escala = ALTURA_DE_BANDA / banda.shape[0]
+            grande = cv2.resize(banda, None, fx=escala, fy=escala,
+                                interpolation=cv2.INTER_CUBIC)
+            yield grande
+            if ESPEJAR:
+                yield cv2.flip(grande, 1)
+
     textos: dict[int, list[str]] = {}
     for d in elegidas:
         x1, y1 = max(0, int(d.x1)), max(0, int(d.y1))
@@ -226,10 +280,7 @@ def leer_rotulacion(imagenes, traza, frames_a_mirar: int = FRAMES_A_MIRAR) -> di
         recorte = imagenes[d.frame][y1:y2, x1:x2]
         if recorte.size == 0:
             continue
-        recorte = cv2.resize(recorte, None, fx=ESCALA_RECORTE, fy=ESCALA_RECORTE,
-                             interpolation=cv2.INTER_CUBIC)
-        resultado, _ = ocr(recorte)
-        textos[d.frame] = [t for _, t, _ in (resultado or [])]
+        textos[d.frame] = [t for vista in vistas(recorte) for t in leidos(vista)]
     return textos
 
 
