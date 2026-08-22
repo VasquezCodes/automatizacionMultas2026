@@ -643,7 +643,8 @@ const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
 /**
  * Qué hace el asistente con un veredicto ya analizado.
  *
- * `"APROBAR"`, `"SALTEAR"`, o `null` para no tocar nada y dejarlo a una persona.
+ * `"APROBAR"`, `"SALTEAR"`, `"ANULAR"`, o `null` para no tocar nada y dejarlo a una
+ * persona.
  *
  * Está acá, pura y en un solo lugar, porque esta decisión vivía repartida entre
  * tres funciones y ahí nació el bug: el desenlace colgaba del final de
@@ -673,6 +674,10 @@ function desenlaceDelBot(estadoActual) {
     if (!actas.length || !actas.every(actaCargable)) return "SALTEAR"
     return "APROBAR"
   }
+  // ANULAR NO ENTRA EN `SE_SALTEAN_SOLAS`. Saltear difiere; anular cierra. Es el
+  // único desenlace del bot que no se puede deshacer, así que se nombra aparte en
+  // vez de compartir el conjunto con los reversibles.
+  if (decision === "ANULAR") return "ANULAR"
   return SE_SALTEAN_SOLAS.has(decision) ? "SALTEAR" : null
 }
 
@@ -699,6 +704,7 @@ async function decidirSolo(mio = generacion) {
   try {
     if (que === "APROBAR") await aprobarSolo()
     else if (que === "SALTEAR") await saltearSolo()
+    else if (que === "ANULAR") await anularSolo()
   } catch (e) {
     // Nada puede dejar un caso abierto sin que se note. Si algo revienta acá el
     // bot se detiene en ese caso —no aprieta nada, porque no sabe en qué estado
@@ -1001,45 +1007,72 @@ function esSecuenciaRepetida(aviso) {
   return /repetid/i.test(aviso || "")
 }
 
-/** El botón que anula el caso, y el código del motivo "Secuencia Repetida". */
+/** El botón que anula el caso. */
 const ID_ANULAR = "anularFotoBtn"
-const MOTIVO_SECUENCIA_REPETIDA = "103"
 
 /**
- * La opción "Secuencia Repetida" del combo de motivos.
+ * Los motivos de anulación del portal que el bot sabe usar.
  *
- * Se busca primero por VALOR y no por texto: `103` es el código que viaja al
- * servidor, y el texto es idioma. Pero se confirma que ese 103 diga lo que
- * creemos —si el portal renumera los motivos, anular con el código equivocado
- * archiva el caso con una razón falsa, y eso queda escrito en el expediente—.
- * Recién si no hay un 103 se cae al texto.
+ * `codigo` es lo que viaja al servidor; `raiz` es la parte estable del texto que
+ * el operador lee. Se busca por código y SE CONFIRMA POR TEXTO: si el portal
+ * renumera los motivos, anular con el código equivocado archiva el caso con una
+ * razón falsa y eso queda escrito en el expediente. Recién si el código no dice lo
+ * que esperamos se cae al texto.
+ *
+ * Las raíces son cortas a propósito. El portal dice "infracción repetida" en el
+ * aviso y "Secuencia Repetida" en la lista, y la redacción del medio no es algo
+ * sobre lo que valga la pena apostar.
+ *
+ * Combo real del portal, leído el 22/08: 100 Sin Movimiento, 101 Giro Permitido,
+ * 102 Semáforo en verde, 103 Secuencia Repetida, 233 Sin dominio u obstruido,
+ * 234 Invasión de Senda Peatonal, 235 Dominio Extranjero, 236 Vehículos
+ * Oficiales, 237 Motos, 238 Fuera de horario, 239 Condición climática, 240 Fuera
+ * de foco, 241 Poda pendiente, 242 Vehículos adelantados.
  */
-function motivoDeRepetida(select) {
+const MOTIVOS_DE_ANULACION = {
+  REPETIDA: { codigo: "103", raiz: /repetid/i },
+  SIN_DOMINIO: { codigo: "233", raiz: /sin\s*dominio|obstru/i },
+}
+
+/** El código de "Secuencia Repetida". Se conserva: tiene asserts propios. */
+const MOTIVO_SECUENCIA_REPETIDA = MOTIVOS_DE_ANULACION.REPETIDA.codigo
+
+/**
+ * La opción del combo que corresponde a `clave`, o `null`.
+ *
+ * Por VALOR primero y confirmando por TEXTO, por lo que dice
+ * `MOTIVOS_DE_ANULACION`.
+ */
+function opcionDeMotivo(select, clave) {
+  const motivo = MOTIVOS_DE_ANULACION[clave]
+  if (!motivo) return null
   const opciones = Array.from(select.options || [])
-  const porCodigo = opciones.find((o) => o.value === MOTIVO_SECUENCIA_REPETIDA)
-  if (porCodigo && esSecuenciaRepetida(porCodigo.textContent)) return porCodigo
-  return opciones.find((o) => esSecuenciaRepetida(o.textContent)) || null
+  const porCodigo = opciones.find((o) => o.value === motivo.codigo)
+  if (porCodigo && motivo.raiz.test(porCodigo.textContent)) return porCodigo
+  return opciones.find((o) => motivo.raiz.test(o.textContent)) || null
+}
+
+/** La opción "Secuencia Repetida" del combo de motivos. */
+function motivoDeRepetida(select) {
+  return opcionDeMotivo(select, "REPETIDA")
 }
 
 /**
- * Anula el caso con motivo "Secuencia Repetida". Devuelve si llegó a anularlo.
- *
- * Es lo que corresponde cuando el portal contesta que la infracción ya está
- * cargada: `Siguiente` devolvería el caso a la cola y volvería a salir mañana,
- * para volver a chocar contra el mismo duplicado. Anular lo cierra.
+ * Anula el caso con el motivo `clave` de `MOTIVOS_DE_ANULACION`. Devuelve si
+ * llegó a anularlo.
  *
  * ANULAR ES LA ÚNICA ACCIÓN DEL BOT QUE NO SE PUEDE DESHACER SOLA, así que se
- * hace únicamente cuando el portal ya dijo por qué, y con el motivo que él mismo
- * nombró. Si algo del recorrido no aparece —el botón, el diálogo, el motivo— no
- * se improvisa: se devuelve `false` y el que llama cae en `Siguiente`, que no
- * cierra nada.
+ * hace únicamente con un motivo que el bot reconoce y encontró en el combo. Si
+ * algo del recorrido no aparece —el botón, el diálogo, la opción— no se
+ * improvisa: se devuelve `false` y el que llama cae en `Siguiente`, que no cierra
+ * nada.
  *
  * El diálogo es jQuery UI, no bootbox: se cuelga del `.ui-dialog` que contiene a
  * `#tipoDatoAnulacionDialog`, porque el botón Aceptar vive en el `buttonpane`,
  * que es HERMANO del contenido y no descendiente. Anclarlo por `.btn-info` sería
  * anclarlo al color.
  */
-async function anularPorRepetida(intentos = 30) {
+async function anularPorMotivo(clave, intentos = 30) {
   const boton = document.querySelector(`#${ID_ANULAR}`)
   if (!boton) return false
   apretarSolo(boton, false)
@@ -1048,7 +1081,7 @@ async function anularPorRepetida(intentos = 30) {
     const abierto = dialogoDeAnulacion()
     if (abierto) {
       const select = abierto.caja.querySelector("#tipoDatoAnulacionSelect")
-      const motivo = select && motivoDeRepetida(select)
+      const motivo = select && opcionDeMotivo(select, clave)
       if (motivo) {
         select.value = motivo.value
         // El portal es jQuery, que escucha el evento y no la asignación. jQuery
@@ -1078,6 +1111,16 @@ async function anularPorRepetida(intentos = 30) {
   // pantalla bloqueada frena al bot para siempre.
   cerrarAnulacion()
   return false
+}
+
+/**
+ * Anula por secuencia repetida. Lo aprieta el flujo del aviso del portal, cuando
+ * el portal contesta que la infracción ya está cargada: `Siguiente` devolvería el
+ * caso a la cola y volvería a salir mañana, para volver a chocar contra el mismo
+ * duplicado. Anular lo cierra.
+ */
+async function anularPorRepetida(intentos = 30) {
+  return anularPorMotivo("REPETIDA", intentos)
 }
 
 /** El botón Aceptar del diálogo de anulación, por su lugar y no por su color. */
@@ -1129,6 +1172,48 @@ const demorar = (ms) => new Promise((listo) => setTimeout(listo, ms))
  */
 async function saltearSolo() {
   return apretarSiguiente(true)
+}
+
+/**
+ * Anota un desenlace que el bot produjo sin apretar un botón de `DESENLACES`.
+ *
+ * El registro normal cuelga del interceptor de clics: aprieta `#aprobarBtn`, el
+ * interceptor lo traduce por `DESENLACES` y `nombreDelDesenlace` le pone el
+ * sufijo `_BOT`. La anulación no puede usar ese camino: el clic en `#anularFotoBtn`
+ * ocurre ANTES de saber si el motivo estaba en el combo, así que anotar ahí
+ * registraría `RECHAZADO_BOT` en un caso que después terminó en `Siguiente`.
+ * Se anota acá, cuando ya salió.
+ */
+function anotarComoBot(desenlace) {
+  decidiendoSolo = true
+  try {
+    registrarDesenlace(desenlace)
+  } finally {
+    decidiendoSolo = false
+  }
+}
+
+/**
+ * Anula el caso con el motivo que dio el motor, y saltea si no pudo.
+ *
+ * `anularPorMotivo` devuelve `false` cuando falta el botón, el diálogo o la
+ * opción. Ahí NO se improvisa: se cae en `Siguiente`, que devuelve el caso a la
+ * cola. Que la anulación no salga es recuperable; anular con el motivo equivocado
+ * no.
+ *
+ * `RECHAZADO` y no un nombre nuevo: es lo que `DESENLACES` ya anota cuando una
+ * persona aprieta ese mismo botón. `anotarComoBot` le pone el `_BOT`.
+ */
+async function anularSolo() {
+  const clave = (estado && estado.veredicto && estado.veredicto.motivo_anulacion) || null
+  const anulo = clave ? await anularPorMotivo(clave) : false
+  if (anulo) {
+    anotarComoBot("RECHAZADO")
+    return
+  }
+  sumarAlResultado("No pude anularla por sin dominio. Le doy Siguiente.")
+  pintar()
+  await saltearSolo()
 }
 
 /**
@@ -1248,6 +1333,9 @@ if (typeof module !== "undefined" && module.exports) {
     dialogoDeAnulacion,
     cerrarAnulacion,
     MOTIVO_SECUENCIA_REPETIDA,
+    MOTIVOS_DE_ANULACION,
+    opcionDeMotivo,
+    anularPorMotivo,
     SELECTOR_CUERPO_AVISO,
     nombreDelDesenlace,
     aceptarAviso,

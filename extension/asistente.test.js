@@ -33,6 +33,9 @@ const {
   dialogoDeAnulacion,
   cerrarAnulacion,
   MOTIVO_SECUENCIA_REPETIDA,
+  MOTIVOS_DE_ANULACION,
+  opcionDeMotivo,
+  anularPorMotivo,
   ID_SIGUIENTE,
   ID_APROBAR,
   ID_APROBAR_Y_GENERAR_OTRA,
@@ -801,4 +804,69 @@ test("anularPorRepetida: sin boton Aceptar no se cuelga", async () => {
 test("cerrarAnulacion: sin dialogo abierto no hace nada y no rompe", () => {
   const { doc } = portalDeAnulacion()
   assert.strictEqual(conDoc(doc, () => cerrarAnulacion()), false)
+})
+
+
+// --- anular con motivo -------------------------------------------------------
+
+test("desenlaceDelBot: ANULAR se ejecuta solo", () => {
+  assert.strictEqual(desenlaceDelBot(conVeredicto("ANULAR")), "ANULAR")
+})
+
+test("desenlaceDelBot: un caso ciego no se anula ni aunque el motor lo pida", () => {
+  // El modo sombra mide sin tocar nada. Anular ahi cerraria un expediente en el
+  // unico camino que existe para saber si el motor merece que se le crea.
+  const e = { ...conVeredicto("ANULAR"), ciego: true }
+  assert.strictEqual(desenlaceDelBot(e), null)
+})
+
+test("MOTIVOS_DE_ANULACION: sin dominio es el 233 del portal", () => {
+  assert.strictEqual(MOTIVOS_DE_ANULACION.SIN_DOMINIO.codigo, "233")
+  assert.ok(MOTIVOS_DE_ANULACION.SIN_DOMINIO.raiz.test("Sin dominio u obstruido"))
+  assert.ok(!MOTIVOS_DE_ANULACION.SIN_DOMINIO.raiz.test("Sin Movimiento"),
+    "no puede confundirse con el primero de la lista, que es el que queda al resetear")
+})
+
+test("opcionDeMotivo: elige el 233 del combo real del portal", () => {
+  assert.strictEqual(opcionDeMotivo(comboDeMotivos(), "SIN_DOMINIO").value, "233")
+})
+
+test("opcionDeMotivo: si el 233 dice otra cosa, cae al texto", () => {
+  // El portal renumero los motivos. Anular con el codigo equivocado archiva el
+  // caso con una razon falsa, y eso queda escrito en el expediente.
+  const combo = comboDeMotivos([
+    ["233", "Giro Permitido"],
+    ["999", "Sin dominio u obstruido"],
+  ])
+  assert.strictEqual(opcionDeMotivo(combo, "SIN_DOMINIO").value, "999",
+    "manda lo que el operador lee, no el numero que esperabamos")
+})
+
+test("opcionDeMotivo: una clave que no conocemos no elige nada", () => {
+  assert.strictEqual(opcionDeMotivo(comboDeMotivos(), "INVENTADA"), null)
+})
+
+test("anularPorMotivo: anula por sin dominio con el combo real", async () => {
+  const { doc, apretados, select } = portalDeAnulacion()
+  assert.strictEqual(
+    await conDocAsync(doc, () => anularPorMotivo("SIN_DOMINIO")), true)
+  assert.deepStrictEqual(apretados, ["anular", "aceptar"])
+  assert.strictEqual(select.value, "233", "se anulo con el motivo equivocado")
+})
+
+test("anularPorMotivo: sin la opcion en el combo NO anula, y cierra el dialogo", async () => {
+  // Mismo contrato que `anularPorRepetida`: devuelve false y el que llama cae en
+  // Siguiente, que no cierra nada. Y el modal es modal: dejarlo abierto tapa la
+  // pagina entera y el bot no puede ni dar Siguiente.
+  const { doc, apretados } = portalDeAnulacion({ pares: [["100", "Sin Movimiento"]] })
+  assert.strictEqual(
+    await conDocAsync(doc, () => anularPorMotivo("SIN_DOMINIO", 6)), false)
+  assert.ok(!apretados.includes("aceptar"), "no puede anular con otro motivo")
+  assert.ok(apretados.includes("cerrar"), "dejo el modal tapando la pagina")
+})
+
+test("anularPorRepetida sigue anulando por el 103", async () => {
+  const { doc, select } = portalDeAnulacion()
+  assert.strictEqual(await conDocAsync(doc, () => anularPorRepetida()), true)
+  assert.strictEqual(select.value, MOTIVO_SECUENCIA_REPETIDA)
 })
