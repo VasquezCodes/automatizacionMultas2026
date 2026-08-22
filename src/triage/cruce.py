@@ -12,6 +12,23 @@ La regla, en tres puntos:
    La salida es una polilínea y no un solo tramo porque de una bocacalle se sale
    por más de un lado: el que cruza en rojo y dobla no atraviesa el borde lejano.
 
+4. Y tiene que cruzar EN EL SENTIDO DE CIRCULACIÓN. El que viene de mano
+   contraria no comete la infracción, y pasaba los dos filtros anteriores por dos
+   motivos que se suman: `_cruzo` compara contra el lado donde arrancó la traza,
+   así que un cambio de lado cuenta igual venga del derecho o de frente; y la
+   referencia de la SALIDA sale también de la primera detección, así que el que
+   viene de frente ya nació del otro lado y en el mismo frame en que entra ya
+   figura como que salió. La firma es `c_inicio == c_fin`.
+
+   El sentido NO se calibra: la polilínea de salida está aguas abajo por
+   definición, así que de qué lado cae dice para dónde se circula. En las 95
+   cámaras ya marcadas la salida queda entera de un solo lado, o sea que el signo
+   nunca es ambiguo y no hace falta un clic más.
+
+   Visto el 22/08 en `iguazu/3/408/B`: la ráfaga salió con tres actas y dos eran
+   de mano contraria —una camioneta de policía y un Gol, las dos leídas de la
+   chapa DELANTERA—.
+
 Las líneas son TRAMOS, no rectas infinitas: el cruce solo cuenta si ocurre entre
 los dos puntos que se marcaron. Sin eso, un vehículo que anda a cien metros
 avenida arriba cruza la prolongación de la línea y queda marcado como infractor.
@@ -99,6 +116,71 @@ def _cruce_acotado(
     return None, None
 
 
+def _lado_de_la_salida(
+    entrada: LineaDetencion, salidas: list[LineaDetencion]
+) -> float:
+    """De qué lado de la entrada queda la salida. Ese es el sentido de circulación.
+
+    No hace falta calibrar nada nuevo: la polilínea de salida está aguas abajo por
+    definición, así que el lado donde cae ES la dirección en la que se circula.
+    Comprobado sobre las 95 cámaras ya calibradas: en todas la salida queda
+    entera de un solo lado de la línea de entrada, o sea que el signo nunca es
+    ambiguo.
+
+    Devuelve 0.0 cuando no hay salida marcada, y ahí no se puede decidir el
+    sentido: el filtro se desactiva en vez de rechazar a todos.
+    """
+    if not salidas:
+        return 0.0
+    # Los DOS extremos de cada tramo, no el encadenado. Da lo mismo en una
+    # polilinea conectada -duplica los puntos interiores y el signo no cambia- y
+    # es lo correcto cuando los tramos vienen sueltos.
+    puntos = [(l.x1, l.y1) for l in salidas] + [(l.x2, l.y2) for l in salidas]
+    return sum(entrada.lado(p) for p in puntos)
+
+
+def _va_hacia_la_salida(
+    entrada: LineaDetencion, lado_salida: float, traza: Traza
+) -> bool:
+    """True si el vehículo viene del lado de acá y cruza hacia el de allá.
+
+    Es lo que separa una infracción de un vehículo de MANO CONTRARIA. Sin esto,
+    `_cruzo` solo mira que el vehículo cambie de lado, y el que viene de frente
+    también cambia de lado.
+    """
+    if not lado_salida or not traza.detecciones:
+        return True     # sin salida marcada no hay sentido que comprobar
+    # `<= 0` y no `< 0`: el que aparece con las ruedas EXACTAMENTE sobre la línea
+    # da lado 0 y no viene de mano contraria, viene sobre la línea. Rechazarlo
+    # tiraba una infracción real —`_cruce_acotado` ya lo trata como cruce en su
+    # primer frame—. Al de mano contraria no lo salva, porque ése arranca del lado
+    # de la salida con signo estricto.
+    return entrada.lado(traza.detecciones[0].centro_inferior()) * lado_salida <= 0
+
+
+def contar_mano_contraria(
+    trazas: list[Traza], entrada: LineaDetencion, salidas: list[LineaDetencion]
+) -> int:
+    """Cuantos vehiculos se descartaron por circular en sentido contrario.
+
+    Se archiva por rafaga porque es la ALARMA de cámara mal calibrada. El filtro
+    de mano contraria deduce el sentido de la polilinea de salida; si esa
+    polilinea quedara marcada del lado equivocado, rechazaria a todos los que
+    circulan bien y las infracciones caerian al balde de descarte sin que nadie se
+    entere. Una camara donde este numero es alto en toda rafaga esta mal marcada,
+    no llena de infractores al reves.
+
+    Cuesta un producto cruz por traza: se calcula sobre la primera deteccion de
+    cada una y no toca las imagenes.
+    """
+    lado_salida = _lado_de_la_salida(entrada, salidas)
+    if not lado_salida:
+        return 0    # sin salida marcada no hay sentido que deducir
+    return sum(
+        1 for t in trazas if not _va_hacia_la_salida(entrada, lado_salida, t)
+    )
+
+
 def _primer_frame_saliendo(
     traza: Traza, salidas: list[LineaDetencion], entra: int
 ) -> int | None:
@@ -175,8 +257,11 @@ def analizar_cruces(
     dato no se pueden distinguir, así que se mantiene el comportamiento viejo.
     """
     ancho, alto = tamano
+    lado_salida = _lado_de_la_salida(entrada, salidas)
     infractores = []
     for traza in trazas:
+        if not _va_hacia_la_salida(entrada, lado_salida, traza):
+            continue    # viene de mano contraria: no corresponde multa
         entra, previo = _cruce_acotado(traza, entrada)
         if entra is None:
             continue    # no llegó a entrar a la senda

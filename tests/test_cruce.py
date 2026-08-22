@@ -6,7 +6,7 @@
 """
 
 from triage.camaras import LineaDetencion
-from triage.cruce import analizar_cruces
+from triage.cruce import analizar_cruces, contar_mano_contraria
 from triage.vehiculos import Deteccion, Traza
 
 # El vehículo se aleja de la cámara, así que avanza hacia arriba: y decrece.
@@ -250,6 +250,11 @@ def test_un_tramo_de_salida_rozado_antes_de_entrar_sigue_contando_al_salir():
     """
     # Tramo corto y bajo: el centro inferior del vehiculo cae dentro de sus
     # extremos en x, asi que lo cruza cada vez que su base pasa y=900.
+    # La polilinea lleva TAMBIEN el borde lejano, como en toda camara real: se
+    # comprobo sobre las 95 calibradas que la salida cae entera del lado de alla
+    # de la entrada. Sin ese tramo la geometria diria que se sale aguas ARRIBA de
+    # la senda, que es justo lo que el filtro de mano contraria toma por
+    # circulacion invertida.
     cordon = LineaDetencion(x1=900, y1=900, x2=1400, y2=900)
     t = traza_avanzando([
         (0, 700.0, 880.0),      # arranca ARRIBA del tramo del cordon
@@ -259,7 +264,7 @@ def test_un_tramo_de_salida_rozado_antes_de_entrar_sigue_contando_al_salir():
         (4, 600.0, 770.0),
         (5, 760.0, 930.0),      # vuelve a cruzar el cordon, ya despejando
     ])
-    infractores = analizar_cruces([t], ENTRADA, [cordon], TAMANO, ultimo_frame=9)
+    infractores = analizar_cruces([t], ENTRADA, [SALIDA, cordon], TAMANO, ultimo_frame=9)
     assert len(infractores) == 1
     assert infractores[0].salida_confirmada is True, (
         "cruzo el tramo de salida en el frame 5, despues de entrar en el 3"
@@ -376,3 +381,58 @@ def test_el_umbral_de_movimiento_es_chico_a_proposito():
     """
     from triage.cruce import PIXELES_PARA_ESTAR_EN_MARCHA
     assert 3 <= PIXELES_PARA_ESTAR_EN_MARCHA <= 10
+
+
+def test_el_que_viene_de_mano_contraria_no_es_candidato():
+    """Un vehículo que circula de frente cruza la senda al revés y no se multa.
+
+    Pasaba los dos filtros por dos motivos que se suman. `_cruzo` compara contra
+    el lado donde arrancó la traza, así que un cambio de lado cuenta igual venga
+    del derecho o de frente. Y la referencia de la SALIDA sale de la primera
+    detección de la traza: el que viene de frente ya nació del otro lado de la
+    salida, así que en el mismo frame en que entra ya figura como que salió.
+
+    Medido en la ráfaga `iguazu/3/408/B` del 22/08: tres actas, y dos eran de
+    mano contraria —una camioneta de policía y un Gol, las dos leídas de la chapa
+    DELANTERA—. La firma es `c_inicio == c_fin`.
+    """
+    t = traza_avanzando([
+        (0, 400.0, 500.0),      # arranca pasada la SALIDA (650): viene de frente
+        (1, 500.0, 620.0),
+        (2, 620.0, 780.0),
+        (3, 750.0, 900.0),      # ruedas pasan la ENTRADA (800), pero hacia abajo
+        (4, 900.0, 1100.0),
+    ])
+    assert analizar_cruces([t], ENTRADA, [SALIDA], TAMANO) == []
+
+
+def test_se_cuenta_cuantos_se_descartaron_por_mano_contraria():
+    """El contador es la alarma de cámara mal calibrada.
+
+    Si la polilínea de salida quedara marcada del lado equivocado, el filtro
+    rechazaría a TODOS los que circulan bien y las infracciones desaparecerían en
+    el balde de descarte sin que nadie se entere —el error más caro de este
+    sistema—. Con el número anotado por ráfaga, una cámara así se delata sola.
+    """
+    bien = traza_avanzando([
+        (0, 900.0, 1000.0), (1, 700.0, 780.0), (2, 500.0, 600.0),
+    ], track_id=7)
+    contra = traza_avanzando([
+        (0, 400.0, 500.0), (1, 620.0, 780.0), (2, 900.0, 1100.0),
+    ], track_id=9)
+
+    assert contar_mano_contraria([bien, contra], ENTRADA, [SALIDA]) == 1
+    assert contar_mano_contraria([bien], ENTRADA, [SALIDA]) == 0
+
+
+def test_sin_salida_marcada_no_se_cuenta_a_nadie_de_mano_contraria():
+    """Sin polilínea no hay sentido que deducir, así que el filtro no opina.
+
+    `_analizar` cae en `salidas=[config.linea]` cuando la cámara no tiene salida
+    calibrada. Ahí la salida coincide con la entrada, el lado da 0, y contar
+    a alguien de mano contraria sería inventar.
+    """
+    contra = traza_avanzando([
+        (0, 400.0, 500.0), (1, 620.0, 780.0), (2, 900.0, 1100.0),
+    ])
+    assert contar_mano_contraria([contra], ENTRADA, [ENTRADA]) == 0

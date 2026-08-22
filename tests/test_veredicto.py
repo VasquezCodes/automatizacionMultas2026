@@ -726,3 +726,19 @@ def test_el_analisis_le_pasa_la_ruta_de_verdad(monkeypatch, tmp_path):
     assert recibido["ruta"] == Path(tmp_path / "fases_camaras.json"), (
         "el analisis real no esta persistiendo las fases"
     )
+
+
+def test_el_veredicto_lleva_cuantos_venian_de_mano_contraria(tmp_path):
+    """El contador viaja en el veredicto, y arranca en cero.
+
+    Es la alarma de cámara mal calibrada: si la polilínea de salida quedara
+    marcada del lado equivocado, el filtro de sentido rechazaría a TODOS los que
+    circulan bien y las infracciones desaparecerían en el balde de descarte. Sin
+    el número anotado por ráfaga, eso no se ve desde ningún lado.
+    """
+    v = analizar_rafaga(
+        urls=[],
+        repo_camaras=RepositorioCamaras(tmp_path / "c.json"),
+        api_key="x",
+    )
+    assert v.mano_contraria == 0

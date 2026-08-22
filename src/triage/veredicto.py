@@ -11,7 +11,7 @@ import numpy as np
 from pydantic import BaseModel
 
 from triage.camaras import CamaraNoCalibrada, RepositorioCamaras, clave_camara
-from triage.cruce import analizar_cruces
+from triage.cruce import analizar_cruces, contar_mano_contraria
 from triage.descarga import FrameNoDisponible, SASVencido, descargar_rafaga
 from triage.dominio import Decision, EstadoSemaforo, Frame, Visibilidad
 from triage.emergencia import (
@@ -142,6 +142,19 @@ class Veredicto(BaseModel):
     # multas que se dejan de emitir y el caso no vuelve a aparecer: sin contarlas
     # aparte, la pérdida es invisible.
     sin_acta: int = 0
+    # Cuantos vehiculos se descartaron por venir en sentido contrario.
+    #
+    # Es la ALARMA de camara mal calibrada. El sentido de circulacion se deduce
+    # de que lado de la linea de entrada cae la polilinea de salida; si esa
+    # polilinea quedara marcada del lado equivocado, el filtro rechazaria a todos
+    # los que circulan bien y las infracciones caerian al balde de descarte sin
+    # que nadie se entere -el error mas caro de este sistema-. Una camara donde
+    # este numero es alto en TODA rafaga esta mal marcada.
+    #
+    # Descubierto el 22/08 en `iguazu/3/408/B`: la rafaga salio con tres actas y
+    # dos eran de mano contraria -una camioneta de policia y un Gol, las dos
+    # leidas de la chapa DELANTERA-.
+    mano_contraria: int = 0
 
 
 def _log_seguimiento(imagenes, cajas, infractores) -> None:
@@ -741,6 +754,10 @@ def _analizar(
         tamano=(ancho, alto),
         ultimo_frame=max(imagenes),
     )
+    # Un producto cruz por traza, sobre su primera deteccion. No toca imagenes.
+    contramano = contar_mano_contraria(
+        trazas, config.linea, config.tramos_salida or [config.linea]
+    )
     _log_seguimiento(imagenes, cajas, infractores)
     # Contar los que CRUZARON no es contar los que INFRINGIERON. La rafaga
     # arranca antes del rojo, asi que es normal que uno cruce legal en amarillo y
@@ -770,7 +787,9 @@ def _analizar(
     # uno solo pero quedó algún vehículo sin poder juzgar: en los dos casos el
     # cierre en el portal es distinto.
     if len(culpables) > 1 or (culpables and sin_juzgar):
-        return _varias_actas(culpables, comunes, sin_juzgar=len(sin_juzgar))
+        return _varias_actas(
+            culpables, comunes, sin_juzgar=len(sin_juzgar)
+        ).model_copy(update={"mano_contraria": contramano})
 
     # Sin ningun candidato en rojo el caso igual necesita un cruce del que hablar:
     # se toma el primero para que la evidencia concluya NO_INFRACCION con el frame
@@ -778,7 +797,9 @@ def _analizar(
     # `sin_juzgar` antes que `infractores`: si hay uno del que no se pudo leer el
     # TIR, el veredicto tiene que hablar de ÉSE y no de otro que cruzó en amarillo.
     elegido = (culpables or sin_juzgar or infractores or [None])[0]
-    return _acta_de(elegido, **comunes)
+    return _acta_de(elegido, **comunes).model_copy(
+        update={"mano_contraria": contramano}
+    )
 
 
 
