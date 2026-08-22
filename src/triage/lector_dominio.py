@@ -25,13 +25,45 @@ confiable, para que el panel lo muestre con la advertencia y el operador decida
 mirando la foto. Ahorra tipear sin afirmar nada.
 """
 
-from dataclasses import asdict, dataclass
+from collections import Counter
+from dataclasses import asdict, dataclass, replace
+from enum import StrEnum
 
 import cv2
 
 from triage.chapa import Detector, recortes, ubicar
 from triage.patente import Deteccion, ResultadoPatente, leer_patente
 from triage.patente_local import SCORE_OBJETIVO, resolver, tiene_ambiguos
+
+
+class Causa(StrEnum):
+    """Por que no se cargo la patente. Tipada, porque de esto cuelga una accion
+    irreversible.
+
+    `Dominio.motivo` es la prosa que lee el operador y sigue existiendo. Lo que no
+    se puede es RAMIFICAR sobre prosa: anular un caso segun si una frase contiene
+    tal palabra es fragil por construccion, y lo que esta del otro lado es cerrar
+    un expediente sin vuelta.
+    """
+
+    OK = "OK"                        # se leyo y se puede cargar
+    SIN_DETECTOR = "SIN_DETECTOR"    # faltan las variables ROBOFLOW_*
+    SIN_TOKEN = "SIN_TOKEN"          # falta PLATE_RECOGNIZER_TOKEN
+    SIN_RECORTE = "SIN_RECORTE"      # la ventana quedo vacia o no se pudo codificar
+    SIN_CUOTA = "SIN_CUOTA"          # 429, 500 o error de red en alguna lectura
+    SIN_CHAPA = "SIN_CHAPA"          # el detector no la ubico en ningun frame
+    SIN_LECTURA = "SIN_LECTURA"      # chapa ubicada, ninguna lectura con formato
+    LECTURA_FLOJA = "LECTURA_FLOJA"  # formato valido, confianza insuficiente
+    DISCREPANCIA = "DISCREPANCIA"    # dos textos empatados en apoyo
+
+
+# LAS UNICAS DOS CAUSAS QUE HABILITAN ANULAR LA RAFAGA.
+#
+# Se escribe como conjunto explicito y no como "todo lo que no sea OK" a proposito:
+# con la forma negativa, una causa agregada manana empezaria a cerrar expedientes
+# sin que nadie lo haya decidido. Las dos que estan son las unicas donde la API
+# efectivamente MIRO la imagen y lo que hay para decir es que la chapa no se lee.
+CAUSAS_QUE_ANULAN = frozenset({Causa.SIN_CHAPA, Causa.SIN_LECTURA})
 
 # Cuantos frames se leen antes de rendirse. La chapa ya esta ubicada, asi que cada
 # intento mas es una llamada barata sobre un recorte chico; lo que compra es que
@@ -124,15 +156,24 @@ class Dominio:
     # pase con la decision: los casos que MAS importa poder revisar son justamente
     # los que no llegaron a cargarse.
     lecturas: tuple[LecturaDeChapa, ...] = ()
+    # Por que no se cargo, para que se pueda decidir sobre eso. Ver `Causa`.
+    causa: Causa = Causa.OK
 
 
 def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
     """Que patente sale de varias lecturas de la misma chapa, en frames distintos.
 
-    Se elige la de mayor confianza entre las que tienen formato argentino, y la
-    segunda opinion sale de OTRO frame leido por la misma API. Son dos lecturas
-    independientes del mismo objeto —imagenes distintas—, que es lo que hace que
-    coincidir signifique algo.
+    VOTA POR APOYO, no por score de una sola lectura. Cada frame es una imagen
+    distinta del mismo objeto, asi que cuantos frames leyeron lo mismo es
+    evidencia de otra clase que cuanta confianza declaro el lector en uno.
+
+    Antes decidia el score y la discrepancia era binaria: dos textos distintos
+    mandaban el caso a revision sin mirar el respaldo de cada uno. Con el plan
+    nuevo se leen todos los recortes, asi que cinco frames que dicen `ADD123`
+    contra uno que dice `AOD123` dejan de ser un empate.
+
+    El score no desaparece: desempata entre textos con el mismo apoyo, y sigue
+    siendo la condicion de confianza que aplica `patente_local.resolver`.
 
     Una lectura sin formato valido no cuenta como desacuerdo: es ausencia de
     evidencia, no evidencia en contra. Tratarla como contradiccion tiraba lecturas
@@ -140,46 +181,77 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
     """
     validas = [(f, l) for f, l in intentadas if l.formato_valido and l.texto]
     if not validas:
+        # SIN_CUOTA GANA. Basta una lectura que no llego a salir para que no conste
+        # que la chapa no se lee: pudo ser justo el frame donde se veia, y de esta
+        # causa cuelga cerrar el expediente o devolverlo a la cola.
+        if any(l.sin_cuota for _f, l in intentadas):
+            return Dominio(
+                texto=None,
+                motivo=(
+                    "no se pudo leer la chapa: alguna de las llamadas a "
+                    "PlateRecognizer no llego a salir (limite de tasa o red)"
+                ),
+                causa=Causa.SIN_CUOTA,
+            )
         return Dominio(
             texto=None,
             motivo="no se leyo ninguna patente con formato argentino en la chapa",
+            causa=Causa.SIN_LECTURA,
         )
 
-    frame, lectura = max(validas, key=lambda par: par[1].score)
-    otras = [l.texto for f, l in validas if f != frame]
-    segunda = otras[0] if otras and tiene_ambiguos(lectura.texto) else None
-    final = resolver(
-        principal=lectura.texto, segunda=segunda, score=lectura.score
-    )
+    apoyos = Counter(l.texto for _f, l in validas)
+    # El mejor frame de cada texto: el de mayor score. Es el que va al acta, porque
+    # de ahi se recorta la chapa.
+    mejor_de = {}
+    for f, l in validas:
+        if l.texto not in mejor_de or l.score > mejor_de[l.texto][1]:
+            mejor_de[l.texto] = (f, l.score)
+
+    orden = sorted(apoyos, key=lambda t: (apoyos[t], mejor_de[t][1]), reverse=True)
+    ganador = orden[0]
+    frame, score = mejor_de[ganador]
+
+    # La segunda opinion sobre una letra ambigua sale del APOYO MEDIDO y no de
+    # "otra lectura cualquiera": si dos frames leyeron lo mismo, eso ES la
+    # confirmacion independiente que pide `resolver`.
+    segunda = None
+    if tiene_ambiguos(ganador):
+        if apoyos[ganador] >= 2:
+            segunda = ganador
+        elif len(orden) > 1:
+            segunda = orden[1]
+
+    final = resolver(principal=ganador, segunda=segunda, score=score)
 
     if final.texto:
         return Dominio(
-            texto=final.texto,
-            score=lectura.score,
-            confiable=True,
-            frame=frame,
+            texto=final.texto, score=score, confiable=True, frame=frame,
+            causa=Causa.OK,
         )
-    if segunda and segunda != lectura.texto:
-        # Las dos lecturas son del mismo objeto y una esta mal. Elegir la de mayor
-        # score seria inventar un criterio, asi que van las dos a la vista.
+    if segunda and segunda != ganador:
+        # Los dos textos tienen el mismo apoyo y una de las lecturas esta mal.
+        # Elegir la de mayor score seria inventar un criterio, asi que van las dos
+        # a la vista.
         return Dominio(
             texto=None,
-            score=lectura.score,
+            score=score,
             motivo=(
-                f"un frame leyo {lectura.texto} y otro {segunda}: discrepan en una "
+                f"un frame leyo {ganador} y otro {segunda}: discrepan en una "
                 f"letra que el formato no desempata"
             ),
             frame=frame,
+            causa=Causa.DISCREPANCIA,
         )
     return Dominio(
-        texto=lectura.texto,
-        score=lectura.score,
+        texto=ganador,
+        score=score,
         motivo=(
-            f"la mejor lectura de la chapa fue {lectura.texto} con "
-            f"{lectura.score:.2f} de confianza, por debajo de lo que se exige "
+            f"la mejor lectura de la chapa fue {ganador} con "
+            f"{score:.2f} de confianza, por debajo de lo que se exige "
             f"para cargarla sola ({SCORE_OBJETIVO:.2f})"
         ),
         frame=frame,
+        causa=Causa.LECTURA_FLOJA,
     )
 
 
@@ -238,7 +310,6 @@ def leer_dominio(
             motivo="no se pudo codificar el recorte de la chapa",
             ventana=ubicacion.ventana,
         )
-    from dataclasses import replace
 
     return replace(
         decidir(intentadas),

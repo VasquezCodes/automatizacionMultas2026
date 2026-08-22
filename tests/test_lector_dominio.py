@@ -15,7 +15,7 @@ de la MISMA chapa, en frames distintos, cual se carga.
 
 import pytest
 
-from triage.lector_dominio import decidir
+from triage.lector_dominio import CAUSAS_QUE_ANULAN, Causa, decidir
 from triage.patente import ResultadoPatente
 
 
@@ -285,3 +285,89 @@ def test_una_respuesta_hostil_no_tumba_el_analisis(monkeypatch):
             imagenes={}, traza=None, api_key="x", detector=object(), client=cliente
         )
         assert dominio.confiable is False, f"con {cuerpo!r}"
+
+
+# --- votacion por apoyo entre frames -----------------------------------------
+#
+# Antes decidia el score de UNA lectura y la discrepancia era binaria: dos textos
+# distintos mandaban el caso a revision sin mirar cuantos frames respaldaban a
+# cada uno. Con el plan nuevo se leen todos los recortes, asi que hay con que
+# votar: cinco frames que dicen lo mismo y uno que dice otra cosa no es un
+# empate.
+
+
+def test_gana_el_texto_con_mas_apoyo_aunque_otro_tenga_mejor_score():
+    """LO QUE COMPRA LA CUOTA NUEVA.
+
+    Cinco frames leyeron `ADD123` y uno `AOD123` con score mas alto. Antes esto
+    era "discrepan en una letra ambigua" y el caso salia a revision. El apoyo
+    desempata lo que el formato no puede.
+    """
+    intentadas = [(i, lectura("ADD123", 0.91)) for i in range(1, 6)]
+    intentadas.append((9, lectura("AOD123", 0.99)))
+    d = decidir(intentadas)
+    assert d.texto == "ADD123"
+    assert d.confiable is True
+
+
+def test_un_empate_de_apoyo_en_letra_ambigua_sigue_yendo_a_revision():
+    """Sin apoyo que desempate, elegir por score seria inventar un criterio."""
+    d = decidir([(3, lectura("ADD123", 0.96)), (5, lectura("AOD123", 0.95))])
+    assert d.confiable is False
+    assert d.texto is None
+    assert d.causa is Causa.DISCREPANCIA
+
+
+def test_el_frame_que_se_reporta_es_el_de_mejor_score_del_texto_ganador():
+    """El acta recorta la chapa de ese frame: tiene que ser el que mejor se leyo."""
+    d = decidir([
+        (2, lectura("AB123CX", 0.91)),
+        (8, lectura("AB123CX", 0.99)),
+        (4, lectura("AB123CX", 0.93)),
+    ])
+    assert d.frame == 8
+
+
+# --- la causa, tipada, que es sobre la que se decide anular -------------------
+
+
+def test_una_lectura_que_se_carga_deja_causa_OK():
+    assert decidir([(7, lectura("AB123CX", 0.97))]).causa is Causa.OK
+
+
+def test_ninguna_lectura_con_formato_valido_es_SIN_LECTURA():
+    d = decidir([(1, lectura("FLORENC", 0.8, valido=False))])
+    assert d.causa is Causa.SIN_LECTURA
+
+
+def test_un_score_flojo_es_LECTURA_FLOJA_y_no_anula():
+    d = decidir([(4, lectura("IE842NH", 0.62))])
+    assert d.causa is Causa.LECTURA_FLOJA
+    assert d.causa not in CAUSAS_QUE_ANULAN
+
+
+def test_si_alguna_lectura_se_quedo_sin_cuota_la_causa_es_SIN_CUOTA():
+    """LA GUARDA QUE IMPIDE CERRAR UN CASO QUE NO MIRAMOS.
+
+    Basta una lectura que no llego a salir para que no conste que la chapa no se
+    lee: puede haber sido justo el frame donde se veia.
+    """
+    d = decidir([
+        (1, ResultadoPatente(None, 0.0, False, (), True)),
+        (2, lectura("FLORENC", 0.8, valido=False)),
+    ])
+    assert d.causa is Causa.SIN_CUOTA
+    assert d.causa not in CAUSAS_QUE_ANULAN
+
+
+def test_solo_dos_causas_habilitan_anular():
+    """EL TEST QUE PROTEGE LA ACCION IRREVERSIBLE.
+
+    Anular no se puede deshacer. Si manana alguien agrega una causa y la mete sin
+    querer en el conjunto, esto lo frena: la lista de las que anulan se escribe
+    aca, a mano, y tiene que coincidir.
+    """
+    assert CAUSAS_QUE_ANULAN == frozenset({Causa.SIN_CHAPA, Causa.SIN_LECTURA})
+    nuestras = {Causa.SIN_DETECTOR, Causa.SIN_TOKEN, Causa.SIN_RECORTE,
+                Causa.SIN_CUOTA}
+    assert not (nuestras & CAUSAS_QUE_ANULAN), "una falla nuestra nunca cierra un caso"
