@@ -371,3 +371,158 @@ def test_solo_dos_causas_habilitan_anular():
     nuestras = {Causa.SIN_DETECTOR, Causa.SIN_TOKEN, Causa.SIN_RECORTE,
                 Causa.SIN_CUOTA}
     assert not (nuestras & CAUSAS_QUE_ANULAN), "una falla nuestra nunca cierra un caso"
+
+
+# --- se leen todos los recortes, no los primeros cinco -----------------------
+
+
+def _chapa():
+    import numpy as np
+
+    return np.full((30, 90, 3), 200, np.uint8)
+
+
+def _monta_cadena(monkeypatch, cuantos_frames):
+    import triage.lector_dominio as LD
+    from triage.chapa import Ubicacion
+
+    frames = list(range(cuantos_frames))
+    monkeypatch.setattr(LD, "ubicar",
+                        lambda *a, **k: Ubicacion(ventana="V", frames=frames))
+    monkeypatch.setattr(LD, "recortes",
+                        lambda *a, **k: [(f, _chapa()) for f in frames])
+    return LD
+
+
+def test_se_leen_todos_los_recortes_y_no_se_corta_al_primer_acierto(monkeypatch):
+    """CORTAR DEJABA LA CUOTA SIN USAR.
+
+    Con 50.000 lecturas al mes, parar en la primera lectura buena no ahorra nada
+    que importe y tira la votacion: la segunda opinion sobre una letra ambigua
+    sale de cuantos frames coinciden.
+    """
+    import httpx
+
+    LD = _monta_cadena(monkeypatch, 9)
+    llamadas = []
+    cuerpo = {"results": [{"plate": "ab123cx", "score": 0.99}]}
+
+    def responder(_p):
+        llamadas.append(1)
+        return httpx.Response(200, json=cuerpo)
+
+    d = LD.leer_dominio(
+        imagenes={}, traza=None, api_key="x", detector=object(),
+        client=httpx.Client(transport=httpx.MockTransport(responder)),
+    )
+    assert len(llamadas) == 9, "una llamada por recorte, sin cortar"
+    assert len(d.lecturas) == 9
+    assert d.texto == "AB123CX"
+
+
+def test_hay_un_techo_configurable_para_una_rafaga_patologica(monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("PLATE_RECOGNIZER_FRAMES", "4")
+    LD = _monta_cadena(monkeypatch, 30)
+    llamadas = []
+
+    def responder(_p):
+        llamadas.append(1)
+        return httpx.Response(200, json={"results": []})
+
+    LD.leer_dominio(
+        imagenes={}, traza=None, api_key="x", detector=object(),
+        client=httpx.Client(transport=httpx.MockTransport(responder)),
+    )
+    assert len(llamadas) == 4
+
+
+def test_las_lecturas_conservan_el_orden_de_los_frames(monkeypatch):
+    """Se leen en paralelo, pero el registro se archiva en orden de frame.
+
+    Sin esto, dos corridas del mismo caso archivan listas distintas y comparar
+    casos archivados deja de ser posible.
+    """
+    import httpx
+
+    LD = _monta_cadena(monkeypatch, 6)
+    LD_client = httpx.Client(
+        transport=httpx.MockTransport(lambda _p: httpx.Response(200, json={"results": []}))
+    )
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
+                        client=LD_client)
+    assert [l.frame for l in d.lecturas] == [0, 1, 2, 3, 4, 5]
+
+
+def test_se_pide_turno_una_vez_por_recorte(monkeypatch):
+    import threading
+
+    import httpx
+
+    LD = _monta_cadena(monkeypatch, 7)
+    candado = threading.Lock()
+    turnos = []
+
+    class LimitadorFalso:
+        def esperar(self):
+            with candado:
+                turnos.append(1)
+
+    LD.leer_dominio(
+        imagenes={}, traza=None, api_key="x", detector=object(),
+        client=httpx.Client(
+            transport=httpx.MockTransport(lambda _p: httpx.Response(200, json={"results": []}))
+        ),
+        limitador=LimitadorFalso(),
+    )
+    assert len(turnos) == 7
+
+
+# --- las causas de las ramas tempranas ---------------------------------------
+
+
+def leer_dominio_sin(api_key="x", detector=object()):
+    """`leer_dominio` cortando antes de tocar la red, para las ramas tempranas."""
+    from triage.lector_dominio import leer_dominio
+
+    return leer_dominio(imagenes={}, traza=None, api_key=api_key,
+                        detector=detector, client=None)
+
+
+def test_sin_detector_la_causa_no_anula():
+    from triage.chapa import Detector
+
+    d = leer_dominio_sin(detector=Detector("", "", ""))
+    assert d.causa is Causa.SIN_DETECTOR
+    assert d.causa not in CAUSAS_QUE_ANULAN
+
+
+def test_sin_token_la_causa_no_anula():
+    d = leer_dominio_sin(api_key="")
+    assert d.causa is Causa.SIN_TOKEN
+    assert d.causa not in CAUSAS_QUE_ANULAN
+
+
+def test_chapa_no_ubicada_es_SIN_CHAPA_y_si_anula(monkeypatch):
+    """La API ni llego a correr, pero el detector MIRO todos los frames y no vio
+    chapa. Eso es una afirmacion sobre la imagen, no sobre nuestra infraestructura."""
+    import triage.lector_dominio as LD
+
+    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: None)
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
+                        client=None)
+    assert d.causa is Causa.SIN_CHAPA
+    assert d.causa in CAUSAS_QUE_ANULAN
+
+
+def test_ventana_vacia_es_SIN_RECORTE_y_no_anula(monkeypatch):
+    import triage.lector_dominio as LD
+    from triage.chapa import Ubicacion
+
+    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[1]))
+    monkeypatch.setattr(LD, "recortes", lambda *a, **k: [])
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
+                        client=None)
+    assert d.causa is Causa.SIN_RECORTE
+    assert d.causa not in CAUSAS_QUE_ANULAN

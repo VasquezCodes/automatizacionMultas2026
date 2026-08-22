@@ -25,7 +25,9 @@ confiable, para que el panel lo muestre con la advertencia y el operador decida
 mirando la foto. Ahorra tipear sin afirmar nada.
 """
 
+import os
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
 
@@ -65,10 +67,27 @@ class Causa(StrEnum):
 # efectivamente MIRO la imagen y lo que hay para decir es que la chapa no se lee.
 CAUSAS_QUE_ANULAN = frozenset({Causa.SIN_CHAPA, Causa.SIN_LECTURA})
 
-# Cuantos frames se leen antes de rendirse. La chapa ya esta ubicada, asi que cada
-# intento mas es una llamada barata sobre un recorte chico; lo que compra es que
-# un frame movido, con un reflejo o con la chapa sucia no decida el caso solo.
-INTENTOS = 5
+# CUANTOS RECORTES SE LEEN. Era 5, y ademas se cortaba al primer acierto.
+#
+# Con 50.000 lecturas al mes ese ahorro no compra nada y cuesta la votacion: la
+# confirmacion de una letra ambigua sale de cuantos frames coinciden, asi que
+# cortar apenas una lectura alcanza es quedarse sin el dato con el que se decide.
+#
+# El techo existe solo para acotar una rafaga patologica, no como politica: a ~20
+# recortes por vehiculo la cuota da para unos 2.500 vehiculos mensuales.
+FRAMES_POR_DEFECTO = 24
+
+# Cuantas lecturas pueden estar en vuelo a la vez. No acelera mas alla del limite
+# de tasa -el limitador serializa a 8 por segundo igual-; lo que evita es abrir 24
+# sockets para que 16 se queden esperando turno.
+HILOS_MAXIMOS = 8
+
+
+def frames_a_leer() -> int:
+    try:
+        return int(os.environ.get("PLATE_RECOGNIZER_FRAMES", FRAMES_POR_DEFECTO))
+    except ValueError:
+        return FRAMES_POR_DEFECTO
 
 # Ancho minimo, en pixeles, del recorte que se manda a leer.
 #
@@ -256,15 +275,20 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
 
 
 def leer_dominio(
-    imagenes, traza, api_key: str, detector: Detector, client, preferido=None
+    imagenes, traza, api_key: str, detector: Detector, client,
+    preferido=None, limitador=None,
 ) -> Dominio:
-    """Ubica la chapa del infractor, la lee en varios frames y decide.
+    """Ubica la chapa del infractor, la lee en TODOS sus frames y decide.
 
     `preferido` es normalmente `foto1`, el frame del acta. Desempata entre los
     frames donde el detector vio la chapa; no manda sobre ellos.
 
+    Las lecturas salen en paralelo porque el plan permite 8 por segundo y son
+    independientes entre si: cada una es una imagen distinta de la misma chapa. El
+    limitador es el que las espacia; el pool solo evita que se hagan de a una.
+
     Que falle la lectura nunca tumba el analisis del semaforo: el caso sale a
-    revision con el motivo y el operador tipea el dominio como hoy.
+    revision —o se anula, segun la causa— y el operador ve el motivo.
     """
     if not detector:
         return Dominio(
@@ -274,6 +298,20 @@ def leer_dominio(
                 "el, la patente saldria de leer el frame entero y puede ser la del "
                 "vehiculo de al lado"
             ),
+            causa=Causa.SIN_DETECTOR,
+        )
+    if not api_key:
+        # El chequeo vivia en `veredicto.py`. Se muda aca porque es la misma
+        # condicion que la del detector —falta una credencial nuestra— y tenerlas
+        # juntas es lo que hace que las dos produzcan una causa que no anula.
+        return Dominio(
+            texto=None,
+            motivo=(
+                "falta el token de PlateRecognizer (variable "
+                "PLATE_RECOGNIZER_TOKEN): el overlay se leyó bien, pero no se "
+                "puede reconocer la patente"
+            ),
+            causa=Causa.SIN_TOKEN,
         )
 
     ubicacion = ubicar(imagenes, traza, detector, client)
@@ -281,35 +319,45 @@ def leer_dominio(
         return Dominio(
             texto=None,
             motivo="el detector no ubico la chapa en ningun frame del vehiculo",
+            causa=Causa.SIN_CHAPA,
         )
 
     trozos = recortes(
         imagenes, traza, ubicacion.ventana, ubicacion.frames, preferido
     )
     if not trozos:
-        return Dominio(texto=None, motivo="la ventana de la chapa quedo vacia")
+        return Dominio(texto=None, motivo="la ventana de la chapa quedo vacia",
+                       causa=Causa.SIN_RECORTE)
 
-    intentadas: list[tuple[int, ResultadoPatente]] = []
-    for frame, trozo in trozos[:INTENTOS]:
+    elegidos = []
+    for frame, trozo in trozos[: frames_a_leer()]:
         ok, buf = cv2.imencode(".jpg", ampliar(trozo))
-        if not ok:
-            continue
-        lectura = leer_patente(buf.tobytes(), api_key=api_key, client=client)
-        intentadas.append((frame, lectura))
-        # Se corta al conseguir una lectura que ya alcanza para cargarse. Si trae
-        # una letra ambigua no alcanza con una: hace falta otra, de OTRO frame.
-        if lectura.formato_valido and lectura.score >= SCORE_OBJETIVO:
-            if not tiene_ambiguos(lectura.texto):
-                break
-            if sum(1 for _f, l in intentadas if l.formato_valido) >= 2:
-                break
+        if ok:
+            elegidos.append((frame, buf.tobytes()))
 
-    if not intentadas:
+    if not elegidos:
         return Dominio(
             texto=None,
             motivo="no se pudo codificar el recorte de la chapa",
             ventana=ubicacion.ventana,
+            causa=Causa.SIN_RECORTE,
         )
+
+    def leer(par):
+        frame, jpg = par
+        return frame, leer_patente(
+            jpg, api_key=api_key, client=client, limitador=limitador
+        )
+
+    # `map` conserva el orden de entrada, asi que las lecturas se archivan en orden
+    # de frame aunque terminen desordenadas. Dos corridas del mismo caso tienen que
+    # producir el mismo registro.
+    #
+    # El pool se capa en HILOS_MAXIMOS: el limitador ya serializa a 8 por segundo,
+    # asi que mas hilos que eso no acelera nada y abre sockets de mas.
+    hilos = min(len(elegidos), HILOS_MAXIMOS)
+    with ThreadPoolExecutor(max_workers=hilos) as pool:
+        intentadas = list(pool.map(leer, elegidos))
 
     return replace(
         decidir(intentadas),

@@ -536,6 +536,65 @@ def _config_minima():
                            correr_al_margen=False)
 
 
+def test_el_limitador_es_uno_solo_para_toda_la_rafaga(monkeypatch):
+    """UN LIMITADOR POR RAFAGA, NO POR VEHICULO.
+
+    `_acta_de` corre una vez por infractor, asi que un limitador creado adentro
+    dejaria pasar 8 llamadas por segundo POR VEHICULO: con tres autos serian 24 y
+    el limite del plan se pasaria justo en los casos con mas llamadas en vuelo.
+
+    Arma DOS infractores con el mismo patron que hace correr `_acta_de` de verdad
+    en `test_acta_de_deja_en_el_veredicto_lo_que_contesto_la_api`, pero a traves
+    de `_varias_actas` -que es quien arma `comunes` UNA sola vez en `_analizar` y
+    se lo pasa a cada llamada- espiando que `limitador` le llega a `leer_dominio`
+    en cada una.
+    """
+    import triage.veredicto as V
+    from triage.dominio import CalidadFoto1, Cruce, Decision, Evidencia
+    from triage.evidencia import ResultadoEvidencia
+    from triage.lector_dominio import Dominio
+
+    vistos = []
+    monkeypatch.setattr(
+        V, "leer_dominio",
+        lambda *a, limitador=None, **k: vistos.append(limitador) or Dominio(texto=None),
+    )
+    monkeypatch.setattr(V, "seleccionar_evidencia", lambda **kw: ResultadoEvidencia(
+        Decision.INFRACCION, "cruzo con el rojo iniciado",
+        Evidencia(foto1=4, foto2=8, video_desde=3, video_hasta=9,
+                  calidad_foto1=CalidadFoto1.COMPLETO)))
+    monkeypatch.setattr(V, "_recuadro_de_chapa", lambda *a, **kw: {"frame": 4, "caja": [1, 2, 3, 4]})
+    monkeypatch.setattr(V, "detector_del_entorno", lambda: object())
+    monkeypatch.setattr(V, "detectar_emergencia", lambda *a, **kw: None)
+    monkeypatch.setattr(V, "cargar_vocabulario", lambda ruta: ())
+
+    class _Url:
+        camara = "pocito/3/812/B"
+
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    # Dos infractores, misma rafaga: dos llamadas a `_acta_de`.
+    culpables = [
+        SimpleNamespace(traza=None, cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),
+                        visibilidad=None, salida_confirmada=True),
+        SimpleNamespace(traza=None, cruce=Cruce(c_inicio=9, c_fin=10, c_previo=8),
+                        visibilidad=None, salida_confirmada=True),
+    ]
+    comunes = dict(
+        frames=[], tir_por_indice={4: 1.2, 9: 2.0}, fases={},
+        config=_config_minima(), imagenes={},
+        frames_url=[_Url()],
+        repo_camaras=SimpleNamespace(ruta=Path("datos/camaras.json")),
+        api_key="x", tamano=(1440, 2560),
+        limitador=object(),
+    )
+    V._varias_actas(culpables, comunes)
+
+    assert len(vistos) == 2
+    assert vistos[0] is vistos[1] is not None, "el mismo objeto para los dos"
+
+
 # --- las fases aprendidas sobreviven al reinicio del servicio -----------------
 #
 # EL CASO QUE LO DESTAPO: `san_francisco/F14/A`, rafaga del 17/08. El overlay dice

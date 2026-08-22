@@ -26,6 +26,7 @@ import threading
 from pathlib import Path
 from triage.asociacion import asociar
 from triage.chapa import detector_del_entorno, recuadro_en
+from triage.cuota import limitador_del_entorno
 from triage.evidencia import seleccionar_evidencia
 from triage.overlay.ocr import leer_fases
 from triage.overlay.serie import (
@@ -782,6 +783,12 @@ def _analizar(
         repo_camaras=repo_camaras,
         api_key=api_key,
         tamano=(ancho, alto),
+        # UNO POR RAFAGA. `_acta_de` corre una vez por infractor, asi que crearlo
+        # adentro dejaria pasar 8 llamadas por segundo POR VEHICULO: tres autos
+        # harian 24 y el limite se pasaria justo cuando mas llamadas hay en vuelo.
+        # Viaja por `comunes` porque es el unico camino que llega a los dos
+        # llamadores de `_acta_de`: el de un infractor y el de varios.
+        limitador=limitador_del_entorno(),
     )
     # Por el camino general cuando hay más de uno a multar, y también cuando hay
     # uno solo pero quedó algún vehículo sin poder juzgar: en los dos casos el
@@ -936,6 +943,7 @@ def _acta_de(
     repo_camaras,
     api_key,
     tamano,
+    limitador=None,
 ) -> Veredicto:
     """El veredicto de UN vehiculo: sus cuatro frames, su patente, su recuadro.
 
@@ -1023,16 +1031,6 @@ def _acta_de(
     if marca:
         return con_formulario(_revision(motivo_emergencia(marca)), ev, camara)
 
-    if not api_key:
-        return con_formulario(
-            _revision(
-                "falta el token de PlateRecognizer (variable "
-                "PLATE_RECOGNIZER_TOKEN): el overlay se leyó bien, pero no se "
-                "puede reconocer la patente"
-            ),
-            ev, camara,
-        )
-
     # La chapa se ubica ANTES de leerla. Mandar el frame entero a leer no falla
     # poco, falla mal: en una ráfaga del dataset devolvió `KGY604` con 0.99 de
     # confianza mientras el otro lector decía `GOS421` — no era una patente mal
@@ -1046,6 +1044,7 @@ def _acta_de(
             detector=detector_del_entorno(),
             client=client,
             preferido=ev.foto1,
+            limitador=limitador,
         )
     if not dominio.confiable:
         veredicto = veredicto.model_copy(
