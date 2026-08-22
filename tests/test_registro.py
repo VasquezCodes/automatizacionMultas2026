@@ -233,6 +233,57 @@ def test_la_aprobacion_parcial_se_cuenta_aparte(tmp_path):
     assert m["coincidencias"] == 0
 
 
+def test_una_anulacion_que_el_operador_aprobo_es_un_falso_negativo(tmp_path):
+    """LA METRICA CON LA QUE SE DECIDE EMPEZAR A SALTEAR CASOS.
+
+    `ANULAR` es el otro camino por el que el motor dice "no se multa", y es el
+    irreversible. En un caso ciego el bot no actua y decide el operador: si el
+    motor iba a anular y la persona aprobo, el motor se estaba comiendo una multa.
+    Contando solo NO_INFRACCION, ese caso no aparecia en el numero.
+    """
+    from triage.registro import APROBADO, Registro
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    fila = r.registrar_veredicto(
+        "evt-anular",
+        Veredicto(decision=Decision.ANULAR, motivo="no se leyo la chapa"),
+        True,
+    )
+    r.registrar_decision(fila, APROBADO)
+
+    m = r.metricas()
+    assert m["falsos_negativos"] == 1
+    assert m["ciegos"] == 1, "la decidio una persona: entra en la comparacion"
+
+
+def test_las_anulaciones_del_bot_se_cuentan(tmp_path):
+    """CUANTOS EXPEDIENTES CERRO EL BOT SOLO.
+
+    `RECHAZADO_BOT` esta excluido de la comparacion, asi que sin contador propio
+    no habia ninguna cifra que dijera cuantos casos cerro el bot sin vuelta. Es el
+    numero que hace visible una caida del detector -que anularia la cola entera-
+    antes de que se coma el dia.
+    """
+    from triage.registro import RECHAZADO_BOT, Registro
+    from triage.veredicto import Veredicto
+    from triage.dominio import Decision
+
+    r = Registro(tmp_path / "r.db")
+    fila = r.registrar_veredicto(
+        "evt-bot",
+        Veredicto(decision=Decision.ANULAR, motivo="no se leyo la chapa"),
+        True,
+    )
+    r.registrar_decision(fila, RECHAZADO_BOT)
+
+    m = r.metricas()
+    assert m["rechazados_bot"] == 1
+    assert m["ciegos"] == 0, "no entra en la comparacion"
+    assert m["coincidencias"] == 0
+
+
 def test_solo_cuentan_las_patentes_de_multas_EMITIDAS(tmp_path):
     """Un caso salteado no multo a nadie y no tiene por que bloquear al siguiente."""
     from triage.registro import (APROBADO_BOT, APROBADO_PARCIAL_BOT, Registro,

@@ -315,14 +315,26 @@ class Registro:
                 "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
                 (APROBADO_PARCIAL_BOT,),
             ).fetchone()["n"]
+            rechazados_bot = con.execute(
+                "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
+                (RECHAZADO_BOT,),
+            ).fetchone()["n"]
 
         coincidencias = sum(
             1 for f in filas if equivalente.get(f["decision"]) == f["decision_humana"]
         )
+        # LOS DOS CAMINOS POR LOS QUE EL MOTOR DICE "NO SE MULTA".
+        #
+        # `ANULAR` es el segundo, y el irreversible. En un caso ciego el bot no
+        # actua y decide el operador: si el motor iba a anular y la persona
+        # aprobo, eso es exactamente un falso negativo. Contando solo
+        # NO_INFRACCION, esos casos no aparecian en la cifra con la que el
+        # proyecto condiciona empezar a saltear casos.
         falsos_negativos = sum(
             1
             for f in filas
-            if f["decision"] == "NO_INFRACCION" and f["decision_humana"] == "APROBADO"
+            if f["decision"] in ("NO_INFRACCION", "ANULAR")
+            and f["decision_humana"] == "APROBADO"
         )
         return {
             "total": total,
@@ -343,5 +355,11 @@ class Registro:
             # vuelve a aparecer, asi que a ese vehiculo no lo mira nadie. Si este
             # numero crece, se esta perdiendo trabajo que el motor casi resolvio.
             "aprobados_parciales": aprobados_parciales,
+            # Expedientes que el bot cerro solo, sin vuelta. `RECHAZADO_BOT` esta
+            # excluido de la comparacion, asi que sin este contador no habia
+            # ninguna cifra que los mostrara. Es el numero que hace visible una
+            # falla global -un detector caido anula la cola entera- antes de que
+            # se coma el dia de trabajo.
+            "rechazados_bot": rechazados_bot,
             "tasa_abstencion": abstenciones / total if total else 0.0,
         }
