@@ -1038,14 +1038,28 @@ const MOTIVOS_DE_ANULACION = {
 const MOTIVO_SECUENCIA_REPETIDA = MOTIVOS_DE_ANULACION.REPETIDA.codigo
 
 /**
+ * Si `clave` es uno de los motivos que el bot sabe usar.
+ *
+ * `hasOwnProperty` y no `MOTIVOS_DE_ANULACION[clave]` a secas: con la búsqueda
+ * directa, `"toString"` o `"constructor"` devuelven algo HEREDADO del prototipo
+ * que pasa el chequeo de truthiness y después revienta al buscarle `.raiz`. Y
+ * reventar ahí es peor que devolver `null`: la excepción escapa DESPUÉS de que
+ * `apretarSolo` ya apretó Anular y abrió el diálogo, así que se saltea el
+ * `cerrarAnulacion()` que lo cierra y el modal queda tapando la página.
+ */
+function motivoConocido(clave) {
+  return Object.prototype.hasOwnProperty.call(MOTIVOS_DE_ANULACION, clave)
+}
+
+/**
  * La opción del combo que corresponde a `clave`, o `null`.
  *
  * Por VALOR primero y confirmando por TEXTO, por lo que dice
  * `MOTIVOS_DE_ANULACION`.
  */
 function opcionDeMotivo(select, clave) {
+  if (!motivoConocido(clave)) return null
   const motivo = MOTIVOS_DE_ANULACION[clave]
-  if (!motivo) return null
   const opciones = Array.from(select.options || [])
   const porCodigo = opciones.find((o) => o.value === motivo.codigo)
   if (porCodigo && motivo.raiz.test(porCodigo.textContent)) return porCodigo
@@ -1203,17 +1217,42 @@ function anotarComoBot(desenlace) {
  *
  * `RECHAZADO` y no un nombre nuevo: es lo que `DESENLACES` ya anota cuando una
  * persona aprieta ese mismo botón. `anotarComoBot` le pone el `_BOT`.
+ *
+ * QUE `anularPorMotivo` HAYA DEVUELTO `true` SÓLO PRUEBA QUE SE APRETÓ ACEPTAR,
+ * NO QUE EL PORTAL CERRÓ EL CASO. Mismo motivo que en `aprobarSolo`, con las
+ * mismas dos consecuencias si no se comprueba: `vigilar` sólo dispara cuando
+ * cambia el id del caso y no hay watchdog, así que un portal que no navega deja
+ * al bot sentado en este caso para siempre; y a diferencia de `aprobarSolo`
+ * -que guarda `filaDelCaso` para poder corregir un desenlace truncado- acá no
+ * hay corrección posible una vez anotado. Por eso `RECHAZADO` se anota recién
+ * después de confirmar que avanzó, con el mismo mecanismo que usa `aprobarSolo`:
+ * el id se captura ANTES de apretar nada, y `elCasoAvanzo` lo compara después.
  */
 async function anularSolo() {
   const clave = (estado && estado.veredicto && estado.veredicto.motivo_anulacion) || null
-  const anulo = clave ? await anularPorMotivo(clave) : false
-  if (anulo) {
-    anotarComoBot("RECHAZADO")
+  // La clave se mira ANTES de apretar nada. Abrir el diálogo de la acción
+  // irreversible para descubrir después que no conocemos el motivo deja un modal
+  // tapando la página a cambio de nada.
+  if (!clave || !motivoConocido(clave)) {
+    sumarAlResultado("El motor pidió anular con un motivo que no conozco. Le doy Siguiente.")
+    pintar()
+    await saltearSolo()
     return
   }
-  sumarAlResultado("No pude anularla por sin dominio. Le doy Siguiente.")
-  pintar()
-  await saltearSolo()
+  const idDelCaso = idEvento(miniaturas().map((m) => m.url))
+  if (!(await anularPorMotivo(clave))) {
+    sumarAlResultado("No pude anularla. Le doy Siguiente.")
+    pintar()
+    await saltearSolo()
+    return
+  }
+  if (!(await elCasoAvanzo(idDelCaso))) {
+    sumarAlResultado("Apreté Aceptar pero el portal no pasó al caso siguiente. Le doy Siguiente.")
+    pintar()
+    await apretarSiguiente(false)
+    return
+  }
+  anotarComoBot("RECHAZADO")
 }
 
 /**
@@ -1334,8 +1373,10 @@ if (typeof module !== "undefined" && module.exports) {
     cerrarAnulacion,
     MOTIVO_SECUENCIA_REPETIDA,
     MOTIVOS_DE_ANULACION,
+    motivoConocido,
     opcionDeMotivo,
     anularPorMotivo,
+    anularSolo,
     SELECTOR_CUERPO_AVISO,
     nombreDelDesenlace,
     aceptarAviso,

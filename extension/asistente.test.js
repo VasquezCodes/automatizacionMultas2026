@@ -846,6 +846,15 @@ test("opcionDeMotivo: una clave que no conocemos no elige nada", () => {
   assert.strictEqual(opcionDeMotivo(comboDeMotivos(), "INVENTADA"), null)
 })
 
+test("opcionDeMotivo: una clave heredada del prototipo no elige nada ni revienta", () => {
+  // `MOTIVOS_DE_ANULACION["toString"]` es truthy por herencia. Con una busqueda
+  // directa pasaba el chequeo y reventaba al buscarle `.raiz`, y la excepcion
+  // escapaba con el modal ya abierto.
+  for (const clave of ["INVENTADA", "toString", "constructor", "__proto__"]) {
+    assert.strictEqual(opcionDeMotivo(comboDeMotivos(), clave), null, clave)
+  }
+})
+
 test("anularPorMotivo: anula por sin dominio con el combo real", async () => {
   const { doc, apretados, select } = portalDeAnulacion()
   assert.strictEqual(
