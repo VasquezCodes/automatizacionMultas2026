@@ -36,6 +36,7 @@ const {
   MOTIVOS_DE_ANULACION,
   opcionDeMotivo,
   anularPorMotivo,
+  planDeAnulacion,
   ID_SIGUIENTE,
   ID_APROBAR,
   ID_APROBAR_Y_GENERAR_OTRA,
@@ -878,4 +879,78 @@ test("anularPorRepetida sigue anulando por el 103", async () => {
   const { doc, select } = portalDeAnulacion()
   assert.strictEqual(await conDocAsync(doc, () => anularPorRepetida()), true)
   assert.strictEqual(select.value, MOTIVO_SECUENCIA_REPETIDA)
+})
+
+
+// --- la anulacion se anota contra SU caso ------------------------------------
+//
+// `anularSolo` anotaba despues de que el portal ya habia navegado, y ahi `vigilar`
+// (poll de 300 ms) compite con `elCasoAvanzo` (poll de 200 ms) por notar el mismo
+// cambio. Si ganaba `vigilar`, `alAparecer()` ya habia puesto `estado = null` y el
+// RECHAZADO_BOT se anotaba contra la fila del caso SIGUIENTE -que ademas perdia el
+// suyo-; si `alAparecer()` caia justo en el medio, no se anotaba en ningun lado.
+// El unico registro de que el bot cerro un expediente sin vuelta era una moneda al
+// aire. Ahora la fila se captura ANTES de apretar nada, y por eso la parte que
+// DECIDE esta separada de la que ejecuta.
+
+function estadoParaAnular(extra = {}) {
+  return {
+    fila_id: 77,
+    veredicto: { decision: "ANULAR", motivo_anulacion: "SIN_DOMINIO" },
+    ...extra
+  }
+}
+
+test("planDeAnulacion: con motivo conocido, anula y se queda con la fila del caso", () => {
+  const plan = planDeAnulacion(estadoParaAnular())
+  assert.strictEqual(plan.accion, "ANULAR")
+  assert.strictEqual(plan.clave, "SIN_DOMINIO")
+  assert.strictEqual(plan.filaDelCaso, 77,
+    "la fila se lee del estado de ESTE caso, antes de que el portal navegue")
+})
+
+test("planDeAnulacion: un motivo que no conocemos no abre el dialogo", () => {
+  // Abrir el modal de la accion irreversible para descubrir despues que no
+  // sabemos que motivo elegir deja la pagina tapada a cambio de nada.
+  const plan = planDeAnulacion(estadoParaAnular({
+    veredicto: { decision: "ANULAR", motivo_anulacion: "INVENTADO" }
+  }))
+  assert.strictEqual(plan.accion, "SALTEAR")
+  assert.ok(plan.aviso, "el operador tiene que enterarse de por que se salteo")
+})
+
+test("planDeAnulacion: sin motivo tampoco se anula", () => {
+  const plan = planDeAnulacion(estadoParaAnular({
+    veredicto: { decision: "ANULAR" }
+  }))
+  assert.strictEqual(plan.accion, "SALTEAR")
+})
+
+test("planDeAnulacion: una clave heredada del prototipo no anula ni revienta", () => {
+  for (const clave of ["toString", "constructor", "__proto__"]) {
+    const plan = planDeAnulacion(estadoParaAnular({
+      veredicto: { decision: "ANULAR", motivo_anulacion: clave }
+    }))
+    assert.strictEqual(plan.accion, "SALTEAR", clave)
+  }
+})
+
+test("planDeAnulacion: sin estado no hay nada que anular", () => {
+  assert.strictEqual(planDeAnulacion(null).accion, "SALTEAR")
+})
+
+test("planDeAnulacion: un caso todavia sin fila anula igual, pero sin fila", () => {
+  // Anular no depende del registro: el caso se cierra igual. Lo que no se puede
+  // es inventar contra que fila anotarlo, asi que viaja en null y el que ejecuta
+  // decide no anotar.
+  const plan = planDeAnulacion(estadoParaAnular({ fila_id: null }))
+  assert.strictEqual(plan.accion, "ANULAR")
+  assert.strictEqual(plan.filaDelCaso, null)
+})
+
+test("la anulacion del bot se anota con el nombre que el registro separa", () => {
+  // `RECHAZADO_BOT` es lo que `registro.py` excluye de la comparacion y cuenta
+  // aparte: es una decision del bot, no de una persona.
+  assert.strictEqual(
+    nombreDelDesenlace("RECHAZADO", { porElBot: true }), "RECHAZADO_BOT")
 })

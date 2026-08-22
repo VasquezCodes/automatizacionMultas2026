@@ -1189,21 +1189,33 @@ async function saltearSolo() {
 }
 
 /**
- * Anota un desenlace que el bot produjo sin apretar un botón de `DESENLACES`.
+ * Qué hacer con un caso que el motor mandó anular: la parte que DECIDE, sin DOM.
  *
- * El registro normal cuelga del interceptor de clics: aprieta `#aprobarBtn`, el
- * interceptor lo traduce por `DESENLACES` y `nombreDelDesenlace` le pone el
- * sufijo `_BOT`. La anulación no puede usar ese camino: el clic en `#anularFotoBtn`
- * ocurre ANTES de saber si el motivo estaba en el combo, así que anotar ahí
- * registraría `RECHAZADO_BOT` en un caso que después terminó en `Siguiente`.
- * Se anota acá, cuando ya salió.
+ * Está separada por el mismo motivo que `desenlaceDelBot`: la decisión vivía
+ * repartida entre varias funciones y ahí nació el bug. Acá el bug fue cuál es la
+ * fila contra la que se anota — se leía DESPUÉS de que el portal navegó, y para
+ * entonces `estado` ya podía ser el del caso siguiente, o `null`.
+ *
+ * `filaDelCaso` se captura de ESTE estado, antes de apretar nada. `anularSolo`
+ * ejecuta el plan y no vuelve a mirar `estado`.
  */
-function anotarComoBot(desenlace) {
-  decidiendoSolo = true
-  try {
-    registrarDesenlace(desenlace)
-  } finally {
-    decidiendoSolo = false
+function planDeAnulacion(estadoActual) {
+  const clave =
+    (estadoActual && estadoActual.veredicto && estadoActual.veredicto.motivo_anulacion) ||
+    null
+  // La clave se mira ANTES de apretar nada. Abrir el diálogo de la acción
+  // irreversible para descubrir después que no conocemos el motivo deja un modal
+  // tapando la página a cambio de nada.
+  if (!clave || !motivoConocido(clave)) {
+    return {
+      accion: "SALTEAR",
+      aviso: "El motor pidió anular con un motivo que no conozco. Le doy Siguiente."
+    }
+  }
+  return {
+    accion: "ANULAR",
+    clave,
+    filaDelCaso: (estadoActual && estadoActual.fila_id) || null
   }
 }
 
@@ -1215,32 +1227,29 @@ function anotarComoBot(desenlace) {
  * cola. Que la anulación no salga es recuperable; anular con el motivo equivocado
  * no.
  *
- * `RECHAZADO` y no un nombre nuevo: es lo que `DESENLACES` ya anota cuando una
- * persona aprieta ese mismo botón. `anotarComoBot` le pone el `_BOT`.
+ * `RECHAZADO_BOT` y no un nombre nuevo: `RECHAZADO` es lo que `DESENLACES` ya
+ * anota cuando una persona aprieta ese mismo botón, y el sufijo lo pone
+ * `nombreDelDesenlace`, que es de donde sale el nombre en los dos caminos.
  *
  * QUE `anularPorMotivo` HAYA DEVUELTO `true` SÓLO PRUEBA QUE SE APRETÓ ACEPTAR,
  * NO QUE EL PORTAL CERRÓ EL CASO. Mismo motivo que en `aprobarSolo`, con las
  * mismas dos consecuencias si no se comprueba: `vigilar` sólo dispara cuando
  * cambia el id del caso y no hay watchdog, así que un portal que no navega deja
- * al bot sentado en este caso para siempre; y a diferencia de `aprobarSolo`
- * -que guarda `filaDelCaso` para poder corregir un desenlace truncado- acá no
- * hay corrección posible una vez anotado. Por eso `RECHAZADO` se anota recién
- * después de confirmar que avanzó, con el mismo mecanismo que usa `aprobarSolo`:
- * el id se captura ANTES de apretar nada, y `elCasoAvanzo` lo compara después.
+ * al bot sentado en este caso para siempre; y anotar sin que haya cerrado deja
+ * escrito un desenlace que no ocurrió. Por eso se anota recién después de
+ * confirmar que avanzó, con el mismo mecanismo que usa `aprobarSolo`: el id se
+ * captura ANTES de apretar nada, y `elCasoAvanzo` lo compara después.
  */
 async function anularSolo() {
-  const clave = (estado && estado.veredicto && estado.veredicto.motivo_anulacion) || null
-  // La clave se mira ANTES de apretar nada. Abrir el diálogo de la acción
-  // irreversible para descubrir después que no conocemos el motivo deja un modal
-  // tapando la página a cambio de nada.
-  if (!clave || !motivoConocido(clave)) {
-    sumarAlResultado("El motor pidió anular con un motivo que no conozco. Le doy Siguiente.")
+  const plan = planDeAnulacion(estado)
+  if (plan.accion === "SALTEAR") {
+    sumarAlResultado(plan.aviso)
     pintar()
     await saltearSolo()
     return
   }
   const idDelCaso = idEvento(miniaturas().map((m) => m.url))
-  if (!(await anularPorMotivo(clave))) {
+  if (!(await anularPorMotivo(plan.clave))) {
     sumarAlResultado("No pude anularla. Le doy Siguiente.")
     pintar()
     await saltearSolo()
@@ -1252,7 +1261,28 @@ async function anularSolo() {
     await apretarSiguiente(false)
     return
   }
-  anotarComoBot("RECHAZADO")
+  // SE ANOTA DIRECTO, sin pasar por `registrarDesenlace`/`destinoDecision`.
+  //
+  // Esas dos leen el `estado` del módulo, y a esta altura el portal YA navegó:
+  // `vigilar` (poll de 300 ms) compite con `elCasoAvanzo` (poll de 200 ms) por
+  // notar el mismo cambio. Si gana `vigilar`, `alAparecer()` dejó `estado = null`
+  // y `esperandoFilaId = true`, así que el desenlace quedaba pendiente y lo
+  // anotaba el `analizar` del caso SIGUIENTE contra la fila del siguiente —que
+  // ademas perdía la suya—; y si `alAparecer()` caía justo en el medio, no se
+  // anotaba en ningún lado. El único registro de que el bot cerró un expediente
+  // sin vuelta era una moneda al aire.
+  //
+  // Tampoco puede colgar del interceptor de clics, que es como se anota todo lo
+  // demás: el clic en `#anularFotoBtn` ocurre ANTES de saber si el motivo estaba
+  // en el combo, así que anotaría casos que terminaron en `Siguiente`.
+  //
+  // Sin fila no se anota nada. Un caso puede llegar acá antes de que el análisis
+  // vuelva con su `fila_id`, y guardarlo como pendiente lo escribiría contra la
+  // fila del caso siguiente: perder el registro de una anulación es malo, pero
+  // escribirla en el expediente de otro es peor.
+  if (plan.filaDelCaso) {
+    enviarDecision(plan.filaDelCaso, nombreDelDesenlace("RECHAZADO", { porElBot: true }))
+  }
 }
 
 /**
@@ -1377,6 +1407,7 @@ if (typeof module !== "undefined" && module.exports) {
     opcionDeMotivo,
     anularPorMotivo,
     anularSolo,
+    planDeAnulacion,
     SELECTOR_CUERPO_AVISO,
     nombreDelDesenlace,
     aceptarAviso,
