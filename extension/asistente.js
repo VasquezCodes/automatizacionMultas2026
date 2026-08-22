@@ -502,10 +502,11 @@ function pintar() {
  *
  * Un caso CIEGO no se toca. Ahí el motor no muestra ni escribe nada, porque es la
  * única medición de si acierta que no está contaminada por haberle mostrado antes
- * su opinión. Llenarle el formulario sería contaminarla igual.
+ * su opinión. Llenarle el formulario sería contaminarla igual. El que se va a
+ * anular tampoco: ver `hayQueTocarElFormulario`.
  */
 async function completarSolo() {
-  if (!estado || estado.ciego || !estado.veredicto || completando) return
+  if (!hayQueTocarElFormulario(estado) || completando) return
   const formulario = estado.veredicto.formulario || {}
   if (formulario.foto1 === null || formulario.foto1 === undefined) return
 
@@ -541,10 +542,11 @@ async function completarSolo() {
  * Con el formulario ya escrito, lo que se ve es lo que quedó.
  *
  * Que falle no rompe nada: el operador recorta a mano como siempre y el panel le
- * dice por qué. Un caso CIEGO no se toca, igual que con el llenado.
+ * dice por qué. El caso CIEGO y el que se va a anular no se tocan, igual que con
+ * el llenado.
  */
 async function recortarSolo() {
-  if (!estado || estado.ciego || !estado.veredicto) return
+  if (!hayQueTocarElFormulario(estado)) return
   // El motor dice EN QUÉ FRAME está la chapa, y no es necesariamente una foto del
   // acta: es aquel del que salió la lectura, que es donde mejor se ve. Recortar
   // en foto1 salía mal —la ventana de la chapa es relativa a la caja del vehículo
@@ -689,6 +691,28 @@ function desenlaceDelBot(estadoActual) {
   // vez de compartir el conjunto con los reversibles.
   if (decision === "ANULAR") return "ANULAR"
   return SE_SALTEAN_SOLAS.has(decision) ? "SALTEAR" : null
+}
+
+/**
+ * Si vale la pena preparar el acta de este caso: llenarla y recortar la chapa.
+ *
+ * NO SE PREPARA UN ACTA QUE SE VA A CERRAR. Un veredicto `ANULAR` viene con el
+ * formulario completo —el motor lo arma igual, porque hasta el último paso no
+ * sabe si va a poder leer la patente—, así que el llenado y el recorte salían
+ * igual y después se anulaba. Además de trabajo tirado, es una interacción con el
+ * portal —escribir seis campos, montar el recortador sobre una miniatura— que
+ * nadie probó, y ocurre justo antes de apretar el único botón irreversible.
+ *
+ * El caso CIEGO tampoco se toca: el modo sombra mide sin escribir nada, porque un
+ * formulario ya cargado le ancla el criterio al operador igual que mostrarle el
+ * veredicto.
+ *
+ * `REVISION` y `NO_INFRACCION` sí se llenan: ésos se saltean, y saltear devuelve
+ * el caso a la cola, así que lo escrito le ahorra el tipeo a quien lo mire.
+ */
+function hayQueTocarElFormulario(estadoActual) {
+  if (!estadoActual || estadoActual.ciego || !estadoActual.veredicto) return false
+  return desenlaceDelBot(estadoActual) !== "ANULAR"
 }
 
 /**
@@ -1418,6 +1442,7 @@ if (typeof module !== "undefined" && module.exports) {
     anularPorMotivo,
     anularSolo,
     planDeAnulacion,
+    hayQueTocarElFormulario,
     SELECTOR_CUERPO_AVISO,
     nombreDelDesenlace,
     aceptarAviso,

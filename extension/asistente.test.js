@@ -37,6 +37,7 @@ const {
   opcionDeMotivo,
   anularPorMotivo,
   planDeAnulacion,
+  hayQueTocarElFormulario,
   ID_SIGUIENTE,
   ID_APROBAR,
   ID_APROBAR_Y_GENERAR_OTRA,
@@ -963,4 +964,40 @@ test("la anulacion del bot se anota con el nombre que el registro separa", () =>
   // aparte: es una decision del bot, no de una persona.
   assert.strictEqual(
     nombreDelDesenlace("RECHAZADO", { porElBot: true }), "RECHAZADO_BOT")
+})
+
+
+// --- no se prepara un acta que se va a cerrar --------------------------------
+
+test("hayQueTocarElFormulario: un caso normal se llena", () => {
+  assert.strictEqual(hayQueTocarElFormulario(conVeredicto("INFRACCION")), true)
+})
+
+test("hayQueTocarElFormulario: el que se va a anular no se toca", () => {
+  // Un veredicto ANULAR viene con formulario completo, asi que el llenado y el
+  // recorte salian igual: trabajo tirado, y una interaccion con el portal que
+  // nadie probo justo antes de apretar el boton irreversible.
+  const e = { ...conVeredicto("ANULAR"), veredicto: {
+    ...conVeredicto("ANULAR").veredicto, motivo_anulacion: "SIN_DOMINIO" } }
+  assert.strictEqual(hayQueTocarElFormulario(e), false)
+})
+
+test("hayQueTocarElFormulario: un caso ciego no se toca, aunque diga ANULAR", () => {
+  // El modo sombra no escribe nada: mostrarle el veredicto al operador -o
+  // dejarselo escrito en el formulario- contamina la unica medicion que hay.
+  assert.strictEqual(
+    hayQueTocarElFormulario({ ...conVeredicto("ANULAR"), ciego: true }), false)
+  assert.strictEqual(
+    hayQueTocarElFormulario({ ...conVeredicto("INFRACCION"), ciego: true }), false)
+})
+
+test("hayQueTocarElFormulario: sin veredicto no hay nada que llenar", () => {
+  assert.strictEqual(hayQueTocarElFormulario(null), false)
+  assert.strictEqual(hayQueTocarElFormulario({ cargando: true }), false)
+})
+
+test("hayQueTocarElFormulario: REVISION si se llena, porque el caso vuelve", () => {
+  // Se saltea, no se cierra: `Siguiente` lo devuelve a la cola y alguien lo va a
+  // mirar. Lo escrito le ahorra el tipeo.
+  assert.strictEqual(hayQueTocarElFormulario(conVeredicto("REVISION")), true)
 })
