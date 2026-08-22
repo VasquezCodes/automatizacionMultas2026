@@ -184,3 +184,117 @@ def test_sin_respuesta_las_detecciones_quedan_vacias_y_no_none():
     """Vacio, no `None`: el que lo lea no tiene que preguntarse cual de los dos es."""
     cliente = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
     assert leer_patente(b"jpeg", api_key="x", client=cliente).detecciones == ()
+
+
+# --- la cuota: pedir turno, y no confundirla con "no se ve la patente" --------
+
+
+def _cliente(respuestas):
+    """Un cliente que contesta la lista `respuestas`, una por llamada."""
+    pendientes = list(respuestas)
+
+    def responder(_peticion):
+        return pendientes.pop(0)
+
+    return httpx.Client(transport=httpx.MockTransport(responder))
+
+
+def test_se_pide_turno_antes_de_cada_POST():
+    turnos = []
+
+    class LimitadorFalso:
+        def esperar(self):
+            turnos.append(1)
+
+    cuerpo = {"results": [{"plate": "ab123cd", "score": 0.95}]}
+    leer_patente(
+        b"jpg", api_key="x", client=_cliente([httpx.Response(200, json=cuerpo)]),
+        limitador=LimitadorFalso(),
+    )
+    assert turnos == [1], "una llamada, un turno"
+
+
+def test_cada_reintento_del_429_tambien_pide_turno(monkeypatch):
+    """El reintento no puede saltearse el limite: es cuando mas cerca esta."""
+    import triage.patente as P
+
+    monkeypatch.setattr(P.time, "sleep", lambda _s: None)
+    turnos = []
+
+    class LimitadorFalso:
+        def esperar(self):
+            turnos.append(1)
+
+    cuerpo = {"results": [{"plate": "ab123cd", "score": 0.95}]}
+    leer_patente(
+        b"jpg", api_key="x",
+        client=_cliente([
+            httpx.Response(429),
+            httpx.Response(429),
+            httpx.Response(200, json=cuerpo),
+        ]),
+        limitador=LimitadorFalso(),
+    )
+    assert turnos == [1, 1, 1], "un turno por intento, reintentos incluidos"
+
+
+def test_sin_limitador_funciona_igual():
+    """Los tests viejos y cualquier llamada suelta no tienen por que pasarlo."""
+    cuerpo = {"results": [{"plate": "ab123cd", "score": 0.95}]}
+    r = leer_patente(b"jpg", api_key="x",
+                     client=_cliente([httpx.Response(200, json=cuerpo)]))
+    assert r.texto == "AB123CD"
+    assert r.sin_cuota is False
+
+
+def test_el_429_agotado_se_marca_como_falta_de_cuota(monkeypatch):
+    """LA DISTINCION QUE HABILITA ANULAR.
+
+    Un 429 agotado devolvia exactamente lo mismo que "la API miro y no vio
+    ninguna patente". Con la anulacion automatica encima, esa confusion cierra
+    un caso escribiendo en el expediente que no se veia la chapa cuando lo que
+    paso es que no llegamos a mirarla.
+    """
+    import triage.patente as P
+
+    monkeypatch.setattr(P.time, "sleep", lambda _s: None)
+    r = leer_patente(
+        b"jpg", api_key="x",
+        client=_cliente([httpx.Response(429)] * P.REINTENTOS_POR_LIMITE),
+    )
+    assert r.texto is None
+    assert r.sin_cuota is True
+
+
+def test_un_error_de_red_tambien_es_no_llegamos_a_mirar():
+    """Mismo razonamiento que el 429: la API no dijo que no se ve la patente."""
+
+    def explotar(_peticion):
+        raise httpx.ConnectError("sin red")
+
+    r = leer_patente(
+        b"jpg", api_key="x",
+        client=httpx.Client(transport=httpx.MockTransport(explotar)),
+    )
+    assert r.texto is None
+    assert r.sin_cuota is True
+
+
+def test_una_respuesta_vacia_de_verdad_no_se_marca_sin_cuota():
+    """La API contesto 200 y no vio nada. Eso SI es una falla de la imagen."""
+    r = leer_patente(b"jpg", api_key="x",
+                     client=_cliente([httpx.Response(200, json={"results": []})]))
+    assert r.texto is None
+    assert r.sin_cuota is False
+
+
+def test_un_error_del_servidor_tambien_es_no_llegamos_a_mirar():
+    """Un 500 no es el limite de tasa, pero se marca igual.
+
+    `sin_cuota` no significa "te quedaste sin cuota": significa NO LLEGAMOS A
+    MIRAR, que es la unica pregunta que importa para decidir si se puede cerrar el
+    caso. Con un 500 no llegamos.
+    """
+    r = leer_patente(b"jpg", api_key="x",
+                     client=_cliente([httpx.Response(500)]))
+    assert r.sin_cuota is True

@@ -81,6 +81,13 @@ class ResultadoPatente:
     # decidir entre la regla vieja y la nueva con una medición y no con una
     # opinión.
     detecciones: tuple[Deteccion, ...] = ()
+    # NO LLEGAMOS A MIRAR, que no es lo mismo que "no se ve la patente".
+    #
+    # Los dos casos devolvian un resultado vacio identico. Desde que una ráfaga
+    # sin patente se ANULA —accion irreversible— la diferencia decide si el caso
+    # se cierra o vuelve a la cola: un 429, un 500 o un error de red cerrarian el
+    # expediente con la razon "no se veia la chapa" sin haberla mirado nunca.
+    sin_cuota: bool = False
 
 
 def detecciones_de(resultados) -> tuple[Deteccion, ...]:
@@ -189,28 +196,25 @@ def elegir_candidato(resultados: list[dict]) -> ResultadoPatente:
     )
 
 
-# Cuantas veces se reintenta cuando la API contesta 429, y cuanto se espera.
-#
-# UN 429 NO ES "NO SE VE LA PATENTE". Es la API diciendo "vas muy rapido", una
-# condicion transitoria de infraestructura que no dice nada de la imagen. Se
-# trataba igual que "no se encontro ninguna patente", asi que el caso salia a
-# revision con el motivo equivocado y nadie podia saber que en realidad no se
-# habia llegado a mirar.
-#
-# Medido el 20/08 con el log encendido: de 60 llamadas, 24 volvieron 429 —el 40%—
-# y 8 de 26 casos terminaron sin patente. La lectura se hace sobre hasta cinco
-# frames seguidos del mismo caso, asi que las llamadas salen en rafaga y el limite
-# por segundo se pasa aunque el promedio este holgado. Esperar y repetir alcanza.
 REINTENTOS_POR_LIMITE = 3
-ESPERA_INICIAL = 1.2
+# Baja de 1.2 a 0.4 desde que hay limitador: un 429 ahora significa que nos
+# pasamos por poco, no que vamos al doble de lo permitido.
+ESPERA_INICIAL = 0.4
 
 
 def leer_patente(
-    imagen_bytes: bytes, api_key: str, client: httpx.Client
+    imagen_bytes: bytes, api_key: str, client: httpx.Client, limitador=None
 ) -> ResultadoPatente:
     sin_leer = ResultadoPatente(texto=None, score=0.0, formato_valido=False)
+    no_miramos = ResultadoPatente(
+        texto=None, score=0.0, formato_valido=False, sin_cuota=True
+    )
     espera = ESPERA_INICIAL
     for intento in range(REINTENTOS_POR_LIMITE):
+        # El turno se pide en CADA intento, reintentos incluidos: el reintento es
+        # justo cuando el limite esta mas cerca.
+        if limitador is not None:
+            limitador.esperar()
         try:
             respuesta = client.post(
                 ENDPOINT,
@@ -220,7 +224,7 @@ def leer_patente(
                 timeout=30.0,
             )
         except (httpx.HTTPError, ValueError):
-            return sin_leer
+            return no_miramos
         if respuesta.status_code == 429:
             # El ultimo intento no espera: no hay nada despues por lo que esperar.
             if intento == REINTENTOS_POR_LIMITE - 1:
@@ -229,20 +233,22 @@ def leer_patente(
                     "caso queda sin patente por cuota, no por la imagen",
                     REINTENTOS_POR_LIMITE,
                 )
-                return sin_leer
+                return no_miramos
             log.info("PlateRecognizer contesto 429; reintento en %.1fs", espera)
             time.sleep(espera)
             espera *= 2
             continue
         if respuesta.status_code not in (200, 201):
-            return sin_leer
+            return no_miramos
         try:
             cuerpo = respuesta.json()
         except ValueError:
-            return sin_leer
+            # Contesto 200 con algo que no es JSON. Miramos y no entendimos: no
+            # alcanza para afirmar que la chapa no se ve.
+            return no_miramos
         # El cuerpo tiene que ser un objeto. Si la API contesta una lista, un
         # string o `null` —pasa cuando hay un proxy o una pagina de error de por
         # medio— `.get` tira `AttributeError`, que nadie atrapa.
         resultados = cuerpo.get("results") if isinstance(cuerpo, dict) else None
         return elegir_candidato(resultados)
-    return sin_leer
+    return no_miramos
