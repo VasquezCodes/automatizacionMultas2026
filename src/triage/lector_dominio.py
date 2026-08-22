@@ -231,6 +231,12 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
         if l.texto not in mejor_de or l.score > mejor_de[l.texto][1]:
             mejor_de[l.texto] = (f, l.score)
 
+    # Desempata primero el apoyo y despues el score. Si dos textos empatan en los
+    # dos, decide el orden de aparicion: `sorted` es estable y `Counter` conserva
+    # el orden de primera aparicion, asi que gana el que se leyo antes. Es
+    # redundante a proposito —dos corridas del mismo caso tienen que producir el
+    # mismo registro— y ademas ese ganador no se carga solo: con apoyo empatado la
+    # rama de abajo lo manda a DISCREPANCIA.
     orden = sorted(apoyos, key=lambda t: (apoyos[t], mejor_de[t][1]), reverse=True)
     ganador = orden[0]
     frame, score = mejor_de[ganador]
@@ -240,7 +246,16 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
     # confirmacion independiente que pide `resolver`.
     segunda = None
     if tiene_ambiguos(ganador):
-        if apoyos[ganador] >= 2:
+        # UN EMPATE EN APOYO NO ES CONFIRMACION.
+        #
+        # `apoyos[ganador] >= 2` se leia como "otro frame lo confirma", y con cinco
+        # lecturas y corte al primer acierto casi siempre lo era. Leyendo hasta 24
+        # -y con 22 de esas saliendo de la ventana propagada y no de frames donde el
+        # detector vio la chapa- un empate 2-2 o 3-3 es corriente, y ahi el ganador
+        # salio del score de UNA lectura: justo el criterio que `resolver` se niega
+        # a usar para desempatar una letra ambigua.
+        hay_empate = len(orden) > 1 and apoyos[orden[1]] == apoyos[ganador]
+        if apoyos[ganador] >= 2 and not hay_empate:
             segunda = ganador
         elif len(orden) > 1:
             segunda = orden[1]

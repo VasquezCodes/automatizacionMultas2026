@@ -318,6 +318,51 @@ def test_un_empate_de_apoyo_en_letra_ambigua_sigue_yendo_a_revision():
     assert d.causa is Causa.DISCREPANCIA
 
 
+def test_un_empate_2_a_2_en_letra_ambigua_no_se_carga():
+    """UN EMPATE EN APOYO NO ES CONFIRMACION, TENGA EL TAMANO QUE TENGA.
+
+    `apoyos[ganador] >= 2` se leia como "otro frame lo confirma". Con 24 lecturas
+    -y 22 de ellas salidas de la ventana propagada, no de frames donde el detector
+    vio la chapa- un sesgo sistematico produce empates de a pares con naturalidad,
+    y ahi el ganador sale del score de UNA lectura: el criterio que `resolver` se
+    niega a usar para desempatar una letra ambigua.
+    """
+    d = decidir([
+        (1, lectura("ADD123", 0.96)),
+        (2, lectura("ADD123", 0.94)),
+        (3, lectura("AOD123", 0.93)),
+        (4, lectura("AOD123", 0.92)),
+    ])
+    assert d.confiable is False
+    assert d.texto is None
+    assert d.causa is Causa.DISCREPANCIA
+
+
+def test_un_empate_3_a_3_en_letra_ambigua_tampoco_se_carga():
+    """Mas apoyo de los dos lados no desempata nada: sigue siendo 50/50."""
+    d = decidir(
+        [(i, lectura("ADD123", 0.96)) for i in range(1, 4)]
+        + [(i, lectura("AOD123", 0.95)) for i in range(4, 7)]
+    )
+    assert d.confiable is False
+    assert d.texto is None
+    assert d.causa is Causa.DISCREPANCIA
+
+
+def test_un_ganador_claro_en_letra_ambigua_sigue_cargando():
+    """Y LA GUARDA NO SE PASA DE CONSERVADORA.
+
+    Cinco frames contra uno no es un empate: es exactamente el caso que la cuota
+    nueva compra, y tiene que seguir cargandose solo.
+    """
+    intentadas = [(i, lectura("ADD123", 0.91)) for i in range(1, 6)]
+    intentadas.append((9, lectura("AOD123", 0.99)))
+    d = decidir(intentadas)
+    assert d.confiable is True
+    assert d.texto == "ADD123"
+    assert d.causa is Causa.OK
+
+
 def test_el_frame_que_se_reporta_es_el_de_mejor_score_del_texto_ganador():
     """El acta recorta la chapa de ese frame: tiene que ser el que mejor se leyo."""
     d = decidir([
