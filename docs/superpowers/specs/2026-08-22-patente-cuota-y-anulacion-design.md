@@ -127,6 +127,9 @@ class Causa(StrEnum):
     OK             = "OK"              # se leyó y se puede cargar
     SIN_DETECTOR   = "SIN_DETECTOR"    # faltan ROBOFLOW_*
     SIN_TOKEN      = "SIN_TOKEN"       # falta PLATE_RECOGNIZER_TOKEN
+                                       # (el chequeo se muda de `veredicto.py` a
+                                       #  `leer_dominio`, donde ya vive el del
+                                       #  detector: son la misma condición)
     SIN_RECORTE    = "SIN_RECORTE"     # la ventana quedó vacía o no se pudo codificar
     SIN_CUOTA      = "SIN_CUOTA"       # 429 agotado o error de red en todas las lecturas
     SIN_CHAPA      = "SIN_CHAPA"       # el detector no la ubicó en ningún frame
@@ -157,11 +160,19 @@ cuota o no llegó a salir, no consta que la chapa no se lea.
 
 ### `registro.py`
 
-- Constante `ANULADO_BOT = "ANULADO_BOT"`.
-- `metricas`: el mapa `equivalente` gana `"ANULAR": "ANULADO"`.
-- `ANULADO_BOT` se excluye de la comparación igual que `APROBADO_BOT` y
+**El vocabulario ya existe y no se inventa uno nuevo.** `asistente.js:1145` mapea
+`anularFotoBtn → "RECHAZADO"`: cuando una persona anula un caso, el registro ya lo
+anota así. La anulación del bot es la misma acción, así que:
+
+- Constante `RECHAZADO_BOT = "RECHAZADO_BOT"`, que es lo que produce
+  `nombreDelDesenlace("RECHAZADO", {porElBot: true})` sin tocar esa función.
+- `metricas`: el mapa `equivalente` gana `"ANULAR": "RECHAZADO"`. Que dos
+  decisiones del motor —`NO_INFRACCION` y `ANULAR`— mapeen al mismo desenlace
+  humano es correcto: las dos significan que no se emite multa, y el portal no
+  distingue quién de las dos fue.
+- `RECHAZADO_BOT` se excluye de la comparación igual que `APROBADO_BOT` y
   `SALTEADO_BOT`: es una decisión del bot, no de una persona, y contarla como
-  coincidencia infla la métrica con lo que el propio motor decidió.
+  coincidencia mide al motor contra sí mismo.
 
 ### `extension/asistente.js`
 
@@ -198,8 +209,8 @@ const MOTIVOS_DE_ANULACION = {
 
 | Situación | Qué pasa |
 |---|---|
-| 429 agotado en todas las lecturas | `SIN_CUOTA` → REVISION → `Siguiente`. Nunca anula. |
-| Error de red en todas las lecturas | `SIN_CUOTA` → REVISION. Nunca anula. |
+| 429 agotado en **alguna** lectura | `SIN_CUOTA` → REVISION → `Siguiente`. Nunca anula. |
+| Error de red en **alguna** lectura | `SIN_CUOTA` → REVISION. Nunca anula. |
 | Falta token o detector | `SIN_TOKEN` / `SIN_DETECTOR` → REVISION. Nunca anula. |
 | Tres infractores, uno con patente | Se emite esa acta; los otros dos en `sin_acta` → `Siguiente`. No anula. |
 | Tres infractores, ninguno con patente, todos `SIN_CHAPA`/`SIN_LECTURA` | ANULAR con `SIN_DOMINIO`. |
