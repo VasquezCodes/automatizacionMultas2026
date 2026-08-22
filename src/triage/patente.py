@@ -196,6 +196,19 @@ def elegir_candidato(resultados: list[dict]) -> ResultadoPatente:
     )
 
 
+# Cuantas veces se reintenta cuando la API contesta 429, y cuanto se espera.
+#
+# UN 429 NO ES "NO SE VE LA PATENTE". Es la API diciendo "vas muy rapido", una
+# condicion transitoria de infraestructura que no dice nada de la imagen.
+#
+# Medido el 20/08, con el plan viejo y sin limitador: de 60 llamadas, 24 volvieron
+# 429 —el 40%— y 8 de 26 casos terminaron sin patente. Las llamadas salen en rafaga
+# sobre los frames del mismo caso, asi que el limite por segundo se pasaba aunque el
+# promedio estuviera holgado.
+#
+# Desde que hay limitador, el reintento deja de ser el mecanismo de control y pasa a
+# ser la red por si el turno que calculamos no coincide con el reloj del servidor.
+# Por eso tres alcanzan.
 REINTENTOS_POR_LIMITE = 3
 # Baja de 1.2 a 0.4 desde que hay limitador: un 429 ahora significa que nos
 # pasamos por poco, no que vamos al doble de lo permitido.
@@ -205,7 +218,6 @@ ESPERA_INICIAL = 0.4
 def leer_patente(
     imagen_bytes: bytes, api_key: str, client: httpx.Client, limitador=None
 ) -> ResultadoPatente:
-    sin_leer = ResultadoPatente(texto=None, score=0.0, formato_valido=False)
     no_miramos = ResultadoPatente(
         texto=None, score=0.0, formato_valido=False, sin_cuota=True
     )
@@ -246,9 +258,13 @@ def leer_patente(
             # Contesto 200 con algo que no es JSON. Miramos y no entendimos: no
             # alcanza para afirmar que la chapa no se ve.
             return no_miramos
-        # El cuerpo tiene que ser un objeto. Si la API contesta una lista, un
-        # string o `null` —pasa cuando hay un proxy o una pagina de error de por
-        # medio— `.get` tira `AttributeError`, que nadie atrapa.
+        # El cuerpo tiene que ser un objeto con `results` en forma de lista. Si la
+        # API contesta una lista, un string o `null` —pasa cuando hay un proxy o
+        # una pagina de error de por medio— no estamos leyendo la respuesta de la
+        # API: estamos leyendo otra cosa que contesto 200. Eso es no llegar a
+        # mirar, no "no se ve la chapa".
         resultados = cuerpo.get("results") if isinstance(cuerpo, dict) else None
+        if not isinstance(resultados, list):
+            return no_miramos
         return elegir_candidato(resultados)
     return no_miramos

@@ -298,3 +298,31 @@ def test_un_error_del_servidor_tambien_es_no_llegamos_a_mirar():
     r = leer_patente(b"jpg", api_key="x",
                      client=_cliente([httpx.Response(500)]))
     assert r.sin_cuota is True
+
+
+def test_un_200_que_no_es_JSON_es_no_llegamos_a_mirar():
+    """Contesto 200 con algo que no se puede parsear: miramos y no entendimos.
+
+    No alcanza para afirmar que la chapa no se ve, que es lo unico que habilita
+    cerrar el caso.
+    """
+    r = leer_patente(
+        b"jpg", api_key="x",
+        client=_cliente([httpx.Response(200, content=b"<html>error</html>")]),
+    )
+    assert r.texto is None
+    assert r.sin_cuota is True
+
+
+def test_un_200_con_cuerpo_deforme_no_es_una_chapa_ilegible():
+    """Un proxy o una pagina de error contestan 200 con cualquier cosa.
+
+    Tratarlo como "la API miro y no vio nada" cerraria el expediente por una falla
+    nuestra. La asimetria manda: marcarlo de mas cuesta una revision manual,
+    marcarlo de menos cierra un caso sin haberlo mirado.
+    """
+    for cuerpo in ([], "texto", {"detail": "not found"}, {"results": None}):
+        r = leer_patente(b"jpg", api_key="x",
+                         client=_cliente([httpx.Response(200, json=cuerpo)]))
+        assert r.sin_cuota is True, cuerpo
+        assert r.texto is None, cuerpo
