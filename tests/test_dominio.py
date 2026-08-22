@@ -18,5 +18,5 @@ def test_visibilidad_admite_ambos_none():
     assert v.v_completo is None
 
 
-def test_decision_tiene_los_tres_valores():
-    assert {d.value for d in Decision} == {"INFRACCION", "NO_INFRACCION", "REVISION"}
+def test_decision_tiene_los_cuatro_valores():
+    assert {d.value for d in Decision} == {"INFRACCION", "NO_INFRACCION", "REVISION", "ANULAR"}

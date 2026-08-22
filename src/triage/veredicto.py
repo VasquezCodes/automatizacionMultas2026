@@ -35,7 +35,9 @@ from triage.overlay.serie import (
     leer_rafaga,
     ordenar_temporalmente,
 )
-from triage.lector_dominio import leer_dominio, lecturas_a_json
+from triage.lector_dominio import (
+    CAUSAS_QUE_ANULAN, Causa, leer_dominio, lecturas_a_json,
+)
 from triage.rafaga import es_multicarril, parsear_rafaga
 from triage.vehiculos import detectar_cajas
 
@@ -90,6 +92,9 @@ class Acta(BaseModel):
 class Veredicto(BaseModel):
     decision: Decision
     motivo: str
+    # La clave del motivo de anulacion cuando `decision` es ANULAR. `None` en todo
+    # otro caso. La extension la traduce al codigo del combo del portal.
+    motivo_anulacion: str | None = None
     frame_cruce: int | None = None
     tir: float | None = None
     semaforo: EstadoSemaforo = EstadoSemaforo.ND
@@ -253,6 +258,25 @@ def color_del_cruce(indice_cruce: int, tir_por_indice: dict[int, float]) -> str:
     if tir is None:
         return SIN_DETERMINAR
     return EN_ROJO if tir > 0 else EN_AMARILLO
+
+
+# La clave del motivo con la que viaja la anulacion. Es una clave del MOTOR, no el
+# codigo del portal: el codigo (`233`) es del portal y puede renumerarse, y quien
+# lo traduce es la extension, que es la que tiene el combo a la vista.
+MOTIVO_SIN_DOMINIO = "SIN_DOMINIO"
+
+
+def decision_por_causa(causa: Causa) -> Decision:
+    """Que desenlace corresponde a cada causa de que la patente no se cargue.
+
+    Solo las dos causas donde la API MIRO la imagen y no encontro chapa legible
+    cierran el caso. Todo lo demas —sin token, sin detector, 429, error de red,
+    recorte fallido, lectura floja, discrepancia— vuelve a la cola.
+
+    Cerrar un caso por una falla nuestra escribiria en el expediente que no se veia
+    la patente cuando lo que paso es que no llegamos a mirarla.
+    """
+    return Decision.ANULAR if causa in CAUSAS_QUE_ANULAN else Decision.REVISION
 
 
 def _revision(motivo: str) -> Veredicto:
@@ -1047,8 +1071,15 @@ def _acta_de(
             limitador=limitador,
         )
     if not dominio.confiable:
+        decision = decision_por_causa(dominio.causa)
         veredicto = veredicto.model_copy(
-            update={"decision": Decision.REVISION, "motivo": dominio.motivo}
+            update={
+                "decision": decision,
+                "motivo": dominio.motivo,
+                "motivo_anulacion": (
+                    MOTIVO_SIN_DOMINIO if decision is Decision.ANULAR else None
+                ),
+            }
         )
 
     return veredicto.model_copy(

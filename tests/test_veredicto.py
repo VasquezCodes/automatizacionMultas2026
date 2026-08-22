@@ -845,3 +845,40 @@ def test_el_veredicto_lleva_cuantos_venian_de_mano_contraria(tmp_path):
         api_key="x",
     )
     assert v.mano_contraria == 0
+
+
+# --- anular la rafaga que no tiene dominio -----------------------------------
+
+
+def test_la_decision_de_anular_existe_y_es_distinta_de_revision():
+    from triage.dominio import Decision
+
+    assert Decision.ANULAR.value == "ANULAR"
+    assert Decision.ANULAR is not Decision.REVISION
+
+
+def test_solo_las_causas_de_imagen_anulan():
+    """La tabla completa, en un solo lugar, sobre la funcion que decide.
+
+    Anular cierra un expediente sin vuelta. Que la tabla este escrita a mano en el
+    test es el punto: si alguien cambia el conjunto, esto lo dice.
+    """
+    from triage.lector_dominio import Causa
+    from triage.veredicto import decision_por_causa
+    from triage.dominio import Decision
+
+    anulan = {Causa.SIN_CHAPA, Causa.SIN_LECTURA}
+    for causa in Causa:
+        if causa is Causa.OK:
+            continue
+        esperada = Decision.ANULAR if causa in anulan else Decision.REVISION
+        assert decision_por_causa(causa) is esperada, causa
+
+
+def test_un_429_nunca_cierra_un_caso():
+    """El modo de falla mas caro de esta funcionalidad, con nombre y apellido."""
+    from triage.lector_dominio import Causa
+    from triage.veredicto import decision_por_causa
+    from triage.dominio import Decision
+
+    assert decision_por_causa(Causa.SIN_CUOTA) is Decision.REVISION

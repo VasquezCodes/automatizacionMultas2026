@@ -6,6 +6,11 @@ class Decision(StrEnum):
     INFRACCION = "INFRACCION"
     NO_INFRACCION = "NO_INFRACCION"
     REVISION = "REVISION"
+    # El unico desenlace que CIERRA un caso sin que lo mire una persona. Los otros
+    # tres son reversibles: `Siguiente` devuelve el caso a la cola. Este aprieta
+    # `Anular` en el portal, que no se deshace, asi que tiene valor propio en vez
+    # de viajar escondido dentro de REVISION.
+    ANULAR = "ANULAR"
 
 
 class EstadoSemaforo(StrEnum):
