@@ -380,11 +380,12 @@ def test_una_respuesta_vacia_de_verdad_no_se_marca_sin_cuota():
     assert r.sin_cuota is False
 
 
-def test_un_error_del_servidor_no_es_falta_de_cuota():
-    """Un 500 no dice nada de la imagen, pero tampoco es el limite de tasa.
+def test_un_error_del_servidor_tambien_es_no_llegamos_a_mirar():
+    """Un 500 no es el limite de tasa, pero se marca igual.
 
-    Se marca igual: lo que importa para anular es si LLEGAMOS A MIRAR, y con un
-    500 no llegamos.
+    `sin_cuota` no significa "te quedaste sin cuota": significa NO LLEGAMOS A
+    MIRAR, que es la unica pregunta que importa para decidir si se puede cerrar el
+    caso. Con un 500 no llegamos.
     """
     r = leer_patente(b"jpg", api_key="x",
                      client=_cliente([httpx.Response(500)]))
@@ -910,7 +911,7 @@ def test_se_pide_turno_una_vez_por_recorte(monkeypatch):
 def test_sin_detector_la_causa_no_anula():
     from triage.chapa import Detector
 
-    d = decidir_dominio_sin_detector = leer_dominio_sin(detector=Detector("", "", ""))
+    d = leer_dominio_sin(detector=Detector("", "", ""))
     assert d.causa is Causa.SIN_DETECTOR
     assert d.causa not in CAUSAS_QUE_ANULAN
 
@@ -980,6 +981,11 @@ from concurrent.futures import ThreadPoolExecutor
 # El techo existe solo para acotar una rafaga patologica, no como politica: a ~20
 # recortes por vehiculo la cuota da para unos 2.500 vehiculos mensuales.
 FRAMES_POR_DEFECTO = 24
+
+# Cuantas lecturas pueden estar en vuelo a la vez. No acelera mas alla del limite
+# de tasa -el limitador serializa a 8 por segundo igual-; lo que evita es abrir 24
+# sockets para que 16 se queden esperando turno.
+HILOS_MAXIMOS = 8
 
 
 def frames_a_leer() -> int:
@@ -1070,7 +1076,11 @@ def leer_dominio(
     # `map` conserva el orden de entrada, asi que las lecturas se archivan en orden
     # de frame aunque terminen desordenadas. Dos corridas del mismo caso tienen que
     # producir el mismo registro.
-    with ThreadPoolExecutor(max_workers=len(elegidos)) as pool:
+    #
+    # El pool se capa en HILOS_MAXIMOS: el limitador ya serializa a 8 por segundo,
+    # asi que mas hilos que eso no acelera nada y abre sockets de mas.
+    hilos = min(len(elegidos), HILOS_MAXIMOS)
+    with ThreadPoolExecutor(max_workers=hilos) as pool:
         intentadas = list(pool.map(leer, elegidos))
 
     return replace(
