@@ -868,6 +868,34 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
     ]
     salieron = [(c, a) for c, a in armadas if a.decision is Decision.INFRACCION]
 
+    # LA ANULACION ES DE LA RAFAGA, NO DEL VEHICULO.
+    #
+    # Tres condiciones, y hacen falta las tres:
+    #
+    # - Ninguna acta salio. Emitir una multa y anular el mismo caso son cosas
+    #   incompatibles: si aunque sea una salio, el caso se cierra con `Siguiente`
+    #   y las que faltan quedan contadas en `sin_acta`, como hasta ahora.
+    # - TODOS los que cruzaron en rojo fallaron con una causa que anula. Basta uno
+    #   que fallo por algo nuestro -429, sin token- para que no conste que no habia
+    #   nada que multar.
+    # - Nadie quedo sin juzgar. Un vehiculo cuyo TIR no se pudo leer no consta que
+    #   cruzara en rojo, asi que tampoco consta que el caso este cerrado.
+    if (
+        not salieron
+        and armadas
+        and sin_juzgar == 0
+        and all(a.decision is Decision.ANULAR for _c, a in armadas)
+    ):
+        return armadas[0][1].model_copy(
+            update={
+                "motivo": (
+                    f"ninguno de los {len(armadas)} vehiculos que cruzaron en rojo "
+                    f"tiene la patente legible: " + "; ".join(fallidas)
+                ),
+                "sin_acta": len(armadas),
+            }
+        )
+
     patentes = [a.patente for _c, a in salieron]
     repetidas = {p for p in patentes if p and patentes.count(p) > 1}
     if repetidas:

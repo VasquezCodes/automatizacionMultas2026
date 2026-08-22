@@ -336,3 +336,65 @@ def test_las_lecturas_de_una_patente_repetida_tampoco_se_tiran(monkeypatch):
 
     assert v.decision is Decision.REVISION, "las dos se descartan"
     assert sorted(l["frame"] for l in v.lecturas_patente) == [3, 7]
+
+
+# --- anular la rafaga entera, y solo cuando corresponde ----------------------
+#
+# Anular es irreversible y es del CASO, no del vehiculo. Emitir una multa y anular
+# el mismo caso son cosas incompatibles: si aunque sea un acta salio, el caso se
+# cierra con `Siguiente` como hasta ahora.
+
+from triage.dominio import Decision
+from triage.veredicto import MOTIVO_SIN_DOMINIO, Veredicto, _varias_actas
+
+
+def _acta_falsa(decision, motivo="", motivo_anulacion=None):
+    return Veredicto(decision=decision, motivo=motivo,
+                     motivo_anulacion=motivo_anulacion)
+
+
+def _comunes_que_devuelven(veredictos, monkeypatch):
+    """Monkeypatchea `_acta_de` para que devuelva `veredictos` en orden."""
+    import triage.veredicto as V
+
+    pendientes = list(veredictos)
+    monkeypatch.setattr(V, "_acta_de", lambda _c, **k: pendientes.pop(0))
+
+
+def test_ninguna_acta_y_todos_sin_chapa_anula_la_rafaga(monkeypatch):
+    _comunes_que_devuelven([
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO),
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO),
+    ], monkeypatch)
+    v = _varias_actas([_Infractor(4), _Infractor(9)], comunes={})
+    assert v.decision is Decision.ANULAR
+    assert v.motivo_anulacion == MOTIVO_SIN_DOMINIO
+
+
+def test_un_acta_emitida_impide_anular(monkeypatch):
+    """EL BORDE QUE MAS CUESTA SI SALE MAL: anular tira una multa legitima."""
+    _comunes_que_devuelven([
+        _acta_falsa(Decision.INFRACCION, "cruzo en rojo"),
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO),
+    ], monkeypatch)
+    v = _varias_actas([_Infractor(4), _Infractor(9)], comunes={})
+    assert v.decision is not Decision.ANULAR
+
+
+def test_un_fallo_por_causa_nuestra_impide_anular(monkeypatch):
+    """Basta un vehiculo que no llegamos a mirar para que el caso vuelva a la cola."""
+    _comunes_que_devuelven([
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO),
+        _acta_falsa(Decision.REVISION, "429 agotado"),
+    ], monkeypatch)
+    v = _varias_actas([_Infractor(4), _Infractor(9)], comunes={})
+    assert v.decision is Decision.REVISION
+
+
+def test_un_vehiculo_sin_TIR_impide_anular(monkeypatch):
+    """No consta que cruzara en rojo, asi que no consta que no haya nada que multar."""
+    _comunes_que_devuelven([
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO),
+    ], monkeypatch)
+    v = _varias_actas([_Infractor(4)], comunes={}, sin_juzgar=1)
+    assert v.decision is not Decision.ANULAR
