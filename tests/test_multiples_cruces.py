@@ -398,3 +398,28 @@ def test_un_vehiculo_sin_TIR_impide_anular(monkeypatch):
     ], monkeypatch)
     v = _varias_actas([_Infractor(4)], comunes={}, sin_juzgar=1)
     assert v.decision is not Decision.ANULAR
+
+
+def test_la_rafaga_anulada_conserva_las_lecturas_de_TODOS(monkeypatch):
+    """Y ACA PESA MAS QUE EN LA RAMA DE REVISION.
+
+    La rama de anulacion retornaba antes de que se calculara `sobrantes`, asi que
+    arriba viajaban solo las lecturas del PRIMER vehiculo. El caso queda cerrado
+    -no vuelve a la cola- y esas lecturas son la unica evidencia de si la
+    anulacion estuvo bien: quedarse con las del primero deja la muestra sesgada
+    hacia los casos que salieron como se esperaba, que es la direccion en la que
+    los numeros de este proyecto ya mintieron una vez.
+    """
+    _comunes_que_devuelven([
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO)
+        .model_copy(update={"lecturas_patente": [{"frame": 2}]}),
+        _acta_falsa(Decision.ANULAR, "no se ubico la chapa", MOTIVO_SIN_DOMINIO)
+        .model_copy(update={"lecturas_patente": [{"frame": 5}]}),
+    ], monkeypatch)
+    v = _varias_actas([_Infractor(4), _Infractor(9)], comunes={})
+
+    assert v.decision is Decision.ANULAR
+    assert sorted(l["frame"] for l in v.lecturas_patente) == [2, 5]
+    assert sorted(l["vehiculo"] for l in v.lecturas_patente) == [4, 9], (
+        "cada lectura tiene que poder volver a su vehiculo"
+    )

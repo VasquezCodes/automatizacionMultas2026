@@ -834,6 +834,36 @@ def _analizar(
 
 
 
+def lecturas_sin_acta(armadas, emitidas: set) -> list[dict]:
+    """Las lecturas de la API de los vehiculos que NO llegaron a acta.
+
+    A cada vehiculo se le llamo a la API de patentes, conteste lo que conteste, y
+    esa respuesta es lo que despues permite revisar por que el caso salio como
+    salio. Las actas emitidas se llevan las suyas adentro, asi que sin esto se
+    pierde justo la respuesta de los vehiculos que NO se pudieron cargar — que es
+    la poblacion que hay que mirar para saber si el criterio rechaza de mas.
+
+    Perder ese lado es peor que no guardar nada: deja una muestra sesgada hacia
+    los casos que salieron bien, que es la direccion en la que los numeros de
+    este proyecto ya mintieron una vez.
+
+    `emitidas` son los `id()` de las actas que si salieron. Se comparan por
+    identidad y no por igualdad: dos actas distintas con los mismos campos son
+    iguales para pydantic, y `in` descartaria una de verdad.
+
+    Cada lectura se etiqueta con el frame en que SU vehiculo cruzo la linea. Sin
+    eso, las lecturas de varios vehiculos quedan mezcladas en una sola lista y no
+    hay forma de volver a separarlas: el `frame` que trae cada lectura es el de
+    la imagen que se leyo, y dos vehiculos pueden haberse leido en el mismo.
+    """
+    return [
+        {**lectura, "vehiculo": c.cruce.c_inicio}
+        for c, a in armadas
+        if id(a) not in emitidas
+        for lectura in a.lecturas_patente
+    ]
+
+
 def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
     """Un acta por cada vehículo que se pueda multar, y ninguna por los demás.
 
@@ -868,6 +898,13 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
     ]
     salieron = [(c, a) for c, a in armadas if a.decision is Decision.INFRACCION]
 
+    # LAS LECTURAS DE LOS QUE NO LLEGARON A ACTA NO SE TIRAN. Ver
+    # `lecturas_sin_acta`. Se calculan aca -y no despues de armar las actas-
+    # porque la rama de anulacion retorna antes, y ahi importa mas que en
+    # ninguna otra: el caso queda CERRADO y no vuelve a la cola, asi que estas
+    # lecturas son la unica evidencia de si la anulacion estuvo bien.
+    todas_las_lecturas = lecturas_sin_acta(armadas, emitidas=set())
+
     # LA ANULACION ES DE LA RAFAGA, NO DEL VEHICULO.
     #
     # Tres condiciones, y hacen falta las tres:
@@ -893,6 +930,10 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
                     f"tiene la patente legible: " + "; ".join(fallidas)
                 ),
                 "sin_acta": len(armadas),
+                # Las de TODOS, no solo las del primer vehiculo: los campos de
+                # arriba son una copia de la primera acta, y quedarse con sus
+                # lecturas dejaba afuera las de los demas.
+                "lecturas_patente": todas_las_lecturas,
             }
         )
 
@@ -910,32 +951,8 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
     pendientes = len(fallidas) + sin_juzgar
     cruzaron = len(culpables) + sin_juzgar
 
-    # LAS LECTURAS DE LOS QUE NO LLEGARON A ACTA NO SE TIRAN.
-    #
-    # A cada vehiculo se le llamo a la API de patentes, conteste lo que conteste, y
-    # esa respuesta es lo que despues permite revisar por que el caso salio como
-    # salio. Abajo solo sobreviven los que se multan, asi que sin esto se pierde
-    # justo la respuesta de los vehiculos que NO se pudieron cargar — que es la
-    # poblacion que hay que mirar para saber si el criterio rechaza de mas.
-    #
-    # Perder ese lado es peor que no guardar nada: deja una muestra sesgada hacia
-    # los casos que salieron bien, que es la direccion en la que los numeros de
-    # este proyecto ya mintieron una vez.
-    #
-    # Se comparan por identidad y no por igualdad: dos actas distintas con los
-    # mismos campos son iguales para pydantic, y `in` descartaria una de verdad.
-    #
-    # Cada lectura se etiqueta con el frame en que SU vehiculo cruzo la linea. Sin
-    # eso, las lecturas de varios vehiculos quedan mezcladas en una sola lista y no
-    # hay forma de volver a separarlas: el `frame` que trae cada lectura es el de
-    # la imagen que se leyo, y dos vehiculos pueden haberse leido en el mismo.
     emitidas = {id(a) for _c, a in salieron}
-    sobrantes = [
-        {**lectura, "vehiculo": c.cruce.c_inicio}
-        for c, a in armadas
-        if id(a) not in emitidas
-        for lectura in a.lecturas_patente
-    ]
+    sobrantes = lecturas_sin_acta(armadas, emitidas)
 
     if not salieron:
         return _revision(
