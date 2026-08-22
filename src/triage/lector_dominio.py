@@ -33,7 +33,7 @@ from enum import StrEnum
 
 import cv2
 
-from triage.chapa import Detector, recortes, ubicar
+from triage.chapa import Detector, buscar, recortes
 from triage.patente import Deteccion, ResultadoPatente, leer_patente
 from triage.patente_local import SCORE_OBJETIVO, resolver, tiene_ambiguos
 
@@ -53,6 +53,7 @@ class Causa(StrEnum):
     SIN_TOKEN = "SIN_TOKEN"          # falta PLATE_RECOGNIZER_TOKEN
     SIN_RECORTE = "SIN_RECORTE"      # la ventana quedo vacia o no se pudo codificar
     SIN_CUOTA = "SIN_CUOTA"          # 429, 500 o error de red en alguna lectura
+    SIN_DETECCION = "SIN_DETECCION"  # no llegamos a preguntarle al detector
     SIN_CHAPA = "SIN_CHAPA"          # el detector no la ubico en ningun frame
     SIN_LECTURA = "SIN_LECTURA"      # chapa ubicada, ninguna lectura con formato
     LECTURA_FLOJA = "LECTURA_FLOJA"  # formato valido, confianza insuficiente
@@ -335,13 +336,31 @@ def leer_dominio(
             causa=Causa.SIN_TOKEN,
         )
 
-    ubicacion = ubicar(imagenes, traza, detector, client)
-    if ubicacion is None:
+    busqueda = buscar(imagenes, traza, detector, client)
+    if busqueda.ubicacion is None:
+        if not busqueda.miramos:
+            # CAUSA PROPIA Y NO SIN_CUOTA, aunque las dos signifiquen "no llegamos
+            # a mirar" y ninguna de las dos anule. Son dos APIs distintas: la
+            # cuota es de PlateRecognizer y esto es el detector de Roboflow, asi
+            # que reusar SIN_CUOTA le mostraria al operador -y le dejaria escrito
+            # al caso archivado- un motivo que apunta al servicio equivocado.
+            # Cuando el token de Roboflow venza, lo que hace falta es que el
+            # registro diga eso y no "limite de tasa".
+            return Dominio(
+                texto=None,
+                motivo=(
+                    "no se pudo consultar al detector de chapas: alguna de las "
+                    "llamadas no llego a salir, o el vehiculo nunca aparecio "
+                    "entero en el cuadro"
+                ),
+                causa=Causa.SIN_DETECCION,
+            )
         return Dominio(
             texto=None,
             motivo="el detector no ubico la chapa en ningun frame del vehiculo",
             causa=Causa.SIN_CHAPA,
         )
+    ubicacion = busqueda.ubicacion
 
     trozos = recortes(
         imagenes, traza, ubicacion.ventana, ubicacion.frames, preferido

@@ -110,6 +110,20 @@ class Ubicacion:
 
 
 @dataclass(frozen=True)
+class Busqueda:
+    """Lo que salió de buscar la chapa: dónde está, y si llegamos a mirar.
+
+    Las dos cosas viajan juntas porque `ubicacion=None` sola es ambigua, y la
+    ambigüedad se paga cerrando expedientes: "el detector miró todos los frames y
+    no hay chapa" habilita anular con el motivo "sin dominio u obstruido", y "no
+    llegamos a preguntarle" no puede habilitar nada.
+    """
+
+    ubicacion: Ubicacion | None
+    miramos: bool
+
+
+@dataclass(frozen=True)
 class Detector:
     """Config del detector de chapas. Sin `api_key` no se puede localizar."""
 
@@ -137,13 +151,24 @@ def detector_del_entorno() -> Detector:
 def _chapas_en(recorte, detector: Detector, client: httpx.Client):
     """Las chapas que el detector ve en `recorte`, en coordenadas relativas.
 
-    Cualquier error devuelve lista vacía: que falle la localización nunca puede
-    tumbar el análisis del semáforo, igual que con la lectura de patente. El caso
-    va a revisión con la patente sin cargar.
+    Devuelve `[]` cuando el detector CONTESTÓ y no vio ninguna chapa, y `None`
+    cuando no llegamos a preguntarle: error de red, 401, 429, 5xx o una respuesta
+    con una forma que no entendemos.
+
+    LA DISTINCIÓN NO ES COSMÉTICA. Aguas abajo, "el detector miró y no hay chapa"
+    es `Causa.SIN_CHAPA`, que habilita cerrar el expediente con el motivo "sin
+    dominio u obstruido". Devolver `[]` ante un token vencido escribía en el acta
+    que no se veía la patente cuando lo que pasó es que no llegamos a mirarla — y
+    como esa falla es global, le pasaría a todos los casos de la cola, uno tras
+    otro.
+
+    Lo que no cambia: nunca propaga la excepción. Que falle la localización no
+    puede tumbar el análisis del semáforo, igual que con la lectura de patente.
     """
     ok, buf = cv2.imencode(".jpg", recorte)
     if not ok:
-        return []
+        # No se pudo armar la request: tampoco llegamos a preguntar.
+        return None
     cuerpo = {
         "api_key": detector.api_key,
         "inputs": {
@@ -156,14 +181,14 @@ def _chapas_en(recorte, detector: Detector, client: httpx.Client):
     try:
         r = client.post(detector.url, json=cuerpo, timeout=60.0)
         if r.status_code != 200:
-            return []
+            return None
         predicciones = r.json()["outputs"][0]["predictions"]["predictions"]
     except (httpx.HTTPError, ValueError, KeyError, IndexError):
-        return []
+        return None
 
     alto, ancho = recorte.shape[:2]
     if alto <= 0 or ancho <= 0:
-        return []
+        return None
     return [
         (Ventana(x1=(p["x"] - p["width"] / 2) / ancho,
                  y1=(p["y"] - p["height"] / 2) / alto,
@@ -210,6 +235,9 @@ def chapa_del_vehiculo(caja, chapas) -> Ventana | None:
 def _chapas_del_frame(imagen, detector: Detector, client: httpx.Client):
     """Todas las chapas del frame, en píxeles, sin lo que no puede ser una chapa.
 
+    Devuelve `None` —y no una lista vacía— si no llegamos a preguntarle al
+    detector. Ver `_chapas_en`.
+
     Se descarta por dos motivos, y hacen falta los dos:
 
     - POSICIÓN: cae sobre el texto quemado del overlay. Cubre las zonas medidas.
@@ -221,9 +249,14 @@ def _chapas_del_frame(imagen, detector: Detector, client: httpx.Client):
       separa sin tener que ensanchar la zona y arriesgar una chapa legítima que
       caiga baja y al centro.
     """
+    vistas = _chapas_en(imagen, detector, client)
+    if vistas is None:
+        # No llegamos a preguntar. Filtrar por forma y posición lo que no existe
+        # daría una lista vacía indistinguible de "el detector no vio nada".
+        return None
     alto, ancho = imagen.shape[:2]
     salida = []
-    for ventana, confianza in _chapas_en(imagen, detector, client):
+    for ventana, confianza in vistas:
         ancho_caja = (ventana.x2 - ventana.x1) * ancho
         alto_caja = (ventana.y2 - ventana.y1) * alto
         if not forma_de_chapa(ancho_caja, alto_caja):
@@ -236,8 +269,8 @@ def _chapas_del_frame(imagen, detector: Detector, client: httpx.Client):
     return salida
 
 
-def ubicar(imagenes, traza, detector: Detector, client: httpx.Client) -> Ventana | None:
-    """La ventana donde está la chapa del vehículo, relativa a SU caja.
+def buscar(imagenes, traza, detector: Detector, client: httpx.Client) -> "Busqueda":
+    """Dónde está la chapa del vehículo, y si el detector llegó a contestar.
 
     Se le pide al detector el frame COMPLETO y se reparten las chapas entre los
     vehículos. Es al revés de recortar el vehículo y buscar adentro, y es mejor por
@@ -247,22 +280,32 @@ def ubicar(imagenes, traza, detector: Detector, client: httpx.Client) -> Ventana
 
     Se prueban los frames de caja más grande que NO tocan el borde: ahí el
     vehículo está cortado por el cuadro y la chapa muchas veces quedó afuera.
+
+    `miramos` sale en `False` en cuanto UNA llamada no llegó a salir, aunque las
+    otras hayan contestado: la que falló pudo ser justo el frame donde la chapa se
+    veía, así que no consta que no se vea. Es la misma guarda conservadora con la
+    que `SIN_CUOTA` le gana a `SIN_LECTURA` del otro lado de la cadena.
     """
     if not detector:
-        return None
+        return Busqueda(ubicacion=None, miramos=False)
     alto_img, ancho_img = next(iter(imagenes.values())).shape[:2]
     enteras = [d for d in traza.detecciones if not d.toca_borde(ancho_img, alto_img)]
     if not enteras:
-        return None
+        # Todas las cajas del vehículo tocan el borde del cuadro: NUNCA se llamó al
+        # detector. Sin request no hay nada que afirmar sobre si la chapa se ve.
+        return Busqueda(ubicacion=None, miramos=False)
 
     observadas, vistos = [], []
+    miramos = True
     for d in sorted(enteras, key=lambda d: -d.area())[:FRAMES_A_PROBAR]:
         if len(observadas) >= OBSERVACIONES_SUFICIENTES:
             break
         caja = (d.x1, d.y1, d.x2, d.y2)
-        propia = chapa_del_vehiculo(
-            caja, _chapas_del_frame(imagenes[d.frame], detector, client)
-        )
+        chapas = _chapas_del_frame(imagenes[d.frame], detector, client)
+        if chapas is None:
+            miramos = False
+            continue
+        propia = chapa_del_vehiculo(caja, chapas)
         if propia is None:
             continue
         # La ventana viene relativa al FRAME; el recorte la necesita relativa a la
@@ -276,7 +319,21 @@ def ubicar(imagenes, traza, detector: Detector, client: httpx.Client) -> Ventana
         vistos.append(d.frame)
 
     ventana = ventana_propagada(observadas)
-    return None if ventana is None else Ubicacion(ventana=ventana, frames=vistos)
+    return Busqueda(
+        ubicacion=(None if ventana is None
+                   else Ubicacion(ventana=ventana, frames=vistos)),
+        miramos=miramos,
+    )
+
+
+def ubicar(imagenes, traza, detector: Detector, client: httpx.Client) -> Ubicacion | None:
+    """Sólo dónde está la chapa, sin el dato de si llegamos a preguntar.
+
+    Es la forma vieja de `buscar`, y la que sigue usando `scripts/analizar_local.py`.
+    El pipeline usa `buscar`: para decidir si un caso se cierra hace falta saber si
+    el detector contestó, y eso no cabe en un `Ubicacion | None`.
+    """
+    return buscar(imagenes, traza, detector, client).ubicacion
 
 
 def recuadro_en(traza, ventana: "Ventana", frame: int, tamano) -> tuple | None:

@@ -86,3 +86,130 @@ def test_una_linea_del_overlay_no_tiene_forma_de_chapa():
 
     assert forma_de_chapa(ancho=260, alto=22) is False, "una linea de texto"
     assert forma_de_chapa(ancho=62, alto=20) is True, "una chapa de verdad"
+
+
+# --- "no vio chapa" no es lo mismo que "no llegamos a preguntarle" ------------
+#
+# De esta distincion cuelga cerrar un expediente. `_chapas_en` se tragaba TODO
+# -error de red, 401, 429, JSON inesperado- y devolvia lista vacia, que aguas
+# abajo se lee como "el detector miro y no hay chapa" y habilita anular. Con el
+# token de Roboflow vencido eso no le pasa a un caso: le pasa a la cola entera.
+
+
+class _RespuestaFalsa:
+    def __init__(self, status_code, cuerpo=None):
+        self.status_code = status_code
+        self._cuerpo = cuerpo
+
+    def json(self):
+        return self._cuerpo
+
+
+class _ClienteFalso:
+    """Un cliente que contesta lo que se le diga, o revienta como se le diga."""
+
+    def __init__(self, respuesta=None, explota=None):
+        self.respuesta = respuesta
+        self.explota = explota
+        self.llamadas = 0
+
+    def post(self, *a, **k):
+        self.llamadas += 1
+        if self.explota is not None:
+            raise self.explota
+        return self.respuesta
+
+
+def _imagen(alto=400, ancho=600):
+    import numpy as np
+
+    return np.zeros((alto, ancho, 3), dtype=np.uint8)
+
+
+def _respuesta_con(predicciones):
+    return _RespuestaFalsa(
+        200, {"outputs": [{"predictions": {"predictions": predicciones}}]}
+    )
+
+
+def test_el_detector_que_contesta_sin_chapas_devuelve_lista_vacia():
+    """Miro y no hay nada. Eso SI es una afirmacion sobre la imagen."""
+    from triage.chapa import _chapas_en, Detector
+
+    cliente = _ClienteFalso(respuesta=_respuesta_con([]))
+    assert _chapas_en(_imagen(), Detector("k", "w", "f"), cliente) == []
+
+
+def test_una_caida_de_red_del_detector_no_es_lista_vacia_sino_None():
+    """No llegamos a preguntar. Aguas abajo eso no puede cerrar un expediente."""
+    import httpx
+
+    from triage.chapa import _chapas_en, Detector
+
+    cliente = _ClienteFalso(explota=httpx.ConnectError("sin red"))
+    assert _chapas_en(_imagen(), Detector("k", "w", "f"), cliente) is None
+
+
+def test_un_401_del_detector_tampoco_es_lista_vacia():
+    """Token vencido o creditos agotados: la falla es nuestra, no de la imagen."""
+    from triage.chapa import _chapas_en, Detector
+
+    cliente = _ClienteFalso(respuesta=_RespuestaFalsa(401))
+    assert _chapas_en(_imagen(), Detector("k", "w", "f"), cliente) is None
+
+
+def test_el_frame_propaga_el_no_llegamos_a_preguntar():
+    """`_chapas_del_frame` filtra por forma y posicion, y eso sobre None no aplica."""
+    from triage.chapa import _chapas_del_frame, Detector
+
+    cliente = _ClienteFalso(respuesta=_RespuestaFalsa(500))
+    assert _chapas_del_frame(_imagen(), Detector("k", "w", "f"), cliente) is None
+
+
+def _traza_entera():
+    from triage.vehiculos import Deteccion, Traza
+
+    return Traza(track_id=1, detecciones=[
+        Deteccion(frame=0, track_id=1, x1=100, y1=80, x2=460, y2=300, confianza=0.9),
+        Deteccion(frame=1, track_id=1, x1=150, y1=100, x2=400, y2=260, confianza=0.9),
+    ])
+
+
+def test_si_el_detector_contesta_y_no_ve_chapa_consta_que_miramos(monkeypatch):
+    """El caso legitimo de anulacion: la API miro todos los frames y no hay chapa."""
+    import triage.chapa as C
+
+    monkeypatch.setattr(C, "_chapas_en", lambda *a, **k: [])
+    b = C.buscar({0: _imagen(), 1: _imagen()}, _traza_entera(),
+                 C.Detector("k", "w", "f"), client=None)
+    assert b.ubicacion is None
+    assert b.miramos is True
+
+
+def test_si_una_sola_llamada_no_salio_no_consta_que_miramos(monkeypatch):
+    """Basta una que no llego: pudo ser justo el frame donde se veia la chapa."""
+    import triage.chapa as C
+
+    respuestas = iter([None, []])
+    monkeypatch.setattr(C, "_chapas_en", lambda *a, **k: next(respuestas))
+    b = C.buscar({0: _imagen(), 1: _imagen()}, _traza_entera(),
+                 C.Detector("k", "w", "f"), client=None)
+    assert b.ubicacion is None
+    assert b.miramos is False
+
+
+def test_si_todas_las_cajas_tocan_el_borde_no_se_llamo_al_detector(monkeypatch):
+    """Sin un frame entero que mandarle, no hubo request: no miramos nada."""
+    import triage.chapa as C
+    from triage.vehiculos import Deteccion, Traza
+
+    llamadas = []
+    monkeypatch.setattr(C, "_chapas_en",
+                        lambda *a, **k: llamadas.append(1) or [])
+    traza = Traza(track_id=1, detecciones=[
+        Deteccion(frame=0, track_id=1, x1=0, y1=0, x2=600, y2=400, confianza=0.9),
+    ])
+    b = C.buscar({0: _imagen()}, traza, C.Detector("k", "w", "f"), client=None)
+    assert b.ubicacion is None
+    assert b.miramos is False
+    assert llamadas == [], "se llamo al detector con una caja cortada por el cuadro"

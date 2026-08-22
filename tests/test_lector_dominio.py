@@ -208,7 +208,7 @@ def test_las_lecturas_llegan_desde_la_respuesta_HTTP_hasta_el_Dominio(monkeypatc
     import numpy as np
 
     import triage.lector_dominio as LD
-    from triage.chapa import Ubicacion
+    from triage.chapa import Busqueda, Ubicacion
 
     respuesta = json.loads(
         (Path(__file__).parent / "datos" / "platerecognizer_812B_chapa_chilena.json")
@@ -216,7 +216,8 @@ def test_las_lecturas_llegan_desde_la_respuesta_HTTP_hasta_el_Dominio(monkeypatc
     )
     # Dos frames: la chapa se lee en varios y cada lectura tiene que quedar.
     chapa = np.full((30, 90, 3), 200, np.uint8)
-    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[4, 7]))
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[4, 7]), miramos=True))
     monkeypatch.setattr(LD, "recortes", lambda *a, **k: [(4, chapa), (7, chapa)])
 
     cliente = httpx.Client(
@@ -244,12 +245,13 @@ def test_las_lecturas_quedan_aunque_la_patente_no_se_pueda_cargar(monkeypatch):
     import numpy as np
 
     import triage.lector_dominio as LD
-    from triage.chapa import Ubicacion
+    from triage.chapa import Busqueda, Ubicacion
 
     # Sin formato argentino: `decidir` no carga nada y el caso va a revision.
     sin_formato = {"results": [{"plate": "xxxx99", "score": 0.9,
                                 "candidates": [{"plate": "xxxx99", "score": 0.9}]}]}
-    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[2]))
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[2]), miramos=True))
     monkeypatch.setattr(LD, "recortes",
                         lambda *a, **k: [(2, np.full((30, 90, 3), 200, np.uint8))])
     cliente = httpx.Client(
@@ -272,9 +274,10 @@ def test_una_respuesta_hostil_no_tumba_el_analisis(monkeypatch):
     import numpy as np
 
     import triage.lector_dominio as LD
-    from triage.chapa import Ubicacion
+    from triage.chapa import Busqueda, Ubicacion
 
-    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[2]))
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[2]), miramos=True))
     monkeypatch.setattr(LD, "recortes",
                         lambda *a, **k: [(2, np.full((30, 90, 3), 200, np.uint8))])
     for cuerpo in ({"results": None}, {"results": [{"plate": None}]}, [], "texto"):
@@ -414,7 +417,7 @@ def test_solo_dos_causas_habilitan_anular():
     """
     assert CAUSAS_QUE_ANULAN == frozenset({Causa.SIN_CHAPA, Causa.SIN_LECTURA})
     nuestras = {Causa.SIN_DETECTOR, Causa.SIN_TOKEN, Causa.SIN_RECORTE,
-                Causa.SIN_CUOTA}
+                Causa.SIN_CUOTA, Causa.SIN_DETECCION}
     assert not (nuestras & CAUSAS_QUE_ANULAN), "una falla nuestra nunca cierra un caso"
 
 
@@ -429,11 +432,11 @@ def _chapa():
 
 def _monta_cadena(monkeypatch, cuantos_frames):
     import triage.lector_dominio as LD
-    from triage.chapa import Ubicacion
+    from triage.chapa import Busqueda, Ubicacion
 
     frames = list(range(cuantos_frames))
-    monkeypatch.setattr(LD, "ubicar",
-                        lambda *a, **k: Ubicacion(ventana="V", frames=frames))
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=frames), miramos=True))
     monkeypatch.setattr(LD, "recortes",
                         lambda *a, **k: [(f, _chapa()) for f in frames])
     return LD
@@ -564,22 +567,73 @@ def test_sin_token_la_causa_no_anula():
 
 
 def test_chapa_no_ubicada_es_SIN_CHAPA_y_si_anula(monkeypatch):
-    """La API ni llego a correr, pero el detector MIRO todos los frames y no vio
-    chapa. Eso es una afirmacion sobre la imagen, no sobre nuestra infraestructura."""
-    import triage.lector_dominio as LD
+    """EL DETECTOR CONTESTO Y NO VIO CHAPA. Eso si habilita cerrar el caso.
 
-    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: None)
+    El comentario que estaba aca decia "la API ni llego a correr, pero el detector
+    MIRO todos los frames", y esa segunda mitad no era cierta: `ubicar` devolvia
+    `None` tanto cuando el detector contestaba sin ver nada como cuando la llamada
+    no salia. Lo que hace que esta rama anule es `miramos=True`, y por eso va
+    escrito en el test.
+    """
+    import triage.lector_dominio as LD
+    from triage.chapa import Busqueda
+
+    monkeypatch.setattr(LD, "buscar",
+                        lambda *a, **k: Busqueda(ubicacion=None, miramos=True))
     d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
                         client=None)
     assert d.causa is Causa.SIN_CHAPA
     assert d.causa in CAUSAS_QUE_ANULAN
 
 
+def test_si_no_llegamos_a_preguntarle_al_detector_no_se_anula(monkeypatch):
+    """EL INCIDENTE QUE ESTO IMPIDE.
+
+    Token de Roboflow vencido, creditos agotados, 429, 5xx o red caida: el
+    detector devolvia lista vacia en todos los frames y el caso salia SIN_CHAPA,
+    o sea el bot apretando Anular con el motivo "sin dominio u obstruido". Y como
+    la falla es global, le pasaba a la cola entera, un expediente tras otro.
+    """
+    import triage.lector_dominio as LD
+    from triage.chapa import Busqueda
+
+    monkeypatch.setattr(LD, "buscar",
+                        lambda *a, **k: Busqueda(ubicacion=None, miramos=False))
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
+                        client=None)
+    assert d.causa is Causa.SIN_DETECCION
+    assert d.causa not in CAUSAS_QUE_ANULAN
+
+
+def test_sin_un_frame_entero_que_mandar_tampoco_se_anula():
+    """Todas las cajas del vehiculo tocan el borde: no hubo ni una request.
+
+    Va por `buscar` de verdad, sin monkeypatch, porque lo que se fija es que esa
+    rama -que corta antes de llamar al detector- caiga del lado que NO cierra el
+    expediente.
+    """
+    import numpy as np
+
+    from triage.chapa import Detector
+    from triage.lector_dominio import leer_dominio
+    from triage.vehiculos import Deteccion, Traza
+
+    imagen = np.zeros((400, 600, 3), dtype=np.uint8)
+    traza = Traza(track_id=1, detecciones=[
+        Deteccion(frame=0, track_id=1, x1=0, y1=0, x2=600, y2=400, confianza=0.9),
+    ])
+    d = leer_dominio(imagenes={0: imagen}, traza=traza, api_key="x",
+                     detector=Detector("k", "w", "f"), client=None)
+    assert d.causa is Causa.SIN_DETECCION
+    assert d.causa not in CAUSAS_QUE_ANULAN
+
+
 def test_ventana_vacia_es_SIN_RECORTE_y_no_anula(monkeypatch):
     import triage.lector_dominio as LD
-    from triage.chapa import Ubicacion
+    from triage.chapa import Busqueda, Ubicacion
 
-    monkeypatch.setattr(LD, "ubicar", lambda *a, **k: Ubicacion(ventana="V", frames=[1]))
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[1]), miramos=True))
     monkeypatch.setattr(LD, "recortes", lambda *a, **k: [])
     d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
                         client=None)
