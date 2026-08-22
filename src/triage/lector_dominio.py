@@ -84,10 +84,15 @@ HILOS_MAXIMOS = 8
 
 
 def frames_a_leer() -> int:
+    # Un valor no positivo no se respeta: con `0` el corte deja la lista vacia y el
+    # caso sale con "no se pudo codificar el recorte", que apunta al lugar
+    # equivocado; con un negativo, `trozos[:-3]` DESCARTA los ultimos tres en vez de
+    # capar. En los dos casos la config estaria decidiendo algo que no quiso decir.
     try:
-        return int(os.environ.get("PLATE_RECOGNIZER_FRAMES", FRAMES_POR_DEFECTO))
+        techo = int(os.environ.get("PLATE_RECOGNIZER_FRAMES", FRAMES_POR_DEFECTO))
     except ValueError:
         return FRAMES_POR_DEFECTO
+    return techo if techo > 0 else FRAMES_POR_DEFECTO
 
 # Ancho minimo, en pixeles, del recorte que se manda a leer.
 #
@@ -278,7 +283,8 @@ def leer_dominio(
     imagenes, traza, api_key: str, detector: Detector, client,
     preferido=None, limitador=None,
 ) -> Dominio:
-    """Ubica la chapa del infractor, la lee en TODOS sus frames y decide.
+    """Ubica la chapa del infractor, la lee en todos sus frames, hasta el techo de
+    `frames_a_leer()`, y decide.
 
     `preferido` es normalmente `foto1`, el frame del acta. Desempata entre los
     frames donde el detector vio la chapa; no manda sobre ellos.

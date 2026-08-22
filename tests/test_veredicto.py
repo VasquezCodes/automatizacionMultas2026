@@ -595,6 +595,50 @@ def test_el_limitador_es_uno_solo_para_toda_la_rafaga(monkeypatch):
     assert vistos[0] is vistos[1] is not None, "el mismo objeto para los dos"
 
 
+def test_analizar_construye_un_limitador_de_verdad(monkeypatch):
+    """LA LINEA QUE PUEDE BORRARSE SIN QUE NADIE SE ENTERE.
+
+    El test de arriba prueba el TRANSPORTE con un `comunes` armado a mano. Este
+    prueba el SITIO DE CONSTRUCCION, que es lo que falla en silencio: sin la linea
+    de `_analizar`, `_acta_de` toma su default `None`, `leer_patente` trata `None`
+    como "sin limite", y se vuelve a las rafagas sin limitar del 20/08 —40% de
+    429— sin que ningun test se ponga rojo.
+    """
+    import numpy as np
+    import triage.veredicto as V
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from triage.cuota import Limitador
+
+    vistos = []
+
+    def espiar(_elegido, **comunes):
+        vistos.append(comunes.get("limitador"))
+        return V.Veredicto(decision=V.Decision.REVISION, motivo="espiado")
+
+    monkeypatch.setattr(V, "_acta_de", espiar)
+    # Ninguna de estas piezas pesadas -deteccion, seguimiento, cruces- importa
+    # para lo que se mide aca: solo hace falta que `_analizar` llegue a armar
+    # `comunes` y a llamar a `_acta_de`, sin infractores de por medio.
+    monkeypatch.setattr(V, "leer_rafaga", lambda imagenes, clave: [])
+    monkeypatch.setattr(V, "ordenar_temporalmente", lambda lecturas: [])
+    monkeypatch.setattr(V, "fases_consensuadas", lambda *a, **kw: {})
+    monkeypatch.setattr(V, "detectar_cajas", lambda imagenes: {})
+    monkeypatch.setattr(V, "asociar", lambda cajas, instantes=None: [])
+    monkeypatch.setattr(V, "analizar_cruces", lambda **kw: [])
+    monkeypatch.setattr(V, "contar_mano_contraria", lambda *a, **kw: 0)
+
+    imagenes = {1: np.zeros((10, 10, 3), np.uint8)}
+    config = SimpleNamespace(linea=None, tramos_salida=None)
+    repo = SimpleNamespace(ruta=Path("datos/camaras.json"))
+
+    V._analizar(imagenes, [], config, repo, "x", clave="FOTOS/sf/3/F14/A")
+
+    assert vistos, "`_acta_de` ni siquiera se llamo: el armado de la rafaga no sirve"
+    assert isinstance(vistos[0], Limitador)
+
+
 # --- las fases aprendidas sobreviven al reinicio del servicio -----------------
 #
 # EL CASO QUE LO DESTAPO: `san_francisco/F14/A`, rafaga del 17/08. El overlay dice

@@ -411,10 +411,11 @@ def test_se_leen_todos_los_recortes_y_no_se_corta_al_primer_acierto(monkeypatch)
         llamadas.append(1)
         return httpx.Response(200, json=cuerpo)
 
-    d = LD.leer_dominio(
-        imagenes={}, traza=None, api_key="x", detector=object(),
-        client=httpx.Client(transport=httpx.MockTransport(responder)),
-    )
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cliente:
+        d = LD.leer_dominio(
+            imagenes={}, traza=None, api_key="x", detector=object(),
+            client=cliente,
+        )
     assert len(llamadas) == 9, "una llamada por recorte, sin cortar"
     assert len(d.lecturas) == 9
     assert d.texto == "AB123CX"
@@ -431,11 +432,23 @@ def test_hay_un_techo_configurable_para_una_rafaga_patologica(monkeypatch):
         llamadas.append(1)
         return httpx.Response(200, json={"results": []})
 
-    LD.leer_dominio(
-        imagenes={}, traza=None, api_key="x", detector=object(),
-        client=httpx.Client(transport=httpx.MockTransport(responder)),
-    )
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cliente:
+        LD.leer_dominio(
+            imagenes={}, traza=None, api_key="x", detector=object(),
+            client=cliente,
+        )
     assert len(llamadas) == 4
+
+
+def test_un_techo_no_positivo_cae_al_default(monkeypatch):
+    """`0` deja el corte vacio -motivo equivocado- y un negativo DESCARTA en vez
+    de capar (`trozos[:-3]` se queda sin los ultimos tres). Ninguno de los dos es
+    lo que la config quiso decir, asi que caen al default."""
+    from triage.lector_dominio import FRAMES_POR_DEFECTO, frames_a_leer
+
+    for valor in ("0", "-3", "ocho"):
+        monkeypatch.setenv("PLATE_RECOGNIZER_FRAMES", valor)
+        assert frames_a_leer() == FRAMES_POR_DEFECTO, valor
 
 
 def test_las_lecturas_conservan_el_orden_de_los_frames(monkeypatch):
@@ -447,11 +460,11 @@ def test_las_lecturas_conservan_el_orden_de_los_frames(monkeypatch):
     import httpx
 
     LD = _monta_cadena(monkeypatch, 6)
-    LD_client = httpx.Client(
+    with httpx.Client(
         transport=httpx.MockTransport(lambda _p: httpx.Response(200, json={"results": []}))
-    )
-    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
-                        client=LD_client)
+    ) as LD_client:
+        d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(),
+                            client=LD_client)
     assert [l.frame for l in d.lecturas] == [0, 1, 2, 3, 4, 5]
 
 
@@ -469,13 +482,14 @@ def test_se_pide_turno_una_vez_por_recorte(monkeypatch):
             with candado:
                 turnos.append(1)
 
-    LD.leer_dominio(
-        imagenes={}, traza=None, api_key="x", detector=object(),
-        client=httpx.Client(
-            transport=httpx.MockTransport(lambda _p: httpx.Response(200, json={"results": []}))
-        ),
-        limitador=LimitadorFalso(),
-    )
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _p: httpx.Response(200, json={"results": []}))
+    ) as cliente:
+        LD.leer_dominio(
+            imagenes={}, traza=None, api_key="x", detector=object(),
+            client=cliente,
+            limitador=LimitadorFalso(),
+        )
     assert len(turnos) == 7
 
 
