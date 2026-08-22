@@ -303,3 +303,45 @@ def test_por_defecto_la_ventana_es_UNA_sola_multa(tmp_path):
     # El mismo vehiculo multado dos veces con otra en el medio: la primera ya salio
     # de la ventana, asi que la tercera no se frena por parecerse a ella.
     assert r.patentes_multadas() == {"AAA111"}
+
+
+# --- las anulaciones del bot -------------------------------------------------
+
+
+def test_anular_equivale_a_que_una_persona_rechace(tmp_path):
+    """El equivalente humano de ANULAR es RECHAZADO, el mismo de NO_INFRACCION.
+
+    Que dos decisiones del motor mapeen al mismo desenlace humano es correcto: las
+    dos significan que no se emite multa, y el portal no distingue cual de las dos
+    fue. Sin el mapa, toda anulacion del motor contaria como desacuerdo con el
+    operador aunque los dos hayan hecho exactamente lo mismo.
+    """
+    from triage.dominio import Decision
+    from triage.registro import Registro
+    from triage.veredicto import Veredicto
+
+    repo = Registro(tmp_path / "r.db")
+    v = Veredicto(decision=Decision.ANULAR, motivo="sin dominio",
+                  motivo_anulacion="SIN_DOMINIO")
+    fila = repo.registrar_veredicto(evento_id="e1", veredicto=v, ciego=True)
+    repo.registrar_decision(fila, "RECHAZADO")
+    assert repo.metricas()["coincidencias"] == 1
+
+
+def test_lo_que_anulo_el_bot_no_cuenta_como_coincidencia(tmp_path):
+    """MISMO MOTIVO QUE APROBADO_BOT: no es la opinion de una persona.
+
+    Contar la decision que el propio bot ejecuto como si un operador la hubiera
+    confirmado mide al motor contra si mismo, que es la direccion en la que los
+    numeros de este proyecto ya mintieron una vez.
+    """
+    from triage.dominio import Decision
+    from triage.registro import RECHAZADO_BOT, Registro
+    from triage.veredicto import Veredicto
+
+    repo = Registro(tmp_path / "r.db")
+    v = Veredicto(decision=Decision.ANULAR, motivo="sin dominio",
+                  motivo_anulacion="SIN_DOMINIO")
+    fila = repo.registrar_veredicto(evento_id="e2", veredicto=v, ciego=True)
+    repo.registrar_decision(fila, RECHAZADO_BOT)
+    assert repo.metricas()["ciegos"] == 0, "no entra en la comparacion"

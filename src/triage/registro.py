@@ -45,6 +45,14 @@ APROBADO_BOT = "APROBADO_BOT"
 # 3 actas se ve identico a uno que emitio las 3 y la perdida es invisible.
 APROBADO_PARCIAL_BOT = "APROBADO_PARCIAL_BOT"
 
+# El bot anulo el caso solo. `RECHAZADO` a secas es lo que ya anota el portal
+# cuando una persona aprieta Anular (`DESENLACES` en `asistente.js`), asi que el
+# nombre sale de `nombreDelDesenlace` sin tocar nada. Se separa del humano por lo
+# mismo que APROBADO_BOT: no es la opinion de una persona sobre el veredicto, es
+# el propio veredicto ejecutado, y contarlo como coincidencia mide al motor
+# contra si mismo.
+RECHAZADO_BOT = "RECHAZADO_BOT"
+
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS eventos (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -272,13 +280,20 @@ class Registro:
         error del motor. Se cuentan aparte porque dicen algo distinto y también
         útil: que el caso no era obvio tampoco para la persona.
         """
-        equivalente = {"INFRACCION": "APROBADO", "NO_INFRACCION": "RECHAZADO"}
+        equivalente = {
+            "INFRACCION": "APROBADO",
+            "NO_INFRACCION": "RECHAZADO",
+            # No se emite multa, igual que NO_INFRACCION. El portal no distingue
+            # cual de las dos decisiones del motor lo cerro.
+            "ANULAR": "RECHAZADO",
+        }
         with self._conexion() as con:
             filas = con.execute(
                 "SELECT decision, decision_humana FROM eventos "
                 "WHERE ciego = 1 AND decision_humana IS NOT NULL "
-                "AND decision_humana NOT IN (?, ?, ?, ?)",
-                (SALTEADO, SALTEADO_BOT, APROBADO_BOT, APROBADO_PARCIAL_BOT),
+                "AND decision_humana NOT IN (?, ?, ?, ?, ?)",
+                (SALTEADO, SALTEADO_BOT, APROBADO_BOT, APROBADO_PARCIAL_BOT,
+                 RECHAZADO_BOT),
             ).fetchall()
             total = con.execute("SELECT COUNT(*) AS n FROM eventos").fetchone()["n"]
             abstenciones = con.execute(
