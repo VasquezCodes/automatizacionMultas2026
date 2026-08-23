@@ -442,12 +442,12 @@ def _monta_cadena(monkeypatch, cuantos_frames):
     return LD
 
 
-def test_se_leen_todos_los_recortes_y_no_se_corta_al_primer_acierto(monkeypatch):
-    """CORTAR DEJABA LA CUOTA SIN USAR.
+def test_no_se_corta_al_primer_acierto(monkeypatch):
+    """CORTAR EN LA PRIMERA LECTURA TIRA LA VOTACION.
 
-    Con 50.000 lecturas al mes, parar en la primera lectura buena no ahorra nada
-    que importe y tira la votacion: la segunda opinion sobre una letra ambigua
-    sale de cuantos frames coinciden.
+    La segunda opinion sobre una letra ambigua sale de cuantos frames coinciden,
+    asi que parar apenas una lectura alcanza deja la decision sin el dato con el
+    que se decide. Se sigue leyendo hasta juntar `APOYO_SUFICIENTE`.
     """
     import httpx
 
@@ -464,9 +464,38 @@ def test_se_leen_todos_los_recortes_y_no_se_corta_al_primer_acierto(monkeypatch)
             imagenes={}, traza=None, api_key="x", detector=object(),
             client=cliente,
         )
-    assert len(llamadas) == 9, "una llamada por recorte, sin cortar"
-    assert len(d.lecturas) == 9
+    assert len(llamadas) > 1, "una sola lectura no es una votacion"
+    assert len(llamadas) == LD.APOYO_SUFICIENTE
+    assert len(d.lecturas) == LD.APOYO_SUFICIENTE
     assert d.texto == "AB123CX"
+
+
+def test_sin_consenso_se_leen_todos_los_recortes(monkeypatch):
+    """El corte por apoyo NO puede achicar el caso dificil.
+
+    Si ninguna lectura junta apoyo, la evidencia que hay es toda la que se pueda
+    juntar: ahi el techo vuelve a ser el unico limite. Sin esta garantia, el corte
+    por tandas seria un techo bajo disfrazado.
+    """
+    import httpx
+
+    LD = _monta_cadena(monkeypatch, 9)
+    llamadas = []
+
+    def responder(_p):
+        llamadas.append(1)
+        # Una patente distinta por llamada: ningun texto junta apoyo.
+        return httpx.Response(200, json={
+            "results": [{"plate": f"ab12{len(llamadas)}cx", "score": 0.99}]
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cliente:
+        d = LD.leer_dominio(
+            imagenes={}, traza=None, api_key="x", detector=object(),
+            client=cliente,
+        )
+    assert len(llamadas) == 9, "sin consenso se lee todo lo que hay"
+    assert len(d.lecturas) == 9
 
 
 def test_hay_un_techo_configurable_para_una_rafaga_patologica(monkeypatch):
@@ -639,3 +668,34 @@ def test_ventana_vacia_es_SIN_RECORTE_y_no_anula(monkeypatch):
                         client=None)
     assert d.causa is Causa.SIN_RECORTE
     assert d.causa not in CAUSAS_QUE_ANULAN
+
+
+def test_se_deja_de_leer_cuando_una_patente_ya_tiene_apoyo_suficiente(monkeypatch):
+    """El que se resuelve al primer intento no tiene que gastar el techo entero.
+
+    Medido sobre 56 vehiculos de las rafagas del 22 y 23/08: 710 llamadas para
+    133 lecturas utiles. El 81% volvio vacio, y las buenas se concentran al
+    principio del orden -que `recortes` ya ordena por calidad-: el primer acierto
+    de cada vehiculo cae en la mediana del intento 1.
+    """
+    import httpx
+
+    LD = _monta_cadena(monkeypatch, 10)
+    llamadas = []
+    cuerpo = {"results": [{"plate": "ab123cx", "score": 0.99}]}
+
+    def responder(_p):
+        llamadas.append(1)
+        return httpx.Response(200, json=cuerpo)
+
+    with httpx.Client(transport=httpx.MockTransport(responder)) as cliente:
+        d = LD.leer_dominio(
+            imagenes={}, traza=None, api_key="x", detector=object(),
+            client=cliente,
+        )
+
+    assert d.texto == "AB123CX"
+    assert len(llamadas) == LD.APOYO_SUFICIENTE, (
+        f"con las tres primeras coincidiendo alcanza; se hicieron {len(llamadas)}"
+    )
+    assert [l.frame for l in d.lecturas] == [0, 1, 2], "se archiva lo leido, en orden"

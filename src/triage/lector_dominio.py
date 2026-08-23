@@ -78,6 +78,24 @@ CAUSAS_QUE_ANULAN = frozenset({Causa.SIN_CHAPA, Causa.SIN_LECTURA})
 # recortes por vehiculo la cuota da para unos 2.500 vehiculos mensuales.
 FRAMES_POR_DEFECTO = 24
 
+# CUANTAS LECTURAS COINCIDENTES ALCANZAN PARA DEJAR DE LEER.
+#
+# Sacar el corte al primer acierto fue correcto: la confirmacion de una letra
+# ambigua sale de cuantos frames coinciden, y cortando en la primera lectura no
+# quedaba con que votar. Pero seguir leyendo DESPUES de que un texto junto el
+# apoyo que se le va a exigir no agrega nada -el ganador ya esta y ninguna lectura
+# posterior lo mueve-, y cada llamada de mas es cuota y es latencia.
+#
+# Medido sobre 56 vehiculos de las rafagas del 22 y 23/08: 710 llamadas para 133
+# lecturas utiles. El 81% volvio vacio. Las buenas se concentran al principio del
+# orden -que `recortes` ya ordena por calidad-: el primer acierto de cada vehiculo
+# cae en la mediana del intento 1, y del intento 8 en adelante sale solo el 17%.
+#
+# Tres y no dos: dos lecturas iguales es tambien lo que hoy exige `resolver` para
+# confirmar una letra ambigua, asi que cortar en dos dejaria a la confirmacion sin
+# margen ante una tercera lectura discrepante.
+APOYO_SUFICIENTE = 3
+
 # Cuantas lecturas pueden estar en vuelo a la vez. No acelera mas alla del limite
 # de tasa -el limitador serializa a 8 por segundo igual-; lo que evita es abrir 24
 # sockets para que 16 se queden esperando turno.
@@ -295,6 +313,19 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
     )
 
 
+def _hay_apoyo_suficiente(intentadas: list[tuple[int, "ResultadoPatente"]]) -> bool:
+    """Si algun texto ya junto `APOYO_SUFICIENTE` lecturas coincidentes.
+
+    Se cuenta sobre las MISMAS lecturas que va a contar `decidir` -formato valido
+    y texto no vacio-, para que el corte no pueda dejar afuera evidencia que la
+    decision si iba a usar.
+    """
+    validas = Counter(
+        l.texto for _f, l in intentadas if l.formato_valido and l.texto
+    )
+    return bool(validas) and max(validas.values()) >= APOYO_SUFICIENTE
+
+
 def leer_dominio(
     imagenes, traza, api_key: str, detector: Detector, client,
     preferido=None, limitador=None,
@@ -389,15 +420,30 @@ def leer_dominio(
             jpg, api_key=api_key, client=client, limitador=limitador
         )
 
-    # `map` conserva el orden de entrada, asi que las lecturas se archivan en orden
-    # de frame aunque terminen desordenadas. Dos corridas del mismo caso tienen que
-    # producir el mismo registro.
+    # SE LEE POR TANDAS Y SE CORTA CUANDO YA HAY APOYO.
+    #
+    # De una sola tanda con todo, el vehiculo cuya chapa se lee al primer intento
+    # gastaba el techo entero igual. Con tandas, el caso facil sale en una y el
+    # dificil sigue leyendo como antes.
+    #
+    # La tanda mide `APOYO_SUFICIENTE` porque es el minimo con el que se puede
+    # terminar: pedir menos garantiza una segunda vuelta y pedir mas gasta de mas
+    # en el caso facil, que es el comun.
+    #
+    # `map` conserva el orden de entrada y las tandas van en orden, asi que las
+    # lecturas se archivan en orden de frame aunque terminen desordenadas. Dos
+    # corridas del mismo caso tienen que producir el mismo registro.
     #
     # El pool se capa en HILOS_MAXIMOS: el limitador ya serializa a 8 por segundo,
     # asi que mas hilos que eso no acelera nada y abre sockets de mas.
-    hilos = min(len(elegidos), HILOS_MAXIMOS)
-    with ThreadPoolExecutor(max_workers=hilos) as pool:
-        intentadas = list(pool.map(leer, elegidos))
+    intentadas: list[tuple[int, ResultadoPatente]] = []
+    for desde in range(0, len(elegidos), APOYO_SUFICIENTE):
+        tanda = elegidos[desde : desde + APOYO_SUFICIENTE]
+        hilos = min(len(tanda), HILOS_MAXIMOS)
+        with ThreadPoolExecutor(max_workers=hilos) as pool:
+            intentadas += list(pool.map(leer, tanda))
+        if _hay_apoyo_suficiente(intentadas):
+            break
 
     return replace(
         decidir(intentadas),
