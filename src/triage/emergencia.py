@@ -112,13 +112,24 @@ ESCALA_RECORTE = 2.0
 BANDAS = 3
 ALTURA_DE_BANDA = 736
 
-# Y SE MIRA TAMBIÉN LA IMAGEN ESPEJADA.
+# LAS BANDAS SE MIRAN ESPEJADAS, Y SÓLO ESPEJADAS.
 #
 # Los vehículos de emergencia llevan el rótulo invertido en el capó justamente
-# para que se lea derecho en el retrovisor del que va adelante. Sobre ese
+# para que se lea derecho en el retrovisor del que va adelante. Sobre el
 # patrullero, la lectura que da la marca es la espejada en los DOS frames; sin
-# espejar, la mejor lectura queda a 2 letras y no entra en la tolerancia.
-ESPEJAR = True
+# espejar, la mejor queda a 2 letras y no entra en la tolerancia.
+#
+# La banda en orientación normal se sacó por costo: son 3 llamadas de OCR por
+# frame que en las dos marcas medidas -el patrullero y la ambulancia de la
+# 000019- no aportaron NINGUNA lectura. La ambulancia se detecta por el recorte
+# entero, que sigue estando y va en orientación normal.
+#
+# LO QUE ESTO DEJA AFUERA, dicho para que se pueda revisar: un rótulo escrito
+# derecho, chico, que el recorte entero no alcance a resolver. No apareció en
+# ninguno de los dos casos medidos, pero tampoco hay evidencia de que no exista.
+# Si alguna vez un vehículo oficial se escapa con el rótulo derecho, ésta es la
+# primera perilla a mover.
+BANDAS_EN_ORIENTACION_NORMAL = False
 
 
 @dataclass(frozen=True)
@@ -269,9 +280,9 @@ def leer_rotulacion(imagenes, traza, frames_a_mirar: int = FRAMES_A_MIRAR) -> di
             escala = ALTURA_DE_BANDA / banda.shape[0]
             grande = cv2.resize(banda, None, fx=escala, fy=escala,
                                 interpolation=cv2.INTER_CUBIC)
-            yield grande
-            if ESPEJAR:
-                yield cv2.flip(grande, 1)
+            if BANDAS_EN_ORIENTACION_NORMAL:
+                yield grande
+            yield cv2.flip(grande, 1)
 
     textos: dict[int, list[str]] = {}
     for d in elegidas:
