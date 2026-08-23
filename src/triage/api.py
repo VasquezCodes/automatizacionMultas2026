@@ -3,6 +3,7 @@
 import logging
 import os
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -179,15 +180,42 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
         clave = pedido.clave or (clave_camara(pedido.url) if pedido.url else None)
         if not clave:
             raise HTTPException(422, "hay que indicar `clave` o `url` de la cámara")
-        repo.guardar(
-            ConfigCamara(
-                clave=clave,
-                linea=LineaDetencion(pedido.x1, pedido.y1, pedido.x2, pedido.y2),
-                salida=tuple((int(x), int(y)) for x, y in pedido.salida),
+        linea = LineaDetencion(pedido.x1, pedido.y1, pedido.x2, pedido.y2)
+        salida = tuple((int(x), int(y)) for x, y in pedido.salida)
+
+        # RECALIBRAR ES REMARCAR LAS LINEAS, NO REINICIAR LA CAMARA.
+        #
+        # `guardar` escribe la entrada entera y este endpoint solo arma cuatro
+        # campos, asi que todo lo demas volvia a su default. Entre eso viaja
+        # `margen_lampara`, que NO es una preferencia sino una MEDICION: cuanto
+        # tarda la lampara de esa esquina en cambiar despues de que el contador del
+        # overlay arranca el rojo. Perderla al mover una linea hace que vuelvan a
+        # salir actas con el semaforo en amarillo, que es exactamente lo que el
+        # margen existe para evitar — y sin que nadie se entere, porque la linea
+        # nueva si quedo bien.
+        #
+        # Los margenes que el pedido trae EXPLICITAMENTE si mandan. Se mira
+        # `model_fields_set` y no el valor, porque el default de pydantic es
+        # indistinguible de un valor enviado a proposito.
+        try:
+            previa = repo.obtener(clave)
+        except CamaraNoCalibrada:
+            previa = None
+
+        if previa is None:
+            config = ConfigCamara(
+                clave=clave, linea=linea, salida=salida,
                 margen_acta=pedido.margen_acta,
                 margen_video=pedido.margen_video,
             )
-        )
+        else:
+            cambios = {"linea": linea, "salida": salida}
+            for campo in ("margen_acta", "margen_video"):
+                if campo in pedido.model_fields_set:
+                    cambios[campo] = getattr(pedido, campo)
+            config = replace(previa, **cambios)
+
+        repo.guardar(config)
         return {"estado": "ok", "clave": clave}
 
     @app.get("/metricas")

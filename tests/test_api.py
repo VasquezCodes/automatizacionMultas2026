@@ -184,3 +184,44 @@ def test_analizar_deja_el_caso_archivado(tmp_path):
     casos = list((tmp_path / "casos").glob("*"))
     assert casos, "no se archivo el caso"
     assert (casos[0] / "veredicto.json").exists()
+
+
+def test_recalibrar_no_borra_los_margenes_medidos_de_la_camara(tmp_path):
+    """Remarcar las lineas es remarcar LAS LINEAS, no reiniciar la camara.
+
+    `guardar` escribe la entrada entera, y `/calibrar` solo arma `linea`, `salida`,
+    `margen_acta` y `margen_video`: todo lo demas volvia a su default. Eso incluye
+    `margen_lampara`, que NO es una preferencia sino una medicion — cuanto tarda la
+    lampara de esa esquina en cambiar despues de que el contador del overlay
+    arranca el rojo. Perderla al mover una linea hace que vuelvan a salir actas con
+    el semaforo en amarillo, que es lo que el margen existe para evitar.
+
+    Medido en `florencio_varela/3/FV4/A` el 22/08: a TIR 0.6 la lampara todavia
+    esta amarilla y a 0.8 ya esta roja.
+    """
+    from triage.camaras import ConfigCamara, LineaDetencion, RepositorioCamaras
+
+    repo = RepositorioCamaras(tmp_path / "camaras.json")
+    repo.guardar(ConfigCamara(
+        clave="rawson/11/A",
+        linea=LineaDetencion(0, 800, 2560, 800),
+        salida=((0, 650), (2560, 650)),
+        margen_lampara=0.7,
+        correr_al_margen=False,
+        margen_foto1=2,
+    ))
+
+    c = cliente(tmp_path)
+    r = c.post(
+        "/calibrar",
+        json={"clave": "rawson/11/A", "x1": 10, "y1": 900, "x2": 2500, "y2": 910,
+              "salida": [[0, 700], [2560, 700]]},
+    )
+    assert r.status_code == 200
+
+    config = RepositorioCamaras(tmp_path / "camaras.json").obtener("rawson/11/A")
+    assert config.linea.y1 == 900, "la linea nueva si tiene que entrar"
+    assert config.salida == ((0, 700), (2560, 700)), "y la salida nueva tambien"
+    assert config.margen_lampara == 0.7, "el retardo medido de la lampara se conserva"
+    assert config.correr_al_margen is False
+    assert config.margen_foto1 == 2
