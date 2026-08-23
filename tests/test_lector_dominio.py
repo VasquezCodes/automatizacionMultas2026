@@ -555,6 +555,10 @@ def test_se_pide_turno_una_vez_por_recorte(monkeypatch):
 
     import httpx
 
+    # El techo se fija ACA y no se hereda del `.env`, que algun test de la suite
+    # carga. Si no, cuantos recortes se leen -y por lo tanto cuantos turnos se
+    # piden- lo decide la config de la maquina y este test falla segun quien corra.
+    monkeypatch.setenv("PLATE_RECOGNIZER_FRAMES", "7")
     LD = _monta_cadena(monkeypatch, 7)
     candado = threading.Lock()
     turnos = []
@@ -704,3 +708,46 @@ def test_se_deja_de_leer_cuando_una_patente_ya_tiene_apoyo_suficiente(monkeypatc
         f"con las tres primeras coincidiendo alcanza; se hicieron {len(llamadas)}"
     )
     assert [l.frame for l in d.lecturas] == [0, 1, 2], "se archiva lo leido, en orden"
+
+
+# --- el margen de confianza como desempate ---------------------------------
+#
+# Un empate de apoyo con las dos lecturas casi igual de confiadas es una moneda al
+# aire y va a revision. Pero cuando una gana por lejos, mandar el caso a una
+# persona es gastar trabajo humano en algo ya decidido.
+#
+# El umbral NO es el nivel de confianza sino la BRECHA. Medido sobre los 53
+# vehiculos con apoyo empatado del 22-23/08: `AH008OQ` con 0.969 contra `AH008OO`
+# con 0.964 estan las dos por encima de 0.96 y lo que separa `Q` de `O` es medio
+# punto. 21 de los 53 tienen una brecha menor a 0.05.
+
+
+def test_una_lectura_que_gana_por_margen_amplio_desempata_la_letra_ambigua():
+    """Caso real de `ONL116` contra `DML116`: 0.923 contra 0.704."""
+    d = decidir([(3, lectura("ONL116", 0.923)), (8, lectura("DML116", 0.704))])
+    assert d.texto == "ONL116"
+    assert d.confiable is True
+    assert d.causa is Causa.OK
+
+
+def test_un_margen_ajustado_sigue_yendo_a_revision():
+    """Caso real de `HOC237` contra `HOE237`: 0.930 contra 0.898.
+
+    Brecha de 0.032. Su vecindario son `TOH946`/`IOH946` con 0.005 y
+    `AF999OE`/`AF999QE` con 0.009: confusiones clasicas decididas por menos de un
+    punto. Con las dos lecturas casi igual de confiadas, la foto la mira una
+    persona.
+    """
+    d = decidir([(3, lectura("HOC237", 0.930)), (8, lectura("HOE237", 0.898))])
+    assert d.texto is None
+    assert d.causa is Causa.DISCREPANCIA
+
+
+def test_el_margen_no_salva_a_una_lectura_de_baja_confianza():
+    """Ganar por lejos no alcanza si la ganadora tampoco esta segura.
+
+    La brecha dice cual de las dos es mejor; no dice que la mejor sea buena.
+    """
+    d = decidir([(3, lectura("ONL116", 0.780)), (8, lectura("DML116", 0.500))])
+    assert d.texto != "ONL116" or d.confiable is False
+    assert d.causa is not Causa.OK

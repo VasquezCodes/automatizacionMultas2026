@@ -96,6 +96,26 @@ FRAMES_POR_DEFECTO = 24
 # margen ante una tercera lectura discrepante.
 APOYO_SUFICIENTE = 3
 
+# CUANDO UNA DE DOS LECTURAS EMPATADAS GANA POR LEJOS, EL MARGEN DESEMPATA.
+#
+# Con el apoyo empatado y una letra ambigua en juego, el caso iba a revision
+# siempre. Esta bien cuando las dos lecturas estan igual de confiadas -ahi elegir
+# por score es tirar una moneda-, pero no cuando una gana por lejos: ahi la
+# persona mira una foto para confirmar algo que ya estaba decidido.
+#
+# LO QUE DECIDE ES LA BRECHA, NO EL NIVEL. Medido sobre los 53 vehiculos con apoyo
+# empatado del 22-23/08: `AH008OQ` con 0.969 contra `AH008OO` con 0.964 estan las
+# dos arriba de 0.96 y lo que separa `Q` de `O` es medio punto. Un umbral sobre el
+# nivel las cargaria; uno sobre la brecha no. 21 de los 53 tienen brecha < 0.05.
+#
+# El piso de 0.80 es aparte y necesario: la brecha dice cual de las dos es mejor,
+# no dice que la mejor sea buena.
+#
+# El margen NO saltea `resolver`: entra como la confirmacion de la letra ambigua,
+# asi que el formato y el piso de confianza se siguen exigiendo igual.
+MARGEN_QUE_DESEMPATA = 0.05
+SCORE_PARA_DESEMPATAR = 0.80
+
 # Cuantas lecturas pueden estar en vuelo a la vez. No acelera mas alla del limite
 # de tasa -el limitador serializa a 8 por segundo igual-; lo que evita es abrir 24
 # sockets para que 16 se queden esperando turno.
@@ -203,6 +223,14 @@ class Dominio:
     causa: Causa = Causa.OK
 
 
+def _gana_por_margen(score_ganador: float, score_rival: float) -> bool:
+    """Si la lectura ganadora le saca al rival una diferencia que decide sola."""
+    return (
+        score_ganador >= SCORE_PARA_DESEMPATAR
+        and score_ganador - score_rival >= MARGEN_QUE_DESEMPATA
+    )
+
+
 def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
     """Que patente sale de varias lecturas de la misma chapa, en frames distintos.
 
@@ -275,6 +303,9 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
         # a usar para desempatar una letra ambigua.
         hay_empate = len(orden) > 1 and apoyos[orden[1]] == apoyos[ganador]
         if apoyos[ganador] >= 2 and not hay_empate:
+            segunda = ganador
+        elif hay_empate and _gana_por_margen(score, mejor_de[orden[1]][1]):
+            # El apoyo empata pero la confianza no: la brecha es la que confirma.
             segunda = ganador
         elif len(orden) > 1:
             segunda = orden[1]
