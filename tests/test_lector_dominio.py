@@ -479,6 +479,11 @@ def test_sin_consenso_se_leen_todos_los_recortes(monkeypatch):
     """
     import httpx
 
+    # El techo se fija ACA y no se hereda. Algun test de la suite carga el `.env`,
+    # asi que `PLATE_RECOGNIZER_FRAMES` queda puesta para toda la corrida: sin
+    # esto, cuantos recortes se leen lo decidiria la config de la maquina y este
+    # test empezaria a fallar segun quien lo corra.
+    monkeypatch.setenv("PLATE_RECOGNIZER_FRAMES", "9")
     LD = _monta_cadena(monkeypatch, 9)
     llamadas = []
 
