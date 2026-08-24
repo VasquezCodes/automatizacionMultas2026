@@ -882,3 +882,88 @@ def test_un_429_nunca_cierra_un_caso():
     from triage.dominio import Decision
 
     assert decision_por_causa(Causa.SIN_CUOTA) is Decision.REVISION
+
+
+# --- el techo de fin de rojo -----------------------------------------------
+#
+# Sin techo, `foto2` y el fin del video pueden caer despues de que el rojo
+# termino: el acta documenta el despeje con el semaforo ya en verde. Visto el
+# 23/08 en `rawson/3/W22/A` (rojo 73 s, foto2 en TIR 75 y video hasta TIR 76) y en
+# `rawson/3/W21/B` (rojo 45 s, foto2 en TIR 47).
+
+
+def test_un_rojo_confirmado_absurdo_no_es_un_techo():
+    """`456` no es una fase roja: es `45` con un caracter de mas.
+
+    Ya habia piso —una fase de 4 s no existe— pero no habia techo, asi que un
+    valor disparatado pasaba el filtro y se convertia en un limite que ningun
+    frame alcanza. El guardian quedaba puesto y era inerte, que es peor que no
+    tenerlo: no se ve que falta.
+
+    Medido sobre las 120 camaras calibradas: 6 tenian un rojo confirmado fuera de
+    rango (456, 631, 686, 738 y dos de 4).
+    """
+    from triage.veredicto import techo_de_rojo
+
+    assert techo_de_rojo({"rojo": 456}) is None
+    assert techo_de_rojo({"rojo": 738}) is None
+    assert techo_de_rojo({"rojo": 4}) is None
+    assert techo_de_rojo({"rojo": 73}) == 73
+
+
+def test_sin_confirmado_usable_el_techo_cae_a_lo_que_leyo_la_rafaga():
+    """La ráfaga sabe cuanto dura su rojo aunque nadie lo haya corroborado.
+
+    Confirmar exige que DOS rafagas lean lo mismo, y mientras tanto el techo
+    quedaba apagado: 61 de 120 camaras estaban asi. Pero la ráfaga que se esta
+    analizando leyo `73` en la mayoria de sus frames, y para ELEGIR LOS FRAMES DEL
+    ACTA eso alcanza: si el valor saliera bajo, el peor caso es que el caso vaya a
+    revision, no que se emita un acta en verde.
+
+    Para RECHAZAR el caso entero se sigue exigiendo la confirmacion de dos
+    rafagas: ahi un valor bajo mata infracciones validas en silencio, que es la
+    falla medida en `pocito` -quedo fijado 71 contra un rojo real de 75 y se
+    rechazaron 19 rafagas-.
+    """
+    from triage.veredicto import techo_de_rojo
+
+    assert techo_de_rojo({}, {"rojo": 73}) == 73
+    assert techo_de_rojo({"rojo": 456}, {"rojo": 45}) == 45, (
+        "un confirmado absurdo tampoco tapa a la lectura de la rafaga"
+    )
+    assert techo_de_rojo({}, {"rojo": 3}) is None, "la candidata tambien se valida"
+    assert techo_de_rojo({"rojo": 88}, {"rojo": 45}) == 88, "manda el confirmado"
+
+
+def test_una_camara_con_el_rojo_confirmado_absurdo_vuelve_a_votar(monkeypatch):
+    """Un valor imposible no puede congelar la camara para siempre.
+
+    `fases_consensuadas` corta y devuelve lo confirmado sin releer la rafaga, que
+    es lo correcto cuando el valor sirve: son seis pasadas del detector de texto.
+    Pero con un valor absurdo eso deja a la camara sin salida — el techo no se
+    puede usar Y la candidata nunca se refresca, asi que tampoco hay a que caer.
+
+    Medido el 23/08: `rawson/3/W21/B` tenia `rojo: 456` confirmado mientras sus
+    frames leian `45`. Con esto la camara vuelve a votar y se corrige sola.
+    """
+    import numpy as np
+
+    import triage.veredicto as V
+
+    monkeypatch.setattr(V, "leer_fases", lambda _img: {"rojo": 45})
+    V.olvidar_fases("esquina-rota")
+    imagenes = {i: np.zeros((4, 4), np.uint8) for i in range(3)}
+
+    # Se planta a mano el valor absurdo, como quedo en el archivo real.
+    V._fases_por_camara["esquina-rota"] = {"rojo": 456}
+
+    V.fases_consensuadas(imagenes, "esquina-rota")
+    assert V.fases_de_la_rafaga("esquina-rota") == {"rojo": 45}, (
+        "tiene que volver a leer la rafaga en vez de devolver el absurdo"
+    )
+    V.fases_consensuadas(imagenes, "esquina-rota")
+    assert V.techo_de_rojo(
+        V._fases_por_camara.get("esquina-rota", {}),
+        V.fases_de_la_rafaga("esquina-rota"),
+    ) == 45, "dos rafagas de acuerdo corrigen el valor"
+    V.olvidar_fases("esquina-rota")

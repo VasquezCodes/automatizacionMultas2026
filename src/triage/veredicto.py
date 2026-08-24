@@ -57,6 +57,14 @@ TOLERANCIA_TIR = 0.01
 # Piso de plausibilidad para la duracion del rojo, en segundos. Las medidas
 # reales van de 75 a 88; por debajo de esto es una lectura equivocada.
 DURACION_MINIMA_DE_ROJO = 20
+# Y EL TECHO, QUE FALTABA. Una fase roja de 456 s no existe: es `45` leido con un
+# caracter de mas. El piso ya descartaba los valores chicos; sin techo, uno
+# disparatado pasaba el filtro y se convertia en un limite que ningun frame
+# alcanza — el guardian quedaba puesto y era inerte, que es peor que no tenerlo
+# porque no se ve que falta. Medido el 23/08 sobre las 120 camaras calibradas: 6
+# tenian un rojo confirmado fuera de rango (456, 631, 686, 738 y dos de 4).
+# Los 59 plausibles van de 21 a 110 s, asi que 180 es holgado.
+DURACION_MAXIMA_DE_ROJO = 180
 FRAMES_PARA_FASES = 6
 
 
@@ -532,7 +540,13 @@ def fases_consensuadas(
         # Se corta por `rojo` y no por "hay algo": es el unico valor que se usa, y
         # con "hay algo" una camara que confirmo `verde` primero no volveria a
         # intentar nunca con el rojo.
-        if confirmadas and "rojo" in confirmadas:
+        #
+        # Y se corta solo si el valor SIRVE. Un confirmado absurdo dejaba a la
+        # camara sin salida: el techo no se podia usar y la candidata no se
+        # refrescaba, asi que tampoco habia a que caer. Volviendo a votar la camara
+        # se corrige sola en dos rafagas. Visto en `rawson/3/W21/B`, con `456`
+        # confirmado mientras sus frames leian `45`.
+        if confirmadas and _rojo_plausible(confirmadas.get("rojo")):
             return confirmadas
 
     votos: dict[str, Counter] = defaultdict(Counter)
@@ -580,6 +594,50 @@ def fases_consensuadas(
         return dict(_fases_por_camara.get(camara, {}))
 
 
+def _rojo_plausible(rojo) -> float | None:
+    """La duracion solo cuenta si puede ser una fase roja de verdad."""
+    if rojo and DURACION_MINIMA_DE_ROJO <= rojo <= DURACION_MAXIMA_DE_ROJO:
+        return rojo
+    return None
+
+
+def fases_de_la_rafaga(camara: str | None) -> dict[str, int]:
+    """Lo que leyo la ULTIMA rafaga de esa camara, corroborado o no.
+
+    `fases_consensuadas` ya lo calcula y lo guarda como candidata; esto solo lo
+    expone. Se lee despues de llamarla, en la misma rafaga.
+    """
+    if camara is None:
+        return {}
+    with _candado_fases:
+        return dict(_candidatas_por_camara.get(camara, {}))
+
+
+def techo_de_rojo(
+    confirmadas: dict[str, int], de_la_rafaga: dict[str, int] | None = None
+) -> float | None:
+    """Hasta que TIR se pueden usar frames para el acta, o None si no se sabe.
+
+    CAE A LA LECTURA DE LA PROPIA RAFAGA CUANDO NO HAY CONFIRMADO USABLE.
+
+    Confirmar exige que DOS rafagas lean lo mismo, y mientras tanto el techo
+    quedaba apagado: medido el 23/08, 61 de 120 camaras estaban asi —55 sin
+    confirmar y 6 con un valor absurdo—. Sin techo, `foto2` y el fin del video
+    pueden caer despues de que el rojo termino y el acta documenta el despeje con
+    el semaforo en verde. Visto en `rawson/3/W22/A`: rojo 73 s, foto2 en TIR 75.
+
+    ESTO NO RELAJA EL RECHAZO DEL CASO. `_tir_del_cruce_imposible` sigue
+    exigiendo la confirmacion de dos rafagas, y con razon: ahi un valor bajo mata
+    infracciones validas en silencio —la falla medida en `pocito`, donde quedo
+    fijado 71 contra un rojo real de 75 y se rechazaron 19 rafagas—. Para ELEGIR
+    LOS FRAMES DEL ACTA la direccion del error es la contraria: si el valor sale
+    bajo, el caso va a revision, que es reversible.
+    """
+    return _rojo_plausible(confirmadas.get("rojo")) or _rojo_plausible(
+        (de_la_rafaga or {}).get("rojo")
+    )
+
+
 def _tir_del_cruce_imposible(tir: float, fases: dict[str, int]) -> str | None:
     """El TIR del frame del CRUCE no puede superar la duración del rojo.
 
@@ -606,10 +664,11 @@ def _tir_del_cruce_imposible(tir: float, fases: dict[str, int]) -> str | None:
     justo los cruces al final del rojo —el que se adelanta al verde—, que son
     infracciones tan válidas como las del principio.
     """
-    rojo = fases.get("rojo")
-    # Una fase roja de pocos segundos no existe: las medidas van de 72 a 88. Un
-    # valor asi es una lectura mala, y creerle haria que TODO cruce la supere.
-    if rojo is None or rojo < DURACION_MINIMA_DE_ROJO:
+    # Solo un valor que pueda ser una fase roja de verdad. Fuera de rango es una
+    # lectura mala: por abajo haria que TODO cruce la supere, por arriba no
+    # rechaza nunca y disimula que no hay verificacion.
+    rojo = _rojo_plausible(fases.get("rojo"))
+    if rojo is None:
         return None
     if tir <= rojo:
         return None
@@ -801,6 +860,9 @@ def _analizar(
         frames=frames,
         tir_por_indice=tir_por_indice,
         fases=fases,
+        # SE CALCULA ACA, UNA VEZ, porque es donde se conoce la clave de la
+        # camara. `_acta_de` corre una vez por infractor y no la recibe.
+        techo_rojo=techo_de_rojo(fases, fases_de_la_rafaga(clave)),
         config=config,
         imagenes=imagenes,
         frames_url=frames_url,
@@ -1006,6 +1068,7 @@ def _acta_de(
     frames,
     tir_por_indice,
     fases,
+    techo_rojo=None,
     config,
     imagenes,
     frames_url,
@@ -1055,14 +1118,10 @@ def _acta_de(
         margen_lampara=config.margen_lampara,
         margen_fin_rojo=config.margen_fin_rojo,
         correr_al_margen=config.correr_al_margen,
-        # La misma cota que usa `_tir_del_cruce_imposible`, con el mismo piso de
-        # plausibilidad: un rojo leído por debajo de 20s es una lectura mala, y
-        # creerle rechazaría todo frame del acta.
-        techo_tir=(
-            fases.get("rojo")
-            if (fases.get("rojo") or 0) >= DURACION_MINIMA_DE_ROJO
-            else None
-        ),
+        # Ver `techo_de_rojo`: es el confirmado si es plausible, y si no lo que
+        # leyo esta misma rafaga. NO es la misma cota que usa
+        # `_tir_del_cruce_imposible`, que sigue exigiendo confirmacion.
+        techo_tir=techo_rojo,
     )
 
     veredicto = Veredicto(decision=resultado.decision, motivo=resultado.motivo)
