@@ -967,3 +967,48 @@ def test_una_camara_con_el_rojo_confirmado_absurdo_vuelve_a_votar(monkeypatch):
         V.fases_de_la_rafaga("esquina-rota"),
     ) == 45, "dos rafagas de acuerdo corrigen el valor"
     V.olvidar_fases("esquina-rota")
+
+
+# --- vehiculos oficiales: se anulan, no se revisan --------------------------
+
+
+def test_un_vehiculo_oficial_cierra_el_caso_con_su_propio_motivo():
+    """Por decision del dueno del sistema: un oficial detectado se anula.
+
+    Antes iba a REVISION. El razonamiento de entonces era que si el OCR leia
+    `AMBULANCIA` donde no la habia, un cierre automatico tiraba una infraccion
+    valida sin que nadie se enterara. Se acepto el intercambio a cambio de no
+    revisar a mano 55 casos: el portal tiene el motivo `236 Vehiculos Oficiales`
+    y es el que corresponde.
+
+    EL COSTO ESTA MEDIDO Y ES DELIBERADO. `BUENOS AIRES` disparo en 16 de esos 55
+    casos y el vocabulario documenta que tambien marca colectivos; `GUARDIA` entra
+    por camino difuso y puede pescar un `COMUNA`. Esos casos ahora se cierran
+    solos. Si aparecen colectivos anulados, la perilla es sacar el termino del
+    vocabulario, que es un archivo de datos.
+    """
+    from triage.emergencia import Emergencia
+    from triage.veredicto import MOTIVO_VEHICULO_OFICIAL, veredicto_por_emergencia
+    from triage.dominio import Decision
+
+    v = veredicto_por_emergencia(Emergencia(terminos={"POLICIA"}, frames=[3, 4]))
+    assert v.decision is Decision.ANULAR
+    assert v.motivo_anulacion == MOTIVO_VEHICULO_OFICIAL
+    assert "POLICIA" in v.motivo, "el motivo tiene que decir que se leyo"
+
+
+def test_dos_anulaciones_por_motivos_distintos_no_cierran_el_caso():
+    """El expediente se cierra con UN motivo, y tiene que ser cierto para todos.
+
+    La rafaga compuesta copia los campos de la primera acta, asi que una mezcla
+    —uno sin dominio legible y otro oficial— cerraba el caso con el motivo del
+    primero y dejaba escrita una razon falsa para el otro. Anular mal es peor que
+    no anular: va a revision y decide una persona.
+    """
+    from triage.veredicto import MOTIVO_SIN_DOMINIO, MOTIVO_VEHICULO_OFICIAL, anulacion_comun
+
+    assert anulacion_comun([MOTIVO_SIN_DOMINIO, MOTIVO_SIN_DOMINIO]) == MOTIVO_SIN_DOMINIO
+    assert anulacion_comun([MOTIVO_VEHICULO_OFICIAL]) == MOTIVO_VEHICULO_OFICIAL
+    assert anulacion_comun([MOTIVO_SIN_DOMINIO, MOTIVO_VEHICULO_OFICIAL]) is None
+    assert anulacion_comun([]) is None
+    assert anulacion_comun([None, MOTIVO_SIN_DOMINIO]) is None

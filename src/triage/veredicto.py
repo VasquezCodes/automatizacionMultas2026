@@ -272,6 +272,9 @@ def color_del_cruce(indice_cruce: int, tir_por_indice: dict[int, float]) -> str:
 # codigo del portal: el codigo (`233`) es del portal y puede renumerarse, y quien
 # lo traduce es la extension, que es la que tiene el combo a la vista.
 MOTIVO_SIN_DOMINIO = "SIN_DOMINIO"
+# El otro motivo del combo del portal que el motor sabe usar: `236 Vehiculos
+# Oficiales`. La extension traduce esta clave al codigo.
+MOTIVO_VEHICULO_OFICIAL = "VEHICULO_OFICIAL"
 
 
 def decision_por_causa(causa: Causa) -> Decision:
@@ -289,6 +292,48 @@ def decision_por_causa(causa: Causa) -> Decision:
 
 def _revision(motivo: str) -> Veredicto:
     return Veredicto(decision=Decision.REVISION, motivo=motivo)
+
+
+def anulacion_comun(motivos) -> str | None:
+    """El motivo de anulacion si TODAS las actas coinciden, o None.
+
+    El expediente se cierra con UN motivo y tiene que ser cierto para todos los
+    vehiculos de la rafaga. La composicion copia los campos de la PRIMERA acta,
+    asi que una mezcla —uno sin dominio legible y otro oficial— cerraba el caso
+    con el motivo del primero y dejaba escrita una razon falsa para el otro.
+
+    Sin coincidencia devuelve None y el caso va a revision: anular mal es peor que
+    no anular.
+    """
+    unicos = set(motivos)
+    if len(unicos) != 1:
+        return None
+    unico = unicos.pop()
+    return unico or None
+
+
+def veredicto_por_emergencia(marca) -> Veredicto:
+    """Un vehiculo oficial no se multa: el caso se CIERRA, no se revisa.
+
+    Iba a REVISION. El razonamiento de entonces esta en `emergencia.py` y sigue
+    siendo cierto: si el OCR lee `AMBULANCIA` donde no la hay, cerrar automatico
+    tira una infraccion valida sin que nadie se entere. Por decision del dueno del
+    sistema se acepta ese intercambio a cambio de no revisar a mano los 55 casos
+    medidos, y el portal tiene el motivo exacto —`236 Vehiculos Oficiales`—.
+
+    EL COSTO ESTA MEDIDO Y ES DELIBERADO. De esos 55 casos, `BUENOS AIRES` disparo
+    en 16 y el vocabulario documenta que ese termino tambien marca COLECTIVOS;
+    `GUARDIA` y `COMUNAL` entran por camino difuso y pueden pescar un `COMUNA`.
+    Todos esos ahora se cierran solos. Se decidio asi sabiendolo: si aparecen
+    colectivos anulados, la perilla es sacar el termino de
+    `datos/vocabulario_emergencia.json`, que es un archivo de datos y no requiere
+    tocar codigo.
+    """
+    return Veredicto(
+        decision=Decision.ANULAR,
+        motivo=motivo_emergencia(marca),
+        motivo_anulacion=MOTIVO_VEHICULO_OFICIAL,
+    )
 
 
 def con_formulario(
@@ -979,17 +1024,21 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
     #   nada que multar.
     # - Nadie quedo sin juzgar. Un vehiculo cuyo TIR no se pudo leer no consta que
     #   cruzara en rojo, asi que tampoco consta que el caso este cerrado.
-    if (
-        not salieron
-        and armadas
-        and sin_juzgar == 0
-        and all(a.decision is Decision.ANULAR for _c, a in armadas)
-    ):
+    motivo_unico = (
+        anulacion_comun([a.motivo_anulacion for _c, a in armadas])
+        if armadas and all(a.decision is Decision.ANULAR for _c, a in armadas)
+        else None
+    )
+    if not salieron and armadas and sin_juzgar == 0 and motivo_unico:
         return armadas[0][1].model_copy(
             update={
                 "motivo": (
-                    f"ninguno de los {len(armadas)} vehiculos que cruzaron en rojo "
-                    f"tiene la patente legible: " + "; ".join(fallidas)
+                    (f"ninguno de los {len(armadas)} vehiculos que cruzaron en "
+                     f"rojo tiene la patente legible: "
+                     if motivo_unico == MOTIVO_SIN_DOMINIO else
+                     f"los {len(armadas)} vehiculos que cruzaron en rojo son "
+                     f"oficiales: ")
+                    + "; ".join(fallidas)
                 ),
                 "sin_acta": len(armadas),
                 # Las de TODOS, no solo las del primer vehiculo: los campos de
@@ -1157,7 +1206,7 @@ def _acta_de(
         cargar_vocabulario(repo_camaras.ruta.parent / "vocabulario_emergencia.json"),
     )
     if marca:
-        return con_formulario(_revision(motivo_emergencia(marca)), ev, camara)
+        return con_formulario(veredicto_por_emergencia(marca), ev, camara)
 
     # La chapa se ubica ANTES de leerla. Mandar el frame entero a leer no falla
     # poco, falla mal: en una ráfaga del dataset devolvió `KGY604` con 0.99 de

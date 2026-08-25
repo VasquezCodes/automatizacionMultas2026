@@ -120,8 +120,11 @@ def test_guardia_y_comunal_marcan_vehiculos_oficiales():
     from triage.emergencia import cargar_vocabulario, coincidencias
 
     v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
-    assert coincidencias(["GUARDIA", "URBANA"], v) == {"GUARDIA"}
-    assert coincidencias(["DIRECCION", "COMUNAL"], v) == {"COMUNAL"}
+    # Pertenencia y no igualdad: el vocabulario crece, y un termino mas especifico
+    # que tambien matchee -`GUARDIA URBANA` sobre "GUARDIA URBANA"- es un acierto,
+    # no una regresion. Lo que este test cuida es que los de siete letras entren.
+    assert "GUARDIA" in coincidencias(["GUARDIA", "URBANA"], v)
+    assert "COMUNAL" in coincidencias(["DIRECCION", "COMUNAL"], v)
     # Una letra mal leida no los pierde: es el caso normal del OCR sobre chapa.
     assert coincidencias(["GUARDlA"], v) == {"GUARDIA"}
     assert coincidencias(["CQMUNAL"], v) == {"COMUNAL"}

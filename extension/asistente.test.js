@@ -1001,3 +1001,20 @@ test("hayQueTocarElFormulario: REVISION si se llena, porque el caso vuelve", () 
   // mirar. Lo escrito le ahorra el tipeo.
   assert.strictEqual(hayQueTocarElFormulario(conVeredicto("REVISION")), true)
 })
+
+test("MOTIVOS_DE_ANULACION: vehiculo oficial es el 236 del portal", () => {
+  // El combo real tiene catorce opciones y varias se parecen. El codigo es lo que
+  // viaja al servidor; el texto lo confirma. Anular con el codigo equivocado deja
+  // escrita una razon falsa en el expediente.
+  assert.strictEqual(MOTIVOS_DE_ANULACION.VEHICULO_OFICIAL.codigo, "236")
+  assert.ok(MOTIVOS_DE_ANULACION.VEHICULO_OFICIAL.raiz.test("Vehículos Oficiales"))
+  assert.ok(!MOTIVOS_DE_ANULACION.VEHICULO_OFICIAL.raiz.test("Vehículos adelantados"),
+    "el 242 dice 'Vehículos' tambien y NO es este")
+})
+
+test("opcionDeMotivo: elige el 236 del combo real del portal", () => {
+  assert.strictEqual(opcionDeMotivo(comboDeMotivos(), "VEHICULO_OFICIAL").value, "236")
+  assert.strictEqual(
+    opcionDeMotivo(comboDeMotivos(), "VEHICULO_OFICIAL").textContent,
+    "Vehículos Oficiales")
+})

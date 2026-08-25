@@ -1066,6 +1066,11 @@ const ID_ANULAR = "anularFotoBtn"
 const MOTIVOS_DE_ANULACION = {
   REPETIDA: { codigo: "103", raiz: /repetid/i },
   SIN_DOMINIO: { codigo: "233", raiz: /sin\s*dominio|obstru/i },
+  // `oficial` y no `veh[ií]culo`: el combo tiene tambien un `242 Vehículos
+  // adelantados`, y la raiz es lo que confirma que el codigo dice lo que
+  // esperamos antes de mandarlo. Un motivo equivocado queda escrito en el
+  // expediente.
+  VEHICULO_OFICIAL: { codigo: "236", raiz: /oficial/i },
 }
 
 /** El código de "Secuencia Repetida". Se conserva: tiene asserts propios. */
