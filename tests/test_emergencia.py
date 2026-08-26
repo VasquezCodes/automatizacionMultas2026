@@ -193,3 +193,34 @@ def test_marca_al_patrullero_con_la_rotulacion_espejada():
         f"el patrullero tiene que quedar marcado; se leyó {marca.terminos}"
     )
     assert marca.frames == [28, 31], "los dos frames tienen que aportar"
+
+
+def test_una_ambulancia_que_solo_dice_EMERGENCIAS_queda_marcada():
+    """`EMERGENCIA` a secas se saco el 25/08 y se repone el 26/08. Aca esta el porque.
+
+    Se saco por un falso positivo HIPOTETICO: `SALIDA DE EMERGENCIA`, la leyenda
+    de todo colectivo. El corpus con el que lo probe lo escribi yo; nunca lo
+    observe en los datos.
+
+    El costo aparecio al dia siguiente. La ambulancia de UCEMED de
+    `san_francisco/3/F21` del 26/08 lleva escrito `EMERGENCIAS` a secas —no
+    "emergencias medicas"— y salio APROBADA con acta.
+
+    Y la evidencia va en contra del miedo: en los 55 casos marcados hasta el
+    26/08, `EMERGENCIA` disparo 4 veces y las cuatro eran ambulancias
+    -F11, F16, F17 y F22, todas de San Francisco-. Los colectivos SI se estan
+    marcando, pero por `BUENOS AIRES`, nunca por `EMERGENCIA`: el OCR no esta
+    leyendo la leyenda de la salida de emergencia.
+
+    Si algun dia aparece un colectivo anulado por este termino, el arreglo es
+    sacarlo de `datos/vocabulario_emergencia.json`, que es un archivo de datos.
+    """
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    ucemed = ["UCEMED", "424000", "EMERGENCIAS", "AE 363 EG"]
+    assert "EMERGENCIA" in coincidencias(ucemed, v)
+    # El singular tambien, que es como lo rotulan otras: una letra de diferencia.
+    assert "EMERGENCIA" in coincidencias(["EMERGENCIA MOVIL"], v)
