@@ -1136,3 +1136,41 @@ def test_NINGUN_campo_del_acta_queda_por_debajo_del_margen(subtests=None):
     # Que el barrido haya ejercitado las dos ramas y no solo la de rechazo.
     assert infracciones > 50, f"solo {infracciones} infracciones, el barrido no prueba nada"
     assert revisiones > 0
+
+
+def test_los_frames_del_acta_no_pueden_estar_a_un_minuto_del_cruce():
+    """Un vehiculo despeja una bocacalle en segundos, no en un minuto.
+
+    Este tope es INDEPENDIENTE del techo de fin de rojo, y existe para cuando ese
+    techo no esta: hay camaras donde el OCR nunca llega a leer la duracion del
+    rojo -7 de 127 al 26/08- y ahi el acta podia documentar el despeje con el
+    semaforo ya en verde sin que nada lo frenara.
+
+    Visto en `rawson/3/W11/B`: cruce en TIR 14.0 y `foto2` en TIR 88.0, con un
+    rojo de 82 s. Setenta y cuatro segundos despues del cruce.
+
+    El numero sale de medir 1272 actas archivadas: la mediana del salto entre el
+    cruce y `foto2` es de 7 frames, el p99 de 23, y solo 7 superan los 30. El tope
+    se pone holgado a proposito — es una red contra el absurdo, no un criterio
+    fino, y el que decide de verdad es el techo de fin de rojo.
+    """
+    from triage.evidencia import SEGUNDOS_MAXIMOS_TRAS_EL_CRUCE
+
+    # Rojo largo y sin techo conocido: sin el tope, `foto2` se iria al final.
+    tirs = [0.0, 0.0] + [round(0.5 * i, 1) for i in range(1, 200)]
+    r = seleccionar_evidencia(
+        frames=rafaga(tirs),
+        cruce=Cruce(c_inicio=30, c_fin=32, c_previo=29),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=5,
+        margen_lampara=0,
+        techo_tir=None,          # la camara no tiene el rojo leido
+    )
+    assert r.evidencia is not None, "el caso sigue siendo una infraccion"
+    tir_cruce = tirs[30]
+    for campo in ("foto1", "foto2", "video_desde", "video_hasta"):
+        i = getattr(r.evidencia, campo)
+        assert tirs[i] - tir_cruce <= SEGUNDOS_MAXIMOS_TRAS_EL_CRUCE, (
+            f"{campo} quedo a {tirs[i] - tir_cruce}s del cruce"
+        )

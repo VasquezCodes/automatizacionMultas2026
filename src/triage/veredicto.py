@@ -551,6 +551,30 @@ def _guardar_fases(ruta: Path) -> None:
         log.warning("no se pudo guardar %s: las fases se reaprenden", ruta)
 
 
+def _frames_repartidos(indices: list[int], cuantos: int) -> list[int]:
+    """`cuantos` indices repartidos a lo largo de la rafaga, no los primeros.
+
+    Se votaba sobre los primeros seis. En una rafaga de 97 frames eso es una
+    muestra del 6% tomada TODA del mismo arranque: una sola condicion de luz, un
+    solo fondo detras del texto. Si ahi el numero sale mal un par de veces, la fase
+    no llega al 60% y se abstiene — y como el rojo es el unico valor que se usa,
+    esa camara se queda sin techo de fin de rojo para siempre.
+
+    Medido el 26/08: 7 de 127 camaras no tenian rojo ni como candidata, y en
+    `rawson/3/W11/B` eso produjo un acta con `foto2` en TIR 88.0 contra un rojo de
+    82 s. En esa misma rafaga los cuatro frames archivados —repartidos— leen
+    `82, 882, 82, 82`: tres de cuatro, que si pasa el umbral.
+
+    Repartir no cuesta nada: son las mismas seis pasadas del detector de texto. Es
+    el mismo argumento con el que se exigen DOS rafagas para confirmar un valor —
+    dos escenas distintas valen mas que dos lecturas de la misma—.
+    """
+    if len(indices) <= cuantos:
+        return indices
+    paso = len(indices) / cuantos
+    return [indices[int(i * paso)] for i in range(cuantos)]
+
+
 def fases_consensuadas(
     imagenes: dict[int, np.ndarray],
     camara: str | None = None,
@@ -595,7 +619,7 @@ def fases_consensuadas(
             return confirmadas
 
     votos: dict[str, Counter] = defaultdict(Counter)
-    for indice in sorted(imagenes)[:FRAMES_PARA_FASES]:
+    for indice in _frames_repartidos(sorted(imagenes), FRAMES_PARA_FASES):
         for fase, segundos in leer_fases(imagenes[indice]).items():
             votos[fase][segundos] += 1
 

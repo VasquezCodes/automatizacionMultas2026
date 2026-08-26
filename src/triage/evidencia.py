@@ -50,6 +50,25 @@ def _primer_frame_rojo(frames: list[Frame]) -> int | None:
     return min(rojos) if rojos else None
 
 
+# CUANTOS SEGUNDOS DESPUES DEL CRUCE PUEDE ESTAR UN FRAME DEL ACTA.
+#
+# Un vehiculo despeja una bocacalle en segundos. Este tope es una red contra el
+# absurdo, no un criterio fino: el que decide de verdad es el techo de fin de
+# rojo, y este cubre el caso en que ese techo no existe porque la camara nunca
+# llego a que se le leyera la duracion del rojo.
+#
+# Medido sobre 1272 actas archivadas, el salto entre el cruce y `foto2`:
+#
+#     mediana 7 frames    p90 10    p95 12    p99 23    max 74
+#     solo 14 de 1272 superan los 20 frames; solo 7 superan los 30
+#
+# Se elige holgado a proposito. Va en SEGUNDOS y no en frames porque el paso
+# entre frames no es el mismo en todas las camaras — en Florencio Varela es de
+# 0.5 s y en `rawson/3/W11/B` de 1.0 s—, asi que un tope en frames significaria
+# cosas distintas en cada esquina.
+SEGUNDOS_MAXIMOS_TRAS_EL_CRUCE = 30.0
+
+
 def _arranque_del_video(
     foto1: int, tir_por_indice: dict[int, float], piso_rojo: float = 0.0
 ) -> int:
@@ -334,9 +353,18 @@ def seleccionar_evidencia(
     # que 75, así que entraba justo el frame del último instante — con la luz ya
     # cambiada. Un acta con el video terminando en verde no se sostiene.
     tope = None if techo_tir is None else techo_tir - margen_fin_rojo
+    # SEGUNDO TOPE, INDEPENDIENTE DEL PRIMERO: cuan lejos del cruce puede estar un
+    # frame del acta. Existe para cuando el de arriba NO esta — hay camaras donde
+    # el OCR nunca llega a leer la duracion del rojo (7 de 127 al 26/08) y ahi el
+    # acta podia documentar el despeje con el semaforo ya en verde sin que nada lo
+    # frenara. Visto en `rawson/3/W11/B`: cruce en TIR 14.0 y `foto2` en TIR 88.0.
+    tir_del_cruce = tir_por_indice.get(cruce.c_inicio)
+    lejos = (None if tir_del_cruce is None
+             else tir_del_cruce + SEGUNDOS_MAXIMOS_TRAS_EL_CRUCE)
     elegibles = [
         i for i in determinados
-        if tope is None or tir_por_indice.get(i, 0.0) < tope
+        if (tope is None or tir_por_indice.get(i, 0.0) < tope)
+        and (lejos is None or tir_por_indice.get(i, 0.0) <= lejos)
     ]
     holgados = [i for i in elegibles if i >= cruce.c_fin + margen_acta]
     despejado = [i for i in elegibles if i >= cruce.c_fin]

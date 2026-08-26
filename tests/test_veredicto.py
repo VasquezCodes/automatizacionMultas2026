@@ -1012,3 +1012,40 @@ def test_dos_anulaciones_por_motivos_distintos_no_cierran_el_caso():
     assert anulacion_comun([MOTIVO_SIN_DOMINIO, MOTIVO_VEHICULO_OFICIAL]) is None
     assert anulacion_comun([]) is None
     assert anulacion_comun([None, MOTIVO_SIN_DOMINIO]) is None
+
+
+def test_las_fases_se_votan_sobre_frames_repartidos_no_sobre_los_primeros(monkeypatch):
+    """Seis frames del mismo arranque son una sola condicion de luz y fondo.
+
+    `fases_consensuadas` votaba sobre `sorted(imagenes)[:6]`. En una rafaga de 97
+    frames eso es una muestra del 6% tomada toda del principio: si ahi el numero
+    sale mal un par de veces, la fase se abstiene y el techo de fin de rojo queda
+    apagado PARA SIEMPRE en esa camara.
+
+    Medido el 26/08 sobre `datos/fases_camaras.json`: 7 de 127 camaras no tenian
+    rojo ni como candidata, entre ellas `rawson/3/W11/B`, cuya rafaga produjo un
+    acta con `foto2` en TIR 88.0 contra un rojo de 82 s —seis segundos en verde—.
+    En esa misma rafaga, los cuatro frames archivados (17, 18, 95 y 97, repartidos)
+    leen `82, 882, 82, 82`: tres de cuatro, que si pasa el umbral del 60%.
+
+    Repartir no cuesta nada: son las mismas seis pasadas del detector de texto.
+    """
+    import numpy as np
+
+    import triage.veredicto as V
+
+    # Los primeros seis frames se leen mal; el resto de la rafaga se lee bien.
+    def falsas(imagen):
+        return {"rojo": int(imagen[0][0])}
+
+    monkeypatch.setattr(V, "leer_fases", falsas)
+    V.olvidar_fases("esquina-larga")
+    imagenes = {
+        i: np.full((4, 4), 800 if i < 6 else 82, np.uint16) for i in range(40)
+    }
+
+    V.fases_consensuadas(imagenes, "esquina-larga")
+    assert V.fases_de_la_rafaga("esquina-larga").get("rojo") == 82, (
+        "con la muestra repartida gana el valor que lee la mayoria de la rafaga"
+    )
+    V.olvidar_fases("esquina-larga")
