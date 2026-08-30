@@ -60,18 +60,27 @@ def test_un_vehiculo_cualquiera_no_coincide_con_nada():
     assert coincidencias(["LUK108", "GOL", "VOLKSWAGEN", "1139225609"]) == set()
 
 
-def test_hacen_falta_dos_frames_para_marcar_el_caso():
-    """Una lectura suelta puede ser ruido; el vehiculo se ve en varios frames.
+def test_una_sola_lectura_ya_marca_y_dos_dan_los_frames():
+    """UNA lectura alcanza para marcar. El resguardo se mudo al desenlace.
 
-    Sobre la 000019 habia cinco frames con la palabra leida exacta, asi que exigir
-    dos no cuesta cobertura y descarta el acierto casual sobre un frame borroso.
+    Exigia dos frames, con el argumento de que una lectura suelta puede ser un
+    acierto casual sobre un frame borroso. El argumento es cierto, pero puesto aca
+    hacia que una ambulancia leida en un solo frame saliera MULTADA — paso dos
+    veces con la UCEMED de patente AE363EG, el 26/08 y el 30/08.
+
+    Ahora una lectura marca y manda el caso a una persona; hacen falta dos para
+    CERRAR el expediente. Eso vive en `FRAMES_PARA_ANULAR`, en `veredicto.py`,
+    porque los dos errores no cuestan lo mismo y no pueden compartir umbral.
     """
     un_frame = {8: ["AMBULANCIA"], 9: ["GOL"], 10: ["LUK108"]}
     dos_frames = {8: ["AMBULANCIA"], 9: ["AUBULANCIA"], 10: ["LUK108"]}
 
-    assert hay_emergencia(un_frame).terminos == set()
+    assert hay_emergencia(un_frame).terminos == {"AMBULANCIA"}
+    assert hay_emergencia(un_frame).frames == [8], "un solo frame, y queda anotado"
     assert hay_emergencia(dos_frames).terminos == {"AMBULANCIA"}
     assert hay_emergencia(dos_frames).frames == [8, 9]
+    # El umbral sigue existiendo y se puede pedir explicitamente.
+    assert hay_emergencia(un_frame, minimo=2).terminos == set()
 
 
 def test_una_palabra_corta_tiene_que_ser_el_token_entero():

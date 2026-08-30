@@ -276,6 +276,13 @@ MOTIVO_SIN_DOMINIO = "SIN_DOMINIO"
 # Oficiales`. La extension traduce esta clave al codigo.
 MOTIVO_VEHICULO_OFICIAL = "VEHICULO_OFICIAL"
 
+# Cuantos frames hacen falta para CERRAR el expediente de un vehiculo oficial.
+#
+# La marca existe con una sola lectura -no se multa a un oficial nunca, ni con
+# evidencia debil- pero anular es irreversible y pide mas. Con una sola, el caso
+# va a revision y lo mira una persona.
+FRAMES_PARA_ANULAR = 2
+
 
 def decision_por_causa(causa: Causa) -> Decision:
     """Que desenlace corresponde a cada causa de que la patente no se cargue.
@@ -329,10 +336,11 @@ def veredicto_por_emergencia(marca) -> Veredicto:
     `datos/vocabulario_emergencia.json`, que es un archivo de datos y no requiere
     tocar codigo.
     """
+    cierra = len(marca.frames) >= FRAMES_PARA_ANULAR
     return Veredicto(
-        decision=Decision.ANULAR,
+        decision=Decision.ANULAR if cierra else Decision.REVISION,
         motivo=motivo_emergencia(marca),
-        motivo_anulacion=MOTIVO_VEHICULO_OFICIAL,
+        motivo_anulacion=MOTIVO_VEHICULO_OFICIAL if cierra else None,
     )
 
 

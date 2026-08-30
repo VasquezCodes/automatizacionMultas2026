@@ -62,10 +62,22 @@ VOCABULARIO_POR_DEFECTO = (
     "911",
 )
 
-# Cuántos frames tienen que coincidir. Una lectura suelta puede ser un acierto
-# casual sobre un frame borroso; el vehículo se ve en muchos frames y sobre la
-# 000019 había cinco con la palabra exacta, así que exigir dos no cuesta cobertura.
-FRAMES_MINIMOS = 2
+# Cuantos frames hacen falta para que la marca EXISTA.
+#
+# Era 2, con el argumento de que una lectura suelta puede ser un acierto casual
+# sobre un frame borroso. El argumento es cierto pero el costo aparecio dos veces
+# con la misma ambulancia: la UCEMED de patente AE363EG salio MULTADA el 26/08 en
+# `san_francisco/F21` y otra vez el 30/08 en `F24`. En la segunda el OCR leyo
+# `EMERGENCIAS` perfecto en el frame 22 y el minimo de dos lo descarto.
+#
+# Ahora la marca existe con UNA lectura y lo que se gradua es el DESENLACE: una
+# sola manda el caso a una persona, dos cierran el expediente. Ver
+# `FRAMES_PARA_ANULAR` en `veredicto.py`. Los dos errores no cuestan lo mismo,
+# asi que no pueden compartir umbral.
+#
+# Medido antes de bajarlo, sobre 19 casos aprobados como infraccion: con minimo=1
+# no se marca ninguno de mas. Cero falsos positivos en la muestra.
+FRAMES_MINIMOS = 1
 
 # Los términos cortos no admiten error ni coincidencia parcial: `911` dentro de un
 # número de teléfono no es el 911, y con una letra de tolerancia `SAME` matchearía

@@ -1049,3 +1049,28 @@ def test_las_fases_se_votan_sobre_frames_repartidos_no_sobre_los_primeros(monkey
         "con la muestra repartida gana el valor que lee la mayoria de la rafaga"
     )
     V.olvidar_fases("esquina-larga")
+
+
+def test_una_sola_lectura_no_multa_pero_tampoco_anula():
+    """DOS NIVELES, porque los dos errores no cuestan lo mismo.
+
+    Con `FRAMES_MINIMOS = 2` una ambulancia leida en un solo frame salia MULTADA.
+    Paso dos veces con la misma: la UCEMED de patente AE363EG, el 26/08 en
+    `san_francisco/F21` y el 30/08 en `F24`. En la segunda el OCR leyo
+    `EMERGENCIAS` perfecto en el frame 22 y el minimo de dos frames lo descarto.
+
+    No se multa a un vehiculo oficial nunca, ni con una sola lectura. Pero CERRAR
+    el expediente es irreversible y sigue pidiendo dos frames: una lectura suelta
+    manda el caso a una persona, no lo archiva.
+    """
+    from triage.emergencia import Emergencia
+    from triage.veredicto import MOTIVO_VEHICULO_OFICIAL, veredicto_por_emergencia
+    from triage.dominio import Decision
+
+    una = veredicto_por_emergencia(Emergencia(terminos={"EMERGENCIA"}, frames=[22]))
+    assert una.decision is Decision.REVISION, "una lectura no multa"
+    assert una.motivo_anulacion is None, "pero tampoco cierra el expediente"
+
+    dos = veredicto_por_emergencia(Emergencia(terminos={"POLICIA"}, frames=[3, 4]))
+    assert dos.decision is Decision.ANULAR
+    assert dos.motivo_anulacion == MOTIVO_VEHICULO_OFICIAL
