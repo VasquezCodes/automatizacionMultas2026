@@ -149,18 +149,28 @@ function miniaturaDelFrame(indice) {
 // estándar, y mirando uno suyo la selección era de unos 260x210 del original.
 //
 // De 280 se bajó a 220 mirando actas ya generadas: con 280 quedaba media calzada
-// al costado del vehículo. Y de 220 a 190 el 31/08, por lo mismo un escalón más
-// abajo: sobre un vehículo lejano, 220 se comía el auto entero.
+// al costado del vehículo. Y de 220 a 190 a 160 el 31/08, por lo mismo dos
+// escalones más abajo: sobre un vehículo lejano, 220 se comía el auto entero y
+// 190 seguía quedando grande.
 //
-// Medido sobre 733 actas: el estándar decide el ancho en 528 de ellas —el 72%—
-// así que este número es el que gobierna el recorte, no la caja de la chapa.
-// En vehículos cercanos la chapa puede ser más ancha que el estándar y ahí manda
-// la caja igual: el cambio se nota sobre todo en los lejanos.
+// DÓNDE ESTÁ EL PISO, para el que venga a bajarlo otra vez. Medido sobre 557
+// actas archivadas, mirando qué rama decide el ancho:
+//
+//     estándar 220   manda el estándar 69%   ancho mediano 220
+//     estándar 190   manda el estándar 51%   ancho mediano 190
+//     estándar 160   manda el estándar 30%   ancho mediano 190
+//     estándar 130   manda el estándar 11%   ancho mediano 190
+//
+// Por debajo de 190 la mediana NO baja: se clava porque toma el control
+// `anchoUtil * HOLGURA_SOBRE_LA_CHAPA`, o sea la chapa misma con su margen.
+// Bajar el estándar sigue achicando el recorte de los vehículos LEJANOS —que es
+// para lo que se bajó— pero ya no mueve al conjunto. Si hiciera falta achicar
+// todo, la perilla es `HOLGURA_SOBRE_LA_CHAPA`, no ésta.
 //
 // El piso existe para el caso opuesto: un vehículo muy cerca puede tener una
 // chapa más ancha que la medida estándar, y el recorte tiene que dejarla entrar
 // con algo de aire.
-const ANCHO_ESTANDAR = 190
+const ANCHO_ESTANDAR = 160
 const HOLGURA_SOBRE_LA_CHAPA = 1.2
 
 // Lo más ancha que puede ser una chapa respecto de su alto, antes de dar por
