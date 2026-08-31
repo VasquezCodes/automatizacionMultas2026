@@ -541,6 +541,9 @@ def test_las_lecturas_conservan_el_orden_de_los_frames(monkeypatch):
     """
     import httpx
 
+    # El techo se fija ACA y no se hereda del `.env`, que algun test de la suite
+    # carga: sin esto, cuantos recortes se leen lo decide la config de la maquina.
+    monkeypatch.setenv("PLATE_RECOGNIZER_FRAMES", "6")
     LD = _monta_cadena(monkeypatch, 6)
     with httpx.Client(
         transport=httpx.MockTransport(lambda _p: httpx.Response(200, json={"results": []}))
@@ -707,7 +710,8 @@ def test_se_deja_de_leer_cuando_una_patente_ya_tiene_apoyo_suficiente(monkeypatc
     assert len(llamadas) == LD.APOYO_SUFICIENTE, (
         f"con las tres primeras coincidiendo alcanza; se hicieron {len(llamadas)}"
     )
-    assert [l.frame for l in d.lecturas] == [0, 1, 2], "se archiva lo leido, en orden"
+    esperados = list(range(LD.APOYO_SUFICIENTE))
+    assert [l.frame for l in d.lecturas] == esperados, "se archiva lo leido, en orden"
 
 
 # --- el margen de confianza como desempate ---------------------------------

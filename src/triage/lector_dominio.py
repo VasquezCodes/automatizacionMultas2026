@@ -91,10 +91,20 @@ FRAMES_POR_DEFECTO = 24
 # orden -que `recortes` ya ordena por calidad-: el primer acierto de cada vehiculo
 # cae en la mediana del intento 1, y del intento 8 en adelante sale solo el 17%.
 #
-# Tres y no dos: dos lecturas iguales es tambien lo que hoy exige `resolver` para
-# confirmar una letra ambigua, asi que cortar en dos dejaria a la confirmacion sin
-# margen ante una tercera lectura discrepante.
-APOYO_SUFICIENTE = 3
+# DOS Y NO TRES. Estaba en tres con el argumento de que dos iguales es lo que
+# exige `resolver` para confirmar una letra ambigua, y que cortar en dos dejaba a
+# la confirmacion sin margen ante una tercera discrepante. Ese margen resulto no
+# comprar nada y costar un cuarto de la cuota.
+#
+# Medido el 30/08 sobre 1645 vehiculos, apoyo 3 contra apoyo 2 con el mismo techo:
+#
+#     apoyo 3 -> 5.44 llamadas/vehiculo   85% con patente   54% con apoyo>=2
+#     apoyo 2 -> 4.00 llamadas/vehiculo   85% con patente   54% con apoyo>=2
+#
+# Identico en los tres indicadores, 26% menos de llamadas. Tiene sentido: el
+# sistema nunca necesita mas de DOS lecturas coincidentes, porque eso es
+# exactamente lo que `resolver` pide.
+APOYO_SUFICIENTE = 2
 
 # CUANDO UNA DE DOS LECTURAS EMPATADAS GANA POR LEJOS, EL MARGEN DESEMPATA.
 #
