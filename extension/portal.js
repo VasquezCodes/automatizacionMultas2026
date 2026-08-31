@@ -149,12 +149,18 @@ function miniaturaDelFrame(indice) {
 // estándar, y mirando uno suyo la selección era de unos 260x210 del original.
 //
 // De 280 se bajó a 220 mirando actas ya generadas: con 280 quedaba media calzada
-// al costado del vehículo.
+// al costado del vehículo. Y de 220 a 190 el 31/08, por lo mismo un escalón más
+// abajo: sobre un vehículo lejano, 220 se comía el auto entero.
+//
+// Medido sobre 733 actas: el estándar decide el ancho en 528 de ellas —el 72%—
+// así que este número es el que gobierna el recorte, no la caja de la chapa.
+// En vehículos cercanos la chapa puede ser más ancha que el estándar y ahí manda
+// la caja igual: el cambio se nota sobre todo en los lejanos.
 //
 // El piso existe para el caso opuesto: un vehículo muy cerca puede tener una
 // chapa más ancha que la medida estándar, y el recorte tiene que dejarla entrar
 // con algo de aire.
-const ANCHO_ESTANDAR = 220
+const ANCHO_ESTANDAR = 190
 const HOLGURA_SOBRE_LA_CHAPA = 1.2
 
 // Lo más ancha que puede ser una chapa respecto de su alto, antes de dar por
@@ -675,6 +681,7 @@ if (typeof module !== "undefined" && module.exports) {
     decidirDominio,
     esperarOpciones,
     regionDeRecorte,
+    ANCHO_ESTANDAR,
     encuadreDelPreview,
     puntosEnPantalla,
     recortarPatente,

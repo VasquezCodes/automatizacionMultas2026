@@ -13,7 +13,8 @@ const {
   decidirCamara,
   decidirDominio,
   esperarOpciones,
-  encuadreDelPreview
+  encuadreDelPreview,
+  ANCHO_ESTANDAR
 } = require("./portal.js")
 
 test("saca el indice de frame del nombre del archivo", () => {
@@ -193,7 +194,11 @@ test("encuadreDelPreview: una chapa chica igual da una region mirable", () => {
     { ancho: 376, alto: 350 },
     { ancho: 2560, alto: 1440 }
   )
-  assert.ok(e.region[2] - e.region[0] >= 220, "la region no es la chapa pelada")
+  // Contra la constante y no contra un literal: el ancho estandar se fue bajando
+  // -280, 220, 190- mirando actas reales, y lo que este test cuida es que la
+  // region NO sea la chapa pelada, no cuanto mide hoy.
+  assert.ok(e.region[2] - e.region[0] >= ANCHO_ESTANDAR,
+    "la region no es la chapa pelada")
 })
 
 
