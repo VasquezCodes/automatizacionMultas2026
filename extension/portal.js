@@ -171,7 +171,22 @@ function miniaturaDelFrame(indice) {
 // chapa más ancha que la medida estándar, y el recorte tiene que dejarla entrar
 // con algo de aire.
 const ANCHO_ESTANDAR = 160
-const HOLGURA_SOBRE_LA_CHAPA = 1.2
+// De 1.2 a 0.9 el 31/08, cuando bajar `ANCHO_ESTANDAR` dejo de alcanzar: en
+// vehiculos CERCA manda esta rama y la otra no interviene.
+//
+// Que sea menor a 1.0 no corta la chapa, y eso se verifico mirando: la caja que
+// devuelve el detector ya es generosa —abarca hasta los focos, con la chapa
+// ocupando cerca de la mitad—. Medido sobre 494 casos de vehiculo cerca, la caja
+// mide 178x65 de mediana con aspecto 2.8, cuando una chapa argentina real tiene
+// aspecto 3.1: el sobrante es margen, no chapa.
+//
+// El piso de `ANCHO_ESTANDAR` sigue protegiendo el caso chico, asi que ningun
+// recorte baja de ahi por mucho que se achique este factor.
+//
+//     holgura 1.2 -> recorte mediano 214   p90 298
+//     holgura 1.0 -> recorte mediano 178   p90 248
+//     holgura 0.9 -> recorte mediano 160   p90 223
+const HOLGURA_SOBRE_LA_CHAPA = 0.9
 
 // Lo más ancha que puede ser una chapa respecto de su alto, antes de dar por
 // hecho que la caja agarró algo más.
@@ -692,6 +707,7 @@ if (typeof module !== "undefined" && module.exports) {
     esperarOpciones,
     regionDeRecorte,
     ANCHO_ESTANDAR,
+    HOLGURA_SOBRE_LA_CHAPA,
     encuadreDelPreview,
     puntosEnPantalla,
     recortarPatente,

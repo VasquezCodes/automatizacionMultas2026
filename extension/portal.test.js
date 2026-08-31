@@ -14,7 +14,8 @@ const {
   decidirDominio,
   esperarOpciones,
   encuadreDelPreview,
-  ANCHO_ESTANDAR
+  ANCHO_ESTANDAR,
+  HOLGURA_SOBRE_LA_CHAPA
 } = require("./portal.js")
 
 test("saca el indice de frame del nombre del archivo", () => {
@@ -146,17 +147,38 @@ test("encuadreDelPreview: la cuenta es la misma que hace el portal", () => {
   // ahi se despeja que la region elegida iba de (1396, 1054) a (1816, 1429), o
   // sea 420 px de ancho.
   //
-  // Se le pide el mismo encuadre a partir de un recuadro de 350 px centrado ahi
-  // -uno tan ancho que pisa la medida estandar y manda la holgura, dando esos
-  // 420- y tiene que devolver los mismos numeros en el eje X.
+  // Lo que se cuida aca es esa cuenta -de una region a los tres numeros que el
+  // portal escribe en el estilo-, NO cuanto mide la region. Por eso el ancho del
+  // recuadro se despeja de la holgura en vez de escribirse a mano: cuando la
+  // holgura se movio de 1.2 a 0.9 este test se cayo por pinchar la constante en
+  // un literal, sin que la cuenta que le importa hubiera cambiado en nada.
+  const ancho = 420 / HOLGURA_SOBRE_LA_CHAPA
+  const centro = 1606
   const e = encuadreDelPreview(
-    [1431, 1180, 1781, 1303],
+    [centro - ancho / 2, 1180, centro + ancho / 2, 1303],
     { ancho: 376.33, alto: 350 },
     { ancho: 2560, alto: 1440 }
   )
   assert.ok(Math.abs(e.width - 2294) <= 12, `width ${e.width}`)
   assert.ok(Math.abs(e.marginLeft + 1251) <= 12, `marginLeft ${e.marginLeft}`)
-  assert.ok(e.region[0] <= 1431 && e.region[2] >= 1781, "la chapa entra en la region")
+})
+
+test("encuadreDelPreview: la region queda centrada en el recuadro", () => {
+  // Reemplaza a un "la chapa entra en la region" que comparaba la region contra
+  // el recuadro ENTERO. Eso valia mientras la holgura era mayor a 1, y dejo de
+  // valer al bajarla: con 0.9 la region es a proposito mas angosta que la caja.
+  //
+  // No recorta la chapa igual, porque la caja del detector no es la chapa: mide
+  // cerca del doble, y abarca hasta los focos. Lo que hay que cuidar entonces no
+  // es que entre la caja, es que el recorte no se corra del centro, que es donde
+  // la chapa esta.
+  const recuadro = [1431, 1180, 1781, 1303]
+  const e = encuadreDelPreview(
+    recuadro, { ancho: 376, alto: 350 }, { ancho: 2560, alto: 1440 })
+  const centroCaja = (recuadro[0] + recuadro[2]) / 2
+  const centroRegion = (e.region[0] + e.region[2]) / 2
+  assert.ok(Math.abs(centroRegion - centroCaja) <= 1,
+    `la region se corrio: ${centroRegion} contra ${centroCaja}`)
 })
 
 test("encuadreDelPreview: el recorte no deforma la imagen", () => {
