@@ -44,6 +44,8 @@ from dataclasses import dataclass
 import cv2
 import httpx
 
+from triage import chapa_local
+
 from triage.patente_local import (
     ALTO_MAXIMO_REL,
     ALTO_MINIMO_REL,
@@ -165,6 +167,17 @@ def _chapas_en(recorte, detector: Detector, client: httpx.Client):
     Lo que no cambia: nunca propaga la excepción. Que falle la localización no
     puede tumbar el análisis del semáforo, igual que con la lectura de patente.
     """
+    # EL MODELO LOCAL PRIMERO. Roboflow queda de respaldo: es una dependencia con
+    # cuota que el 31/08 se agoto -`402 credit_cap_exceeded`- y ese dia 154 casos
+    # salieron sin poder localizar la chapa. El local no tiene cuota, corre en la
+    # GPU y no manda las imagenes a un tercero.
+    #
+    # Solo se cae al respaldo cuando el local devuelve None, o sea cuando NO LLEGO
+    # A MIRAR. Una lista vacia es una respuesta: miro y no hay chapa.
+    locales = chapa_local.chapas_en(recorte)
+    if locales is not None:
+        return locales
+
     ok, buf = cv2.imencode(".jpg", recorte)
     if not ok:
         # No se pudo armar la request: tampoco llegamos a preguntar.
@@ -286,7 +299,10 @@ def buscar(imagenes, traza, detector: Detector, client: httpx.Client) -> "Busque
     veía, así que no consta que no se vea. Es la misma guarda conservadora con la
     que `SIN_CUOTA` le gana a `SIN_LECTURA` del otro lado de la cadena.
     """
-    if not detector:
+    # El modelo LOCAL alcanza solo. La guarda miraba unicamente las credenciales de
+    # Roboflow, asi que sacarlas -que es lo que uno hace cuando el servicio se
+    # muere- apagaba tambien el local, que es justo el que no depende de nadie.
+    if not detector and not chapa_local.hay_modelo():
         return Busqueda(ubicacion=None, miramos=False)
     alto_img, ancho_img = next(iter(imagenes.values())).shape[:2]
     enteras = [d for d in traza.detecciones if not d.toca_borde(ancho_img, alto_img)]

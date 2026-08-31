@@ -140,28 +140,44 @@ def test_el_detector_que_contesta_sin_chapas_devuelve_lista_vacia():
     assert _chapas_en(_imagen(), Detector("k", "w", "f"), cliente) == []
 
 
-def test_una_caida_de_red_del_detector_no_es_lista_vacia_sino_None():
-    """No llegamos a preguntar. Aguas abajo eso no puede cerrar un expediente."""
+def test_una_caida_de_red_del_detector_no_es_lista_vacia_sino_None(monkeypatch):
+    """No llegamos a preguntar. Aguas abajo eso no puede cerrar un expediente.
+
+    Con el modelo local apagado: la caida de red solo existe en el respaldo.
+    """
     import httpx
 
+    import triage.chapa as C
     from triage.chapa import _chapas_en, Detector
 
+    monkeypatch.setattr(C.chapa_local, "chapas_en", lambda _r: None)
     cliente = _ClienteFalso(explota=httpx.ConnectError("sin red"))
     assert _chapas_en(_imagen(), Detector("k", "w", "f"), cliente) is None
 
 
-def test_un_401_del_detector_tampoco_es_lista_vacia():
-    """Token vencido o creditos agotados: la falla es nuestra, no de la imagen."""
+def test_un_401_del_detector_tampoco_es_lista_vacia(monkeypatch):
+    """Token vencido o creditos agotados: la falla es nuestra, no de la imagen.
+
+    Se apaga el modelo local a proposito: este test es sobre el RESPALDO, que es
+    el unico camino donde existe un 401.
+    """
+    import triage.chapa as C
     from triage.chapa import _chapas_en, Detector
 
+    monkeypatch.setattr(C.chapa_local, "chapas_en", lambda _r: None)
     cliente = _ClienteFalso(respuesta=_RespuestaFalsa(401))
     assert _chapas_en(_imagen(), Detector("k", "w", "f"), cliente) is None
 
 
-def test_el_frame_propaga_el_no_llegamos_a_preguntar():
-    """`_chapas_del_frame` filtra por forma y posicion, y eso sobre None no aplica."""
+def test_el_frame_propaga_el_no_llegamos_a_preguntar(monkeypatch):
+    """`_chapas_del_frame` filtra por forma y posicion, y eso sobre None no aplica.
+
+    Con el modelo local apagado, para llegar al camino del respaldo.
+    """
+    import triage.chapa as C
     from triage.chapa import _chapas_del_frame, Detector
 
+    monkeypatch.setattr(C.chapa_local, "chapas_en", lambda _r: None)
     cliente = _ClienteFalso(respuesta=_RespuestaFalsa(500))
     assert _chapas_del_frame(_imagen(), Detector("k", "w", "f"), cliente) is None
 
@@ -213,3 +229,115 @@ def test_si_todas_las_cajas_tocan_el_borde_no_se_llamo_al_detector(monkeypatch):
     assert b.ubicacion is None
     assert b.miramos is False
     assert llamadas == [], "se llamo al detector con una caja cortada por el cuadro"
+
+
+# --- detector local de chapas ----------------------------------------------
+#
+# Roboflow dejo de contestar el 31/08 con `402 credit_cap_exceeded` y ese dia 154
+# casos salieron con `SIN_DETECCION`: sin localizar la chapa no hay patente, y sin
+# patente no hay acta. El detector local saca la dependencia de una cuota externa
+# y ademas deja de mandar imagenes con patentes y personas a un tercero, que es
+# una restriccion escrita del proyecto.
+
+
+def test_el_detector_local_respeta_el_contrato_de_chapas_en():
+    """Mismo contrato que la version de Roboflow, porque aguas abajo se distingue.
+
+    `[]` es "mire y no hay chapa" —habilita cerrar el expediente— y `None` es "no
+    llegue a mirar". Confundirlos escribiria en el acta que no se veia la patente
+    cuando lo que paso es que no la miramos.
+    """
+    import numpy as np
+
+    from triage.chapa_local import chapas_en, hay_modelo
+
+    if not hay_modelo():
+        import pytest
+        pytest.skip("falta modelos/license-plate-finetune-v1m.onnx")
+
+    # Un recorte de ruido no tiene chapa: el detector MIRO y no vio nada.
+    ruido = np.random.default_rng(0).integers(0, 255, (240, 320, 3), dtype=np.uint8)
+    r = chapas_en(ruido)
+    assert r is not None, "miro, asi que no es None"
+    assert isinstance(r, list)
+
+    # Un recorte vacio no se puede mirar.
+    assert chapas_en(np.zeros((0, 0, 3), np.uint8)) is None
+
+
+def test_la_caja_local_se_escala_a_la_convencion_de_roboflow():
+    """Las cajas locales son mas chicas y aguas abajo hay cosas calibradas.
+
+    Medido el 31/08 sobre 53 pares donde los dos detectores encontraron la MISMA
+    chapa -centros a 5-30 px-: la caja de Roboflow es 2.10x mas ancha y 1.94x mas
+    alta que la local. El recorte del acta usa sobre todo el CENTRO -es de tamano
+    fijo, 220 px- pero `regionDeRecorte` mira el ancho cuando supera los ~183 px,
+    y `_chapas_del_frame` filtra por forma. Se escala para que nada de eso cambie.
+    """
+    from triage.chapa import Ventana
+    from triage.chapa_local import a_convencion_roboflow
+
+    # Una caja centrada en (0.5, 0.5) de 0.10 x 0.05 relativos.
+    v = a_convencion_roboflow(Ventana(x1=0.45, y1=0.475, x2=0.55, y2=0.525))
+    assert abs(((v.x1 + v.x2) / 2) - 0.5) < 1e-6, "el centro no se mueve"
+    assert abs(((v.y1 + v.y2) / 2) - 0.5) < 1e-6
+    assert abs((v.x2 - v.x1) - 0.10 * 2.10) < 1e-6
+    assert abs((v.y2 - v.y1) - 0.05 * 1.94) < 1e-6
+
+
+def test_sin_modelo_local_se_cae_a_roboflow(monkeypatch):
+    """El respaldo importa: el modelo local es un archivo que puede no estar.
+
+    `_chapas_en` prueba primero el modelo local y, si no llego a mirar -no esta el
+    archivo, no se pudo crear la sesion-, pregunta a Roboflow como siempre. Que
+    devuelva `None` el local no puede significar "no hay chapa": eso escribiria en
+    el acta que no se veia la patente cuando lo que paso es que no la miramos.
+    """
+    import numpy as np
+
+    import triage.chapa as C
+
+    monkeypatch.setattr(C.chapa_local, "chapas_en", lambda _r: None)
+    llamadas = []
+
+    import httpx
+
+    class ClienteFalso:
+        def post(self, url, **kw):
+            llamadas.append(url)
+            raise httpx.ConnectError("roboflow caido")
+
+    recorte = np.zeros((60, 120, 3), np.uint8)
+    det = C.Detector(api_key="k", workspace="w", workflow="f")
+    assert C._chapas_en(recorte, det, ClienteFalso()) is None
+    assert llamadas, "sin modelo local tiene que preguntarle a Roboflow"
+
+
+def test_sin_credenciales_de_roboflow_el_modelo_local_igual_localiza(monkeypatch):
+    """El respaldo no puede ser requisito del titular.
+
+    `buscar` salia por `if not detector` antes de mirar nada, asi que sacar las
+    credenciales de Roboflow -que es lo que uno hace cuando el servicio se muere-
+    apagaba tambien el modelo local. Con `402 credit_cap_exceeded` en Roboflow,
+    eso dejaria al pipeline sin ninguna forma de ubicar la chapa.
+    """
+    import numpy as np
+
+    import triage.chapa as C
+    from triage.patente_local import Ventana
+    from triage.vehiculos import Deteccion, Traza
+
+    # El local encuentra una chapa; Roboflow no tiene credenciales.
+    monkeypatch.setattr(
+        C.chapa_local, "chapas_en",
+        lambda _r: [(Ventana(x1=0.40, y1=0.60, x2=0.52, y2=0.66), 0.9)],
+    )
+    imagenes = {0: np.zeros((400, 600, 3), np.uint8), 1: np.zeros((400, 600, 3), np.uint8)}
+    traza = Traza(track_id=1, detecciones=[
+        Deteccion(frame=0, track_id=1, x1=100, y1=80, x2=460, y2=300, confianza=0.9),
+        Deteccion(frame=1, track_id=1, x1=110, y1=85, x2=470, y2=305, confianza=0.9),
+    ])
+    sin_credenciales = C.Detector(api_key="", workspace="", workflow="")
+    r = C.buscar(imagenes, traza, sin_credenciales, client=None)
+    assert r.ubicacion is not None, "el modelo local tiene que alcanzar solo"
+    assert r.miramos is True
