@@ -106,24 +106,21 @@ FRAMES_POR_DEFECTO = 24
 # exactamente lo que `resolver` pide.
 APOYO_SUFICIENTE = 2
 
-# CUANDO UNA DE DOS LECTURAS EMPATADAS GANA POR LEJOS, EL MARGEN DESEMPATA.
+# CON EL APOYO EMPATADO Y UNA LETRA AMBIGUA EN JUEGO, GANA LA DE MAYOR SCORE.
 #
-# Con el apoyo empatado y una letra ambigua en juego, el caso iba a revision
-# siempre. Esta bien cuando las dos lecturas estan igual de confiadas -ahi elegir
-# por score es tirar una moneda-, pero no cuando una gana por lejos: ahi la
-# persona mira una foto para confirmar algo que ya estaba decidido.
+# Hasta el 16/09 desempataba solo una BRECHA de 0.05 o mas, y lo demas iba a
+# revision con "discrepan en una letra que el formato no desempata". El operador
+# pidio cargar la de mayor porcentaje. Lo que se acepta con eso, medido sobre los
+# 53 vehiculos con apoyo empatado del 22-23/08: 21 tenian brecha < 0.05, como
+# `AH008OQ` 0.969 contra `AH008OO` 0.964, donde `Q` contra `O` es medio punto.
+# Volver a la regla vieja es poner MARGEN_QUE_DESEMPATA en 0.05.
 #
-# LO QUE DECIDE ES LA BRECHA, NO EL NIVEL. Medido sobre los 53 vehiculos con apoyo
-# empatado del 22-23/08: `AH008OQ` con 0.969 contra `AH008OO` con 0.964 estan las
-# dos arriba de 0.96 y lo que separa `Q` de `O` es medio punto. Un umbral sobre el
-# nivel las cargaria; uno sobre la brecha no. 21 de los 53 tienen brecha < 0.05.
+# Un empate EXACTO de score sigue yendo a revision: ahi no hay mayor.
 #
-# El piso de 0.80 es aparte y necesario: la brecha dice cual de las dos es mejor,
-# no dice que la mejor sea buena.
-#
-# El margen NO saltea `resolver`: entra como la confirmacion de la letra ambigua,
-# asi que el formato y el piso de confianza se siguen exigiendo igual.
-MARGEN_QUE_DESEMPATA = 0.05
+# El piso de 0.80 es aparte y se mantiene: dice que la mejor sea buena, no solo
+# mejor. Y el desempate NO saltea `resolver`: entra como la confirmacion de la
+# letra ambigua, asi que el formato y la confianza se siguen exigiendo igual.
+MARGEN_QUE_DESEMPATA = 0.0
 SCORE_PARA_DESEMPATAR = 0.80
 
 # Cuantas lecturas pueden estar en vuelo a la vez. No acelera mas alla del limite
@@ -234,9 +231,13 @@ class Dominio:
 
 
 def _gana_por_margen(score_ganador: float, score_rival: float) -> bool:
-    """Si la lectura ganadora le saca al rival una diferencia que decide sola."""
+    """Si la lectura ganadora le saca al rival una diferencia que decide sola.
+
+    Estricto sobre el rival: con margen 0, un empate exacto no gana.
+    """
     return (
         score_ganador >= SCORE_PARA_DESEMPATAR
+        and score_ganador > score_rival
         and score_ganador - score_rival >= MARGEN_QUE_DESEMPATA
     )
 
@@ -328,9 +329,8 @@ def decidir(intentadas: list[tuple[int, ResultadoPatente]]) -> Dominio:
             causa=Causa.OK,
         )
     if segunda and segunda != ganador:
-        # Los dos textos tienen el mismo apoyo y una de las lecturas esta mal.
-        # Elegir la de mayor score seria inventar un criterio, asi que van las dos
-        # a la vista.
+        # Los dos textos tienen el mismo apoyo y el score no los separa: empate
+        # exacto, o la mejor por debajo del piso. Van las dos a la vista.
         return Dominio(
             texto=None,
             score=score,

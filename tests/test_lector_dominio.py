@@ -31,17 +31,16 @@ def test_una_lectura_limpia_y_segura_se_carga():
     assert d.frame == 7
 
 
-def test_dos_frames_que_discrepan_en_una_letra_ambigua_no_cargan_ninguna():
+def test_dos_frames_que_discrepan_en_una_letra_ambigua_cargan_la_de_mayor_score():
     """`D`, `O` y `Q` se confunden entre si y el formato no las desempata.
 
-    Elegir la de mayor confianza seria inventar un criterio: las dos lecturas son
-    del mismo objeto y una de las dos esta mal. Va a revision con las dos a la
-    vista, para que la persona elija mirando la foto.
+    Iba a revision con las dos a la vista. Desde el 16/09, por decision del
+    operador, se carga la de mayor confianza.
     """
     d = decidir([(3, lectura("ADD123", 0.96)), (5, lectura("AOD123", 0.95))])
-    assert d.confiable is False
-    assert d.texto is None
-    assert "ADD123" in d.motivo and "AOD123" in d.motivo
+    assert d.confiable is True
+    assert d.texto == "ADD123"
+    assert d.frame == 3
 
 
 def test_una_letra_ambigua_confirmada_desde_otro_frame_se_carga():
@@ -313,22 +312,18 @@ def test_gana_el_texto_con_mas_apoyo_aunque_otro_tenga_mejor_score():
     assert d.confiable is True
 
 
-def test_un_empate_de_apoyo_en_letra_ambigua_sigue_yendo_a_revision():
-    """Sin apoyo que desempate, elegir por score seria inventar un criterio."""
-    d = decidir([(3, lectura("ADD123", 0.96)), (5, lectura("AOD123", 0.95))])
+def test_un_empate_exacto_de_apoyo_y_de_score_sigue_yendo_a_revision():
+    """Si ni el apoyo ni el score separan a las dos, no hay "mayor" que cargar."""
+    d = decidir([(3, lectura("ADD123", 0.95)), (5, lectura("AOD123", 0.95))])
     assert d.confiable is False
     assert d.texto is None
     assert d.causa is Causa.DISCREPANCIA
 
 
-def test_un_empate_2_a_2_en_letra_ambigua_no_se_carga():
-    """UN EMPATE EN APOYO NO ES CONFIRMACION, TENGA EL TAMANO QUE TENGA.
+def test_un_empate_2_a_2_en_letra_ambigua_carga_la_de_mayor_score():
+    """UN EMPATE EN APOYO NO ES CONFIRMACION, pero desde el 16/09 decide el score.
 
-    `apoyos[ganador] >= 2` se leia como "otro frame lo confirma". Con 24 lecturas
-    -y 22 de ellas salidas de la ventana propagada, no de frames donde el detector
-    vio la chapa- un sesgo sistematico produce empates de a pares con naturalidad,
-    y ahi el ganador sale del score de UNA lectura: el criterio que `resolver` se
-    niega a usar para desempatar una letra ambigua.
+    Se compara la MEJOR lectura de cada texto: 0.96 contra 0.93.
     """
     d = decidir([
         (1, lectura("ADD123", 0.96)),
@@ -336,20 +331,18 @@ def test_un_empate_2_a_2_en_letra_ambigua_no_se_carga():
         (3, lectura("AOD123", 0.93)),
         (4, lectura("AOD123", 0.92)),
     ])
-    assert d.confiable is False
-    assert d.texto is None
-    assert d.causa is Causa.DISCREPANCIA
+    assert d.confiable is True
+    assert d.texto == "ADD123"
+    assert d.frame == 1
 
 
-def test_un_empate_3_a_3_en_letra_ambigua_tampoco_se_carga():
-    """Mas apoyo de los dos lados no desempata nada: sigue siendo 50/50."""
+def test_un_empate_3_a_3_en_letra_ambigua_carga_la_de_mayor_score():
     d = decidir(
         [(i, lectura("ADD123", 0.96)) for i in range(1, 4)]
         + [(i, lectura("AOD123", 0.95)) for i in range(4, 7)]
     )
-    assert d.confiable is False
-    assert d.texto is None
-    assert d.causa is Causa.DISCREPANCIA
+    assert d.confiable is True
+    assert d.texto == "ADD123"
 
 
 def test_un_ganador_claro_en_letra_ambigua_sigue_cargando():
@@ -714,16 +707,12 @@ def test_se_deja_de_leer_cuando_una_patente_ya_tiene_apoyo_suficiente(monkeypatc
     assert [l.frame for l in d.lecturas] == esperados, "se archiva lo leido, en orden"
 
 
-# --- el margen de confianza como desempate ---------------------------------
+# --- el score como desempate --------------------------------------------------
 #
-# Un empate de apoyo con las dos lecturas casi igual de confiadas es una moneda al
-# aire y va a revision. Pero cuando una gana por lejos, mandar el caso a una
-# persona es gastar trabajo humano en algo ya decidido.
-#
-# El umbral NO es el nivel de confianza sino la BRECHA. Medido sobre los 53
-# vehiculos con apoyo empatado del 22-23/08: `AH008OQ` con 0.969 contra `AH008OO`
-# con 0.964 estan las dos por encima de 0.96 y lo que separa `Q` de `O` es medio
-# punto. 21 de los 53 tienen una brecha menor a 0.05.
+# Hasta el 16/09 solo desempataba una BRECHA de 0.05 o mas, y lo demas iba a
+# revision. Medido sobre los 53 vehiculos con apoyo empatado del 22-23/08: 21
+# tenian brecha menor a 0.05, como `AH008OQ` 0.969 contra `AH008OO` 0.964. Esos
+# ahora se cargan con la de mayor score, a pedido del operador.
 
 
 def test_una_lectura_que_gana_por_margen_amplio_desempata_la_letra_ambigua():
@@ -734,17 +723,32 @@ def test_una_lectura_que_gana_por_margen_amplio_desempata_la_letra_ambigua():
     assert d.causa is Causa.OK
 
 
-def test_un_margen_ajustado_sigue_yendo_a_revision():
+def test_un_margen_ajustado_tambien_carga_la_de_mayor_score():
     """Caso real de `HOC237` contra `HOE237`: 0.930 contra 0.898.
 
-    Brecha de 0.032. Su vecindario son `TOH946`/`IOH946` con 0.005 y
-    `AF999OE`/`AF999QE` con 0.009: confusiones clasicas decididas por menos de un
-    punto. Con las dos lecturas casi igual de confiadas, la foto la mira una
-    persona.
+    Brecha de 0.032. Iba a revision; desde el 16/09 se carga la de mayor score.
     """
     d = decidir([(3, lectura("HOC237", 0.930)), (8, lectura("HOE237", 0.898))])
-    assert d.texto is None
-    assert d.causa is Causa.DISCREPANCIA
+    assert d.texto == "HOC237"
+    assert d.confiable is True
+    assert d.causa is Causa.OK
+
+
+def test_el_caso_del_16_09_carga_AD146BC():
+    """El que motivo el cambio: tres frames, tres textos, gana el 94.9%.
+
+    Salia "un frame leyo AD146BC y otro AD146BE: discrepan en una letra que el
+    formato no desempata". La `D` es la letra ambigua; lo que difiere es la
+    ultima, y el operador pidio cargar la de mayor porcentaje.
+    """
+    d = decidir([
+        (4, lectura("AD146GC", 0.833)),
+        (7, lectura("AD146BC", 0.949)),
+        (9, lectura("AD146BE", 0.906)),
+    ])
+    assert d.texto == "AD146BC"
+    assert d.confiable is True
+    assert d.frame == 7
 
 
 def test_el_margen_no_salva_a_una_lectura_de_baja_confianza():
