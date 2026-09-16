@@ -62,7 +62,7 @@ log = logging.getLogger("triage")
 ciego_cada = int(os.environ.get("TRIAGE_CIEGO_CADA", "0"))
 
 
-def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
+def crear_app(directorio_datos: Path, api_key: str, archivar: bool = True) -> FastAPI:
     app = FastAPI(title="Triage de multas — servicio local")
 
     # La extensión corre en el contexto del sitio, así que necesita CORS.
@@ -116,8 +116,14 @@ def crear_app(directorio_datos: Path, api_key: str) -> FastAPI:
             # visto por la otra camara de la esquina, o el mismo caso que volvio a
             # la cola. Va a revision, no se descarta.
             ya_multadas=registro.patentes_multadas,
-            archivador=lambda crudos, imagenes, v: guardar_caso(
-                directorio_datos / "casos", pedido.evento_id, crudos, imagenes, v
+            # Apagable con `TRIAGE_ARCHIVAR=0`. Apagado, el veredicto y el registro
+            # no cambian, pero se pierde lo de arriba: un descarte equivocado ya no
+            # deja imagenes con que encontrarlo despues.
+            archivador=(
+                (lambda crudos, imagenes, v: guardar_caso(
+                    directorio_datos / "casos", pedido.evento_id, crudos, imagenes, v
+                ))
+                if archivar else None
             ),
         )
         # El log es la unica ventana a por que un caso salio como salio: sin esto,

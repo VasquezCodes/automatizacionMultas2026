@@ -44,6 +44,8 @@ app = crear_app(
     # exigir el token para arrancar dejaria sin servicio a quien solo quiere eso.
     # Sin token, el veredicto completo va a REVISION con el motivo explicito.
     api_key=os.environ.get("PLATE_RECOGNIZER_TOKEN", ""),
+    # `TRIAGE_ARCHIVAR=0` deja de escribir `datos/casos`. Encendido por defecto.
+    archivar=os.environ.get("TRIAGE_ARCHIVAR", "1") != "0",
 )
 
 # Nombre de la variable que distingue al proceso que SIRVE del que lo cuida.

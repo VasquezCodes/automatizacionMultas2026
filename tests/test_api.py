@@ -186,6 +186,33 @@ def test_analizar_deja_el_caso_archivado(tmp_path):
     assert (casos[0] / "veredicto.json").exists()
 
 
+def test_el_archivado_se_puede_apagar(tmp_path):
+    """Apagado, el analisis y el registro siguen igual; solo no se escribe el caso."""
+    base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
+    c = TestClient(crear_app(directorio_datos=tmp_path, api_key="x", archivar=False))
+    r = c.post("/analizar", json={"evento_id": "evt-sin-archivo",
+                                  "urls": [f"{base}_001A.jpg"]})
+    assert r.json()["veredicto"]["decision"]
+    assert c.get("/metricas").json()["total"] == 1
+    assert not list((tmp_path / "casos").glob("*"))
+
+
+def test_el_servicio_lee_triage_archivar_del_entorno(tmp_path, monkeypatch):
+    """`TRIAGE_ARCHIVAR=0` en `.env` es el interruptor: sin tocar codigo."""
+    import importlib
+    import sys
+
+    monkeypatch.setenv("TRIAGE_DATOS", str(tmp_path))
+    monkeypatch.setenv("TRIAGE_ARCHIVAR", "0")
+    sys.modules.pop("triage.__main__", None)
+    modulo = importlib.import_module("triage.__main__")
+
+    base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
+    TestClient(modulo.app).post("/analizar", json={"evento_id": "evt-entorno",
+                                                   "urls": [f"{base}_001A.jpg"]})
+    assert not list((tmp_path / "casos").glob("*"))
+
+
 def test_recalibrar_no_borra_los_margenes_medidos_de_la_camara(tmp_path):
     """Remarcar las lineas es remarcar LAS LINEAS, no reiniciar la camara.
 
