@@ -154,6 +154,106 @@ def test_los_terminos_nuevos_no_marcan_cualquier_cosa():
     assert coincidencias(["REMIS", "PARTICULAR"], v) == set()
 
 
+def test_bomberos_se_marcan_por_toda_su_rotulacion():
+    """Sumado el 17/09 tras multar a una unidad de bomberos.
+
+    `BOMBEROS` ya estaba; lo nuevo cubre la rotulacion donde esa palabra sale mal
+    leida o no esta: la frase larga tolera tres letras, y `AUTOBOMBA` o el
+    servicio forestal no dicen `BOMBEROS`.
+    """
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    assert coincidencias(["AUTOBOMBA", "12"], v)
+    assert coincidencias(["BOMBFRQS VOLUNTARIOS", "DE MORON"], v)
+    assert coincidencias(["BOMBERO"], v)
+    assert coincidencias(["CUARTEL DE BOMBEROS"], v)
+    assert coincidencias(["BRIGADA FORESTAL"], v)
+    assert coincidencias(["SERVICIO NACIONAL DE", "MANEJO DEL FUEGO"], v)
+    assert coincidencias(["COMBATE DE INCENDIOS FORESTALES"], v)
+
+
+def test_una_ambulancia_rotulada_PARAMEDIC_queda_marcada():
+    """Caso #18521 del 08/09, camara BA2: salio con acta la patente AB922JH.
+
+    La unidad dice `paramedic` y un numero de movil, y ninguna de las dos estaba
+    en el vocabulario. `EMERGENCIA` no la salvo porque el OCR no leyo esa palabra.
+    """
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    assert coincidencias(["paramedic", "110"], v)
+    assert coincidencias(["PARAMEDICOS"], v)
+    assert coincidencias(["PARAMEDICO"], v)
+
+
+def test_la_camioneta_municipal_de_florencio_varela_queda_marcada():
+    """Caso `1F120260913094528_T001` del 13/09: salio con acta AF850AE.
+
+    Lo que el OCR leyo sobre `foto1`, tal cual: `Urgencias9` -el 911 cortado-,
+    `0800-999-1234` y `MFlorencio Varela`. `911` suelto exige el token exacto y
+    `URGENCIAS9` no lo es. La frase tolera dos letras y entra; la linea del
+    municipio es un numero de 11 cifras que no se parece a ningun otro.
+    """
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    leido = ["Urgencias9", "0800-999-1234", "MFlorencio Varela", "40",
+             "AF850-AE", "acionspiu", "A", "3A·0283A"]
+    assert coincidencias(leido, v)
+    assert coincidencias(["Urgencias 911"], v)
+    assert coincidencias(["0800-999-1234"], v)
+
+
+def test_urgencias_a_secas_no_marca_servicios_privados():
+    """`URGENCIAS` sola la llevan destapaciones, cerrajeros y odontologos."""
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    for privado in (
+        ["URGENCIAS 24 HS", "DESTAPACIONES"],
+        ["URGENCIAS", "PLOMERIA Y GAS"],
+        ["URGENCIAS ODONTOLOGICAS"],
+        ["0800-222-1234", "SEGUROS"],
+    ):
+        assert coincidencias(privado, v) == set(), privado
+
+
+def test_lo_de_bomberos_no_marca_privados_parecidos():
+    """Con la anulacion encendida, un falso positivo cierra una multa valida.
+
+    Por eso NO estan `RESCATE` (grua de auxilio), `INCENDIO` (venta de
+    matafuegos), `BOMBA` (bombas de agua), `CUARTEL` (la localidad de Cuartel V)
+    ni `100`, el telefono de bomberos, que aparece en cualquier publicidad.
+    """
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    for privado in (
+        ["AUXILIO Y RESCATE", "GRUAS PEREZ"],
+        ["EQUIPOS CONTRA INCENDIO", "MATAFUEGOS"],
+        ["BOMBAS SUMERGIBLES", "SERVICE"],
+        ["CORRALON CUARTEL V", "MORENO"],
+        ["100% NATURAL", "SODA"],
+        ["TRANSPORTES ROMERO"],
+        ["NOMBRE Y APELLIDO"],
+        ["BOMBONES", "GOLOSINAS"],
+        ["FUEGO Y SABOR", "PARRILLA"],
+        ["VOLUNTARIOS CARITAS"],
+    ):
+        assert coincidencias(privado, v) == set(), privado
+
+
 # --- el patrullero de iguazu/3/408/B, 22/08 --------------------------------
 #
 # Salio con acta. El detector CORRIO sobre su traza y no lo marco: la rotulacion
