@@ -410,6 +410,120 @@ def test_cuando_el_margen_no_entra_se_toma_el_frame_mas_LEJOS_de_la_linea():
     assert r.evidencia.foto1 == 6, "el mas lejos de la linea entre los que hay"
 
 
+# --- foto1 estricta: sin distancia no hay acta --------------------------------
+#
+# El cliente reclamo dos actas cuya primera foto muestra el vehiculo ya sobre la
+# senda peatonal, y el operador decidio el 17/09 que en ese caso no se multa: el
+# caso va a revision y lo mira una persona. Es a pedido y por camara, porque el
+# costo es alto -el margen solo entra cuando hubo rojo corriendo antes del cruce,
+# y el 53% de las actas cruzan con TIR <= 2.0 s-.
+
+
+def test_foto1_estricta_manda_a_revision_cuando_el_margen_no_entra():
+    """El respaldo al frame pegado a la linea es justo lo que se quiere evitar."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=4,                       # pide el frame 4; el mas viejo es el 6
+        foto1_estricta=True,
+    )
+    assert r.decision is Decision.REVISION
+    assert r.evidencia is None
+    assert "senda" in r.motivo
+
+
+def test_foto1_estricta_no_cambia_nada_cuando_el_margen_entra():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=4,
+        foto1_estricta=True,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 4, "el frame que pide el margen, en rojo"
+
+
+def test_con_tope_se_elige_el_frame_en_rojo_mas_viejo_dentro_del_tope():
+    """La patente no sale de foto1, asi que cuanto mas lejos de la senda, mejor."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=2,                           # minimo: hasta el 8
+        tope_foto1=4,                             # no mas atras que el 6
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 6, "el mas viejo en rojo sin pasarse del tope"
+    assert r.evidencia.video_desde == 5
+
+
+def test_sin_tope_se_sigue_eligiendo_el_mas_cercano_al_margen():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=2,
+    )
+    assert r.evidencia.foto1 == 8
+
+
+def test_el_tope_no_va_mas_atras_que_el_primer_frame_en_rojo():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=1,
+        tope_foto1=15,
+    )
+    assert r.evidencia.foto1 == 4, "el 3 esta en amarillo: no se toma"
+
+
+def test_el_tope_no_afloja_el_minimo_estricto():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=4,
+        foto1_estricta=True,
+        tope_foto1=15,
+    )
+    assert r.decision is Decision.REVISION
+
+
+def test_foto1_estricta_apagada_es_el_comportamiento_de_siempre():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=4,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 6
+
+
 # --- el guard del arranque del video ----------------------------------------
 #
 # La regla: un frame antes de `foto1`, salvo que ese frame no este en rojo, y ahi

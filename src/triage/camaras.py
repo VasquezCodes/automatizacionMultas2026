@@ -217,6 +217,29 @@ class ConfigCamara:
     # algun campo no llega al margen.
     correr_al_margen: bool = True
     margen_fin_rojo: float = MARGEN_FIN_ROJO
+    # QUE PASA CUANDO `margen_foto1` NO ENTRA.
+    #
+    # Por defecto el margen es una preferencia: si no hay un frame tan atras, el
+    # acta sale igual con el que este, aunque quede pegado a la linea. El cliente
+    # reclamo el 17/09 dos actas asi -"que el vehiculo este antes de la zona
+    # peatonal"- y con esto en True el caso va a REVISION en vez de salir con esa
+    # foto.
+    #
+    # Va por camara y apagado por defecto porque el costo es alto y depende de la
+    # esquina: el margen solo entra si hubo rojo corriendo antes del cruce, y el
+    # 53% de las actas cruzan con TIR <= 2.0 s. Medido sobre 7282 actas, exigir 8
+    # frames (1.6 s en Florencio Varela) deja afuera casi la mitad.
+    foto1_estricta: bool = False
+    # HASTA CUANTOS FRAMES ATRAS SE BUSCA `foto1`. 0 = apagado.
+    #
+    # Con esto encendido, `foto1` deja de ser "el frame a `margen_foto1` del
+    # cruce" y pasa a ser EL MAS VIEJO en rojo en que se ve el vehiculo, sin ir
+    # mas atras que `tope_foto1`. La patente no sale de esa foto -se recorta del
+    # frame donde se leyo-, asi que no cuesta nada alejarla, y un tope de 15
+    # frames (3 s en Florencio Varela) evita que quede a media cuadra.
+    # `margen_foto1` sigue siendo el minimo: si ni el mas viejo lo alcanza y
+    # `foto1_estricta` esta puesto, revision.
+    tope_foto1: int = 0
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
         return [
@@ -265,6 +288,8 @@ class RepositorioCamaras:
             margen_video=datos["margen_video"],
             margen_lampara=datos.get("margen_lampara", MARGEN_LAMPARA_SIN_ROI),
             correr_al_margen=bool(datos.get("correr_al_margen", True)),
+            foto1_estricta=bool(datos.get("foto1_estricta", False)),
+            tope_foto1=int(datos.get("tope_foto1", 0)),
             margen_fin_rojo=datos.get("margen_fin_rojo", MARGEN_FIN_ROJO),
         )
 

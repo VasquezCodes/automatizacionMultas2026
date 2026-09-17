@@ -112,6 +112,8 @@ def _frame_del_acta(
     margen: int = 3,
     tir_por_indice: dict[int, float] | None = None,
     piso_rojo: float = 0.0,
+    estricta: bool = False,
+    tope: int = 0,
 ) -> tuple[int, CalidadFoto1] | None:
     """El mejor frame ANTERIOR al cruce para documentar de dónde venía el vehículo.
 
@@ -192,7 +194,26 @@ def _frame_del_acta(
             # Se elige el mas cercano al objetivo `c_inicio - margen`: el ultimo de
             # los que lo alcanzan, y si ninguno lo alcanza, el primero que hay.
             holgados = [i for i in en_rojo if i <= c_inicio - margen]
-            return (holgados[-1] if holgados else en_rojo[0]), calidad
+            if holgados:
+                # CON `tope`, LO MAS ATRAS POSIBLE. La patente no sale de esta
+                # foto -se recorta del frame donde se leyo-, asi que lo unico que
+                # importa aca es que el vehiculo se vea lejos de la senda. Se
+                # toma el frame en rojo MAS VIEJO en que se lo ve, sin pasarse
+                # del tope, para que no quede a media cuadra hecho un punto.
+                if tope:
+                    dentro = [i for i in holgados if i >= c_inicio - tope]
+                    return (dentro[0] if dentro else holgados[-1]), calidad
+                return holgados[-1], calidad
+            # CON `estricta`, EL MARGEN DEJA DE SER UNA PREFERENCIA.
+            #
+            # El respaldo de abajo entrega el frame pegado a la linea, que es
+            # justo la foto que el cliente rechaza: el vehiculo ya sobre la senda.
+            # Estricta prefiere no tener acta antes que tener esa. Se sigue al
+            # siguiente nivel de calidad —el parcial arranca antes y puede llegar
+            # al margen— y si tampoco hay, el caso va a revision.
+            if estricta:
+                continue
+            return en_rojo[0], calidad
         # Sin ningún frame en rojo antes del cruce no hay `foto1`: el caso va a
         # revisión. Acá estaba el respaldo al frame de la transición, y de ahí
         # salían las actas con la primera foto en amarillo.
@@ -211,6 +232,8 @@ def seleccionar_evidencia(
     techo_tir: float | None = None,
     margen_fin_rojo: float = 2.0,
     correr_al_margen: bool = True,
+    foto1_estricta: bool = False,
+    tope_foto1: int = 0,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")
@@ -286,7 +309,8 @@ def seleccionar_evidencia(
     # eso solo tiene sentido donde el retardo esta medido.
     piso_rojo = margen_lampara if correr_al_margen else 0.0
     del_acta = _frame_del_acta(determinados, visibilidad, cruce.c_inicio, r,
-                               margen_foto1, tir_por_indice, piso_rojo)
+                               margen_foto1, tir_por_indice, piso_rojo,
+                               foto1_estricta, tope_foto1)
 
     if not salida_confirmada:
         # Revisión, pero con lo que sí se sabe. Lo único que falta cuando no se vio
@@ -319,8 +343,14 @@ def seleccionar_evidencia(
     if del_acta is None:
         return ResultadoEvidencia(
             Decision.REVISION,
-            "no hay ningún frame anterior al cruce que muestre al vehículo: sin eso "
-            "no se puede documentar de dónde venía",
+            (
+                f"no hay ningún frame en rojo al menos {margen_foto1} frames antes "
+                f"del cruce: la primera foto mostraría al vehículo ya sobre la senda, "
+                f"así que el caso lo decide una persona"
+            ) if foto1_estricta else (
+                "no hay ningún frame anterior al cruce que muestre al vehículo: sin "
+                "eso no se puede documentar de dónde venía"
+            ),
         )
     foto1, calidad = del_acta
 

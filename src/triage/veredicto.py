@@ -1199,6 +1199,8 @@ def _acta_de(
         margen_lampara=config.margen_lampara,
         margen_fin_rojo=config.margen_fin_rojo,
         correr_al_margen=config.correr_al_margen,
+        foto1_estricta=config.foto1_estricta,
+        tope_foto1=config.tope_foto1,
         # Ver `techo_de_rojo`: es el confirmado si es plausible, y si no lo que
         # leyo esta misma rafaga. NO es la misma cota que usa
         # `_tir_del_cruce_imposible`, que sigue exigiendo confirmacion.

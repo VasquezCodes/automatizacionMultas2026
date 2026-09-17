@@ -533,7 +533,8 @@ def _config_minima():
 
     return SimpleNamespace(margen_acta=0, margen_video=0, margen_foto1=0,
                            margen_lampara=0.0, margen_fin_rojo=2.0,
-                           correr_al_margen=False)
+                           correr_al_margen=False, foto1_estricta=False,
+                           tope_foto1=0)
 
 
 def test_el_limitador_es_uno_solo_para_toda_la_rafaga(monkeypatch):
