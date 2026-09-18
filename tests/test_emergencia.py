@@ -227,6 +227,165 @@ def test_urgencias_a_secas_no_marca_servicios_privados():
         assert coincidencias(privado, v) == set(), privado
 
 
+def test_un_numero_corto_pegado_a_una_palabra_cuenta():
+    """El OCR devuelve dos renglones pegados: `Seguridad911`. Es el 911 igual."""
+    assert "911" in coincidencias(["Seguridad911"])
+    assert "911" in coincidencias(["911Emergencias"])
+    assert "911" in coincidencias(["Llame al", "911"])
+
+
+def test_un_numero_corto_dentro_de_un_telefono_o_una_patente_no_cuenta():
+    """`4291-1234` es un teléfono y `AB911CD` una chapa: ninguno es el 911."""
+    assert coincidencias(["4291-1234"]) == set()
+    assert coincidencias(["0800-911-2000"]) == set()
+    assert coincidencias(["AB911CD"]) == set()
+    assert coincidencias(["ABC911"]) == set()
+    assert coincidencias(["AB-911-CD"]) == set()
+
+
+def test_una_sigla_corta_sigue_exigiendo_el_token_entero():
+    assert coincidencias(["SAMEDI"]) == set()
+    assert coincidencias(["SAME"]) == {"SAME"}
+
+
+# --- vocabulario ampliado el 17/09 ---------------------------------------------
+#
+# A pedido del operador, tras tres oficiales con acta en dos dias. Se investigo
+# que rotulos llevan las fuerzas de las provincias donde hay camaras: San Juan
+# (Pocito y Rawson son la mitad de los casos), Cordoba, Buenos Aires, Misiones,
+# Corrientes, Rio Negro, Santa Fe, Neuquen, Salta, Entre Rios.
+
+
+def test_el_vocabulario_ampliado_marca_a_las_fuerzas_investigadas():
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    for oficial in (
+        ["FENIX SALUD", "107"],                  # ambulancias del 107 en San Juan
+        ["PREVENCION URBANA"],                   # San Francisco, Cordoba
+        ["COMANDO DE PATRULLAS"],                # Florencio Varela
+        ["FUERZA BARRIAL", "DE APROXIMACION"],   # Florencio Varela
+        ["GUARDIA COMUNITARIA"],
+        ["PREVENCION CIUDADANA"],
+        ["CONTROL URBANO"],
+        ["SEGURIDAD VIAL"],
+        ["AGENTES DE TRANSITO"],
+        ["CONTROL DE TRANSITO"],
+        ["PATRULLA MUNICIPAL"],
+        ["GUARDIA MUNICIPAL"],
+        ["INSPECCION MUNICIPAL"],
+        ["COMISARIA 3RA"],
+        ["PODER JUDICIAL"],
+        ["FISCALIA"],
+        ["JUZGADO DE PAZ"],
+        ["EJERCITO ARGENTINO"],
+        ["ARMADA ARGENTINA"],
+        ["FUERZA AEREA ARGENTINA"],
+        ["AMBULANCE"],                           # espejado en el capo, en ingles
+        ["UTIM"],
+        ["TERAPIA INTENSIVA MOVIL"],
+        ["UNIDAD CORONARIA"],
+        ["SIES 107"],                            # Santa Fe
+        ["SIEN"],                                # Neuquen
+        ["SIARME"],                              # Rio Negro
+        ["SAMEC"],                               # Salta
+        ["UCEMED"],                              # San Francisco, ya multada una vez
+        ["Seguridad9"],                          # el 911 cortado, como Urgencias9
+    ):
+        assert coincidencias(oficial, v), oficial
+
+
+def test_el_vocabulario_ampliado_no_marca_privados():
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    for privado in (
+        ["EJERCITO DE SALVACION"],
+        ["TRANSPORTES FENIX"],
+        ["FENIX SEGUROS"],
+        ["PATRULLA PERRUNA", "ANIMACIONES"],
+        ["MERCADO MUNICIPAL", "VERDULERIA"],
+        ["DESPACHANTE DE ADUANA"],
+        ["CONSTRUCTORA", "OBRAS PUBLICAS Y PRIVADAS"],
+        ["INSPECCION TECNICA VEHICULAR"],
+        ["ARCA CONTINENTAL"],
+        ["PREVENCION SALUD", "PREPAGA"],
+        ["CENTRO MEDICO", "TURNOS"],
+        ["AGUA VITAL"],
+    ):
+        assert coincidencias(privado, v) == set(), privado
+
+
+# --- palabras cortadas: "parecido", que revisa y nunca cierra ------------------
+#
+# A pedido del operador el 17/09: "si se acerca algo, que salte la alerta". Con
+# una letra mas de tolerancia disparaban 16 de 59 rotulos privados; la regla de
+# cortada dispara 3 de 68 y recupera las lecturas que de verdad se pierden.
+
+
+def test_una_palabra_cortada_es_un_parecido_y_no_una_coincidencia():
+    from triage.emergencia import hay_emergencia, parecidos
+
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    assert "AMBULANCIA" in parecidos(["AMBULAN"])
+    assert "POLICIA" in parecidos(["POLIC"])
+    assert "GENDARMERIA" in parecidos(["GENDARM"], v)
+    assert "PREFECTURA" in parecidos(["PREFECT"], v)
+    assert "AMBULANCIA" in parecidos(["AUBULAN"]), "una letra mal, como siempre"
+
+    # `AMBULAN` + `40` y no + la patente: pegada a `AF850AE` la ventana
+    # `AMBULANA` queda a dos letras de `AMBULANCIA` y ya es coincidencia entera.
+    marca = hay_emergencia({7: ["AMBULAN", "40"], 9: ["AMBULAN"]})
+    assert marca, "alcanza para que lo mire una persona"
+    assert marca.terminos == set() and marca.frames == []
+    assert "AMBULANCIA" in marca.parecidos
+    assert marca.frames_parecidos == [7, 9]
+
+
+def test_un_parecido_no_se_busca_adentro_de_otra_palabra():
+    from triage.emergencia import parecidos
+
+    assert parecidos(["POLICARBONATOS"]) == set()
+    assert parecidos(["AMBU"]) == set(), "cuatro letras no alcanzan"
+    assert parecidos(["SAM"]) == set(), "los cortos no tienen cortada"
+
+
+def test_una_coincidencia_entera_no_cuenta_ademas_como_parecido():
+    from triage.emergencia import hay_emergencia
+
+    marca = hay_emergencia({7: ["AMBULANCIA"]})
+    assert marca.terminos == {"AMBULANCIA"}
+    assert marca.parecidos == set()
+
+
+def test_el_costo_medido_de_la_cortada_queda_escrito():
+    """Tres rotulos privados disparan el parecido. Van a revision, no se cierran."""
+    from pathlib import Path
+
+    from triage.emergencia import cargar_vocabulario, coincidencias, parecidos
+
+    v = cargar_vocabulario(Path("datos/vocabulario_emergencia.json"))
+    for privado in (["URGENCIAS", "PLOMERIA Y GAS"], ["FISCAL", "CONTADOR"], ["EMERGE", "MODAS"]):
+        assert parecidos(privado, v), privado
+        assert coincidencias(privado, v) == set(), "parecido si, coincidencia no"
+
+
+def test_el_motivo_del_parecido_dice_que_lo_decide_una_persona():
+    from triage.emergencia import Emergencia, motivo
+
+    texto = motivo(Emergencia(terminos=set(), frames=[], parecidos={"AMBULANCIA"},
+                              frames_parecidos=[7]))
+    assert "parecido" in texto and "AMBULANCIA" in texto and "persona" in texto
+
+
 def test_lo_de_bomberos_no_marca_privados_parecidos():
     """Con la anulacion encendida, un falso positivo cierra una multa valida.
 

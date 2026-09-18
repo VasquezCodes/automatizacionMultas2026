@@ -37,9 +37,12 @@ válida. El falso positivo estaba en la misma imagen que el verdadero.
 """
 
 import json
+import math
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from triage.patente import formato_valido
 
 # Rotulaciones que mandan el caso a revisión. Vive acá como respaldo; el archivo
 # `datos/vocabulario_emergencia.json` lo reemplaza si existe, para poder sumar una
@@ -146,13 +149,21 @@ BANDAS_EN_ORIENTACION_NORMAL = False
 
 @dataclass(frozen=True)
 class Emergencia:
-    """Qué se reconoció y en qué frames. Vacío significa que no hay marca."""
+    """Qué se reconoció y en qué frames. Vacío significa que no hay marca.
+
+    Dos niveles, y no pesan lo mismo. `terminos` son coincidencias: con una el
+    caso va a revisión, con dos frames se cierra. `parecidos` son términos de
+    los que el OCR leyó solo el principio —`AMBULAN`, `GENDARM`—: alcanzan para
+    que lo mire una persona y nunca para cerrar nada solos.
+    """
 
     terminos: set[str]
     frames: list[int]
+    parecidos: set[str] = field(default_factory=set)
+    frames_parecidos: list[int] = field(default_factory=list)
 
     def __bool__(self) -> bool:
-        return bool(self.terminos)
+        return bool(self.terminos or self.parecidos)
 
 
 def normalizar(texto: str) -> str:
@@ -211,6 +222,28 @@ def _aparece(texto: str, termino: str) -> bool:
     return False
 
 
+def _numero_corto_en(token: str, objetivo: str) -> bool:
+    """Si un número corto como `911` está en el token, entero o pegado a letras.
+
+    El OCR corta por renglón y a menudo devuelve dos renglones pegados:
+    `Seguridad911`. Eso cuenta. Lo que NO cuenta es un dígito al lado —ahí el
+    911 es parte de un teléfono, `4291-1234`— ni un token con forma de patente:
+    `AB911CD` es una chapa, y una de cada mil las tiene.
+    """
+    if token == objetivo:
+        return True
+    if formato_valido(token):
+        return False
+    inicio = token.find(objetivo)
+    while inicio != -1:
+        antes = token[inicio - 1] if inicio > 0 else ""
+        despues = token[inicio + len(objetivo):inicio + len(objetivo) + 1]
+        if not antes.isdigit() and not despues.isdigit():
+            return True
+        inicio = token.find(objetivo, inicio + 1)
+    return False
+
+
 def cargar_vocabulario(ruta: Path | None = None) -> tuple[str, ...]:
     """El vocabulario del archivo de datos, o el de respaldo si no existe."""
     if ruta is None or not Path(ruta).exists():
@@ -234,12 +267,71 @@ def coincidencias(
         if not objetivo:
             continue
         if len(objetivo) < LARGO_MINIMO_PARA_DIFUSO:
-            # Corto: tiene que ser un token entero, sin tolerancia.
-            if objetivo in tokens:
+            # Corto: sin tolerancia. Una sigla como `SAME` tiene que ser el token
+            # entero; un número como `911` puede venir pegado a la palabra de al
+            # lado, que es como el OCR devuelve dos renglones.
+            if objetivo.isdigit():
+                if any(_numero_corto_en(t, objetivo) for t in tokens):
+                    encontrados.add(termino)
+            elif objetivo in tokens:
                 encontrados.add(termino)
         elif _aparece(completo, objetivo):
             encontrados.add(termino)
     return encontrados
+
+
+# PALABRAS CORTADAS. Cuánto de un término tiene que haber leído el OCR para que
+# cuente como "parecido": al menos 5 letras y el 60% del término.
+#
+# Es el modo de falla observado: el rótulo sale del recorte o lo corta el borde
+# de una banda y queda `Urgencias9`, `AMBULAN`, `GENDARM`. Subir la tolerancia
+# de letras no lo arregla y sale caro: con una letra más disparaban 16 de 59
+# rótulos privados (`BOMBONES` como bombero, `FERRETERIA` como secretaría). La
+# regla de cortada, medida sobre 68 privados, dispara en 3 —`URGENCIAS` de un
+# plomero, `FISCAL` de un contador, `EMERGE` de una tienda— y pasa de 10 a 16
+# las lecturas cortadas cubiertas sobre 18. Por eso un parecido sólo manda a
+# revisión: esos tres van a costar una mirada, no un expediente cerrado.
+LARGO_MINIMO_CORTADA = 5
+FRACCION_MINIMA_CORTADA = 0.6
+
+
+def parecidos(
+    textos: list[str], vocabulario: tuple[str, ...] | None = None
+) -> set[str]:
+    """Términos de los que el OCR leyó sólo el principio, como token suelto.
+
+    El token entero tiene que ser el comienzo del término, con la tolerancia
+    normal sobre ese tramo. No se busca adentro de tokens más largos: `POLIC`
+    suelto es una policía cortada; `POLICARBONATOS` es otra palabra.
+    """
+    vocabulario = vocabulario or VOCABULARIO_POR_DEFECTO
+    tokens = {normalizar(t) for t in textos}
+    tokens.discard("")
+    encontrados = set()
+    for termino in vocabulario:
+        objetivo = normalizar(termino)
+        if len(objetivo) <= LARGO_MINIMO_CORTADA:
+            continue
+        piso = max(LARGO_MINIMO_CORTADA,
+                   math.ceil(FRACCION_MINIMA_CORTADA * len(objetivo)))
+        for token in tokens:
+            if not piso <= len(token) < len(objetivo):
+                continue
+            tramo = objetivo[:len(token)]
+            if _distancia(token, tramo) <= _tolerancia(tramo):
+                encontrados.add(termino)
+                break
+    return encontrados
+
+
+def _votar(por_frame: dict[int, set[str]], minimo: int) -> tuple[set[str], list[int]]:
+    cuenta: dict[str, list[int]] = {}
+    for indice in sorted(por_frame):
+        for termino in por_frame[indice]:
+            cuenta.setdefault(termino, []).append(indice)
+    confirmados = {t: fs for t, fs in cuenta.items() if len(fs) >= minimo}
+    frames = sorted({f for fs in confirmados.values() for f in fs})
+    return set(confirmados), frames
 
 
 def hay_emergencia(
@@ -252,14 +344,18 @@ def hay_emergencia(
         indice: coincidencias(textos, vocabulario)
         for indice, textos in textos_por_frame.items()
     }
-    cuenta: dict[str, list[int]] = {}
-    for indice in sorted(por_frame):
-        for termino in por_frame[indice]:
-            cuenta.setdefault(termino, []).append(indice)
-
-    confirmados = {t: fs for t, fs in cuenta.items() if len(fs) >= minimo}
-    frames = sorted({f for fs in confirmados.values() for f in fs})
-    return Emergencia(terminos=set(confirmados), frames=frames)
+    # Un término que ya coincidió entero en ese frame no cuenta también como
+    # parecido: sería contar dos veces la misma lectura.
+    cortados_por_frame = {
+        indice: parecidos(textos, vocabulario) - por_frame[indice]
+        for indice, textos in textos_por_frame.items()
+    }
+    terminos, frames = _votar(por_frame, minimo)
+    cortados, frames_cortados = _votar(cortados_por_frame, minimo)
+    return Emergencia(
+        terminos=terminos, frames=frames,
+        parecidos=cortados - terminos, frames_parecidos=frames_cortados,
+    )
 
 
 def leer_rotulacion(imagenes, traza, frames_a_mirar: int = FRAMES_A_MIRAR) -> dict:
@@ -313,9 +409,20 @@ def detectar(imagenes, traza, vocabulario: tuple[str, ...] | None = None) -> Eme
 
 
 def motivo(marca: Emergencia) -> str:
+    cortadas = ", ".join(f'"{t}"' for t in sorted(marca.parecidos))
+    if not marca.terminos:
+        return (
+            f"posible vehículo de emergencia: se leyó algo parecido a {cortadas} "
+            f"—la palabra cortada— sobre el vehículo en los frames "
+            f"{marca.frames_parecidos}. No alcanza para cerrar el caso: lo decide "
+            f"una persona mirando la foto"
+        )
     palabras = ", ".join(f'"{t}"' for t in sorted(marca.terminos))
-    return (
+    texto = (
         f"posible vehículo de emergencia: se leyó {palabras} sobre el vehículo en "
         f"los frames {marca.frames}. Una ambulancia no se multa, y si la lectura "
         f"fuera equivocada el caso igual necesita ojo humano"
     )
+    if cortadas:
+        texto += f". Además se leyó cortado {cortadas} en los frames {marca.frames_parecidos}"
+    return texto
