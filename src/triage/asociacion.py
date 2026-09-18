@@ -100,12 +100,12 @@ class Deteccion:
     def centro(self) -> tuple[float, float]:
         return ((self.x1 + self.x2) / 2, (self.y1 + self.y2) / 2)
 
-    def toca_borde(self, ancho: int, alto: int) -> bool:
+    def toca_borde(self, ancho: int, alto: int, margen: int = MARGEN_BORDE_PX) -> bool:
         return (
-            self.x1 <= MARGEN_BORDE_PX
-            or self.y1 <= MARGEN_BORDE_PX
-            or self.x2 >= ancho - MARGEN_BORDE_PX
-            or self.y2 >= alto - MARGEN_BORDE_PX
+            self.x1 <= margen
+            or self.y1 <= margen
+            or self.x2 >= ancho - margen
+            or self.y2 >= alto - margen
         )
 
     def area(self) -> float:

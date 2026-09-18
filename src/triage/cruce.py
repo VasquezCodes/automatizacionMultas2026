@@ -223,6 +223,13 @@ def _primer_frame_saliendo(
 # que es el error caro de este sistema.
 PIXELES_PARA_ESTAR_EN_MARCHA = 6.0
 
+# Cuánto aire tiene que haber entre el vehículo y los bordes del cuadro para que
+# la foto del acta lo muestre "bien adentro": fracción del lado corto (72 px en
+# 2560x1440). Con `tope_foto1` se elige el frame MÁS VIEJO en que se ve entero,
+# que es justo el instante en que acaba de entrar en cuadro: entero a 4 px del
+# borde. El cliente pidió que el vehículo se vea, no que apenas entre.
+HOLGURA_BORDE_ACTA = 0.05
+
 
 def _seguia_andando(traza) -> bool:
     """Si el vehículo todavía se movía en sus últimas detecciones."""
@@ -286,12 +293,15 @@ def analizar_cruces(
 
         visibles = [d for d in traza.detecciones if d.frame <= sale]
         completos = [d for d in visibles if not d.toca_borde(ancho, alto)]
+        holgura = int(HOLGURA_BORDE_ACTA * min(ancho, alto))
+        holgados = [d for d in completos if not d.toca_borde(ancho, alto, holgura)]
         infractores.append(Infractor(
             traza=traza,
             cruce=Cruce(c_inicio=entra, c_fin=sale, c_previo=previo),
             visibilidad=Visibilidad(
                 v_completo=min((d.frame for d in completos), default=None),
                 v_parcial=min((d.frame for d in visibles), default=None),
+                v_holgado=min((d.frame for d in holgados), default=None),
             ),
             salida_confirmada=confirmada,
         ))

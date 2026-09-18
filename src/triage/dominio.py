@@ -61,9 +61,15 @@ class Cruce:
 
 @dataclass(frozen=True)
 class Visibilidad:
-    """Primeros frames en que el vehículo infractor es utilizable."""
+    """Primeros frames en que el vehículo infractor es utilizable.
+
+    `v_holgado` es el primer frame en que además está BIEN adentro del cuadro,
+    lejos de los bordes. Entero a 4 px del borde es entero, pero en el acta se
+    ve un vehículo pegado al margen de la foto; ése no es el que se quiere.
+    """
     v_completo: int | None
     v_parcial: int | None
+    v_holgado: int | None = None
 
 
 @dataclass(frozen=True)

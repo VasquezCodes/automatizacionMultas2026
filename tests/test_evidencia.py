@@ -510,6 +510,51 @@ def test_el_tope_no_afloja_el_minimo_estricto():
     assert r.decision is Decision.REVISION
 
 
+def test_se_prefiere_el_frame_con_el_vehiculo_bien_adentro_del_cuadro():
+    """Entero a 4 px del borde es entero, pero no es la foto que se quiere."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
+        visibilidad=Visibilidad(v_completo=4, v_parcial=4, v_holgado=6),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=2,
+        tope_foto1=15,
+    )
+    assert r.evidencia.foto1 == 6, "el mas viejo con aire alrededor, no el 4"
+
+
+def test_sin_frame_holgado_se_cae_al_entero_pegado_al_borde():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
+        visibilidad=Visibilidad(v_completo=4, v_parcial=4, v_holgado=None),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=2,
+        tope_foto1=15,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 4
+
+
+def test_foto1_estricta_no_acepta_al_vehiculo_cortado_por_el_borde():
+    """Solo el capo entrando en cuadro: con estricta, revision."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
+        visibilidad=Visibilidad(v_completo=None, v_parcial=4, v_holgado=None),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+        margen_foto1=2,
+        foto1_estricta=True,
+    )
+    assert r.decision is Decision.REVISION
+
+
 def test_foto1_estricta_apagada_es_el_comportamiento_de_siempre():
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,

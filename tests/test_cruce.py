@@ -436,3 +436,15 @@ def test_sin_salida_marcada_no_se_cuenta_a_nadie_de_mano_contraria():
         (0, 400.0, 500.0), (1, 620.0, 780.0), (2, 900.0, 1100.0),
     ])
     assert contar_mano_contraria([contra], ENTRADA, [ENTRADA]) == 0
+
+
+def test_holgado_exige_aire_entre_el_vehiculo_y_el_borde():
+    """A 4 px del borde es entero; bien adentro pide el 5% del lado corto."""
+    from triage.asociacion import Deteccion
+
+    pegado = Deteccion(frame=1, track_id=1, x1=10, y1=800, x2=600, y2=1430, confianza=0.9)
+    adentro = Deteccion(frame=2, track_id=1, x1=300, y1=600, x2=900, y2=1300, confianza=0.9)
+    holgura = int(0.05 * 1440)
+    assert not pegado.toca_borde(2560, 1440)
+    assert pegado.toca_borde(2560, 1440, holgura)
+    assert not adentro.toca_borde(2560, 1440, holgura)

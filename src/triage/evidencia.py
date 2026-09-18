@@ -159,11 +159,15 @@ def _frame_del_acta(
     Prefiere el vehículo entero en cuadro; cae a parcial si el completo llega
     demasiado tarde. Devuelve None si ninguno de los dos sirve.
     """
+    # Tres niveles, del mejor al peor: bien adentro del cuadro, entero pero
+    # pegado al borde, y cortado por el borde. Con `estricta` el último no vale:
+    # una foto donde se ve sólo el capó es la que el cliente rechaza.
     for v, calidad in (
+        (visibilidad.v_holgado, CalidadFoto1.COMPLETO),
         (visibilidad.v_completo, CalidadFoto1.COMPLETO),
         (visibilidad.v_parcial, CalidadFoto1.PARCIAL),
     ):
-        if v is None:
+        if v is None or (estricta and calidad is CalidadFoto1.PARCIAL):
             continue
         anteriores = [i for i in indices if v <= i < c_inicio]
         en_rojo = [i for i in anteriores if i >= r]
