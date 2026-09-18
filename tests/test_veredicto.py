@@ -998,6 +998,31 @@ def test_un_vehiculo_oficial_cierra_el_caso_con_su_propio_motivo():
     assert "POLICIA" in v.motivo, "el motivo tiene que decir que se leyo"
 
 
+def test_un_parecido_solo_revisa_aunque_se_repita_en_muchos_frames():
+    """Una palabra cortada nunca cierra un expediente: la decide una persona."""
+    from triage.emergencia import Emergencia
+    from triage.veredicto import veredicto_por_emergencia
+
+    v = veredicto_por_emergencia(Emergencia(
+        terminos=set(), frames=[], parecidos={"AMBULANCIA"}, frames_parecidos=[3, 4, 5, 6],
+    ))
+    assert v.decision is Decision.REVISION
+    assert v.motivo_anulacion is None
+    assert "parecido" in v.motivo
+
+
+def test_una_coincidencia_en_dos_frames_sigue_anulando_con_parecidos_al_lado():
+    from triage.emergencia import Emergencia
+    from triage.veredicto import MOTIVO_VEHICULO_OFICIAL, veredicto_por_emergencia
+
+    v = veredicto_por_emergencia(Emergencia(
+        terminos={"POLICIA"}, frames=[3, 4], parecidos={"GENDARMERIA"}, frames_parecidos=[5],
+    ))
+    assert v.decision is Decision.ANULAR
+    assert v.motivo_anulacion == MOTIVO_VEHICULO_OFICIAL
+    assert "POLICIA" in v.motivo and "GENDARMERIA" in v.motivo
+
+
 def test_dos_anulaciones_por_motivos_distintos_no_cierran_el_caso():
     """El expediente se cierra con UN motivo, y tiene que ser cierto para todos.
 
