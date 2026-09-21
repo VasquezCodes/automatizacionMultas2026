@@ -29,6 +29,8 @@ from triage.asociacion import asociar
 from triage.chapa import detector_del_entorno, recuadro_en
 from triage.cuota import limitador_del_entorno
 from triage.evidencia import seleccionar_evidencia
+from triage.oficiales import NOMBRE_DEL_ARCHIVO as NOMBRE_DEL_PADRON
+from triage.oficiales import PadronOficiales
 from triage.overlay.ocr import leer_fases
 from triage.overlay.serie import (
     LecturaFrame,
@@ -1352,6 +1354,27 @@ def _acta_de(
                 f"sobre un vehiculo que sigue en el mismo lugar en el frame "
                 f"{cruce.c_fin}, cuando el que cruzo ya despejo: el seguimiento "
                 f"parece haber mezclado dos vehiculos"
+            ),
+            ev, camara,
+        )
+    # EL PADRÓN DE OFICIALES, con la patente ya leída y confiable. Cubre lo que el
+    # lector de inscripciones no puede: la rotulación ilegible. Ver `oficiales.py`.
+    ficha = (
+        PadronOficiales(repo_camaras.ruta.parent / NOMBRE_DEL_PADRON).contiene(dominio.texto)
+        if dominio.confiable else None
+    )
+    if ficha is not None:
+        return con_formulario(
+            Veredicto(
+                decision=Decision.ANULAR,
+                motivo=(
+                    f"el dominio {dominio.texto} está en el padrón de vehículos "
+                    f"oficiales ({ficha.get('nota', 'sin nota')}; desde "
+                    f"{ficha.get('desde', '?')}): no se multa"
+                ),
+                motivo_anulacion=MOTIVO_VEHICULO_OFICIAL,
+                patente=dominio.texto,
+                patente_score=dominio.score,
             ),
             ev, camara,
         )

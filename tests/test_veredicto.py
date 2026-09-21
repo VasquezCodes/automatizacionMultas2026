@@ -1186,3 +1186,65 @@ def test_el_techo_de_respaldo_sale_del_otro_carril_de_la_esquina(monkeypatch):
     assert V.techo_del_otro_lado(None) is None
     monkeypatch.setattr(V, "_fases_por_camara", {"FOTOS/fv/3/177/A": {"rojo": 736}})
     assert V.techo_del_otro_lado("FOTOS/fv/3/177/B") is None, "un rojo absurdo no es techo"
+
+
+# --- el padron de dominios oficiales ------------------------------------------
+
+
+def _acta_con_dominio(monkeypatch, tmp_path, patente):
+    """Corre `_acta_de` de verdad con una infraccion limpia y esa patente leida."""
+    import triage.veredicto as V
+    from types import SimpleNamespace
+    from triage.dominio import CalidadFoto1, Cruce, Decision, Evidencia
+    from triage.evidencia import ResultadoEvidencia
+    from triage.lector_dominio import Dominio
+
+    monkeypatch.setattr(V, "seleccionar_evidencia", lambda **kw: ResultadoEvidencia(
+        Decision.INFRACCION, "cruzo con el rojo iniciado",
+        Evidencia(foto1=4, foto2=8, video_desde=3, video_hasta=9,
+                  calidad_foto1=CalidadFoto1.COMPLETO)))
+    monkeypatch.setattr(V, "leer_dominio", lambda *a, **kw: Dominio(
+        texto=patente, score=0.99, confiable=True, frame=4))
+    monkeypatch.setattr(V, "_recuadro_de_chapa", lambda *a, **kw: {"frame": 4, "caja": [1, 2, 3, 4]})
+    monkeypatch.setattr(V, "detector_del_entorno", lambda: object())
+    monkeypatch.setattr(V, "detectar_emergencia", lambda *a, **kw: None)
+    monkeypatch.setattr(V, "cargar_vocabulario", lambda ruta: ())
+
+    class _Url:
+        camara = "rawson/3/W13/B"
+
+    elegido = SimpleNamespace(
+        traza=None, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4),
+        visibilidad=None, salida_confirmada=True, pasada={}, sin_salida=None,
+    )
+    return V._acta_de(
+        elegido, frames=[], tir_por_indice={5: 55.0}, fases={},
+        config=_config_minima(), imagenes={}, frames_url=[_Url()],
+        repo_camaras=SimpleNamespace(ruta=tmp_path / "camaras.json"),
+        api_key="x", tamano=(1440, 2560),
+    )
+
+
+def test_un_dominio_del_padron_de_oficiales_no_se_multa(monkeypatch, tmp_path):
+    """La camioneta del 21/09: rotulacion ilegible, patente leida con 0.999."""
+    from triage.dominio import Decision
+    from triage.oficiales import PadronOficiales
+    from triage.veredicto import MOTIVO_VEHICULO_OFICIAL
+
+    PadronOficiales(tmp_path / "dominios_oficiales.json").agregar(
+        "AG132MI", nota="Ministerio de Ambiente, queja del 21/09")
+    veredicto = _acta_con_dominio(monkeypatch, tmp_path, "AG132MI")
+    assert veredicto.decision is Decision.ANULAR
+    assert veredicto.motivo_anulacion == MOTIVO_VEHICULO_OFICIAL
+    assert "AG132MI" in veredicto.motivo and "padrón" in veredicto.motivo
+    assert "Ministerio de Ambiente" in veredicto.motivo
+
+
+def test_un_dominio_que_no_esta_en_el_padron_se_multa_como_siempre(monkeypatch, tmp_path):
+    from triage.dominio import Decision
+    from triage.oficiales import PadronOficiales
+
+    PadronOficiales(tmp_path / "dominios_oficiales.json").agregar("AG132MI", nota="x")
+    veredicto = _acta_con_dominio(monkeypatch, tmp_path, "AF123CH")
+    assert veredicto.decision is Decision.INFRACCION
+    assert veredicto.patente == "AF123CH"
