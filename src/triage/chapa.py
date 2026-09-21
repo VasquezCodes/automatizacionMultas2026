@@ -123,6 +123,14 @@ class Busqueda:
 
     ubicacion: Ubicacion | None
     miramos: bool
+    # En cuantos frames el detector vio DOS chapas a la altura de chapa dentro de
+    # la caja del vehiculo. Es la firma de un vehiculo remolcado o transportado:
+    # la de la grua abajo y la del remolcado arriba. El remolcado no se multa.
+    con_dos_chapas: int = 0
+    # De esos, en cuantos la chapa elegida ademas cayo ALTA en la caja: por encima
+    # de ALTURA_DE_CHAPA_REMOLCADA. Dos chapas y la mejor arriba es una grua con
+    # el auto encima; una sola pista de las dos no alcanza.
+    con_dos_chapas_y_alta: int = 0
 
 
 @dataclass(frozen=True)
@@ -230,19 +238,39 @@ def chapa_del_vehiculo(caja, chapas) -> Ventana | None:
     el detector encontró una con 0.90 de confianza al 14% del ancho y el umbral
     —puesto en 0.20 a partir de un solo caso— la tiraba.
     """
+    propias = chapas_propias(caja, chapas)
+    if not propias:
+        return None
+    return max(propias, key=lambda t: t[0])[1]
+
+
+# A que altura relativa de la caja (0 techo, 1 piso) una chapa es sospechosamente
+# alta. Medido el 17/09 sobre 346 actas archivadas: la chapa cae entre 0.50 y
+# 0.93, mediana 0.78, y los dos casos de 0.50 eran un camion y un sedan normales.
+# La de un auto sobre una grua de plataforma cae cerca de 0.55. Sola, esta senal
+# mandaria a revision 8 de 346 actas normales (2.3%); combinada con "hay dos
+# chapas en la caja" no describe a ningun vehiculo normal.
+ALTURA_DE_CHAPA_REMOLCADA = 0.60
+
+
+def chapas_propias(caja, chapas) -> list:
+    """Chapas que caen en `caja` a la altura de una chapa: `(confianza, ventana, altura_rel)`.
+
+    Lo normal es una. Dos son un vehículo arriba de otro: una grúa de plataforma
+    con un auto encima, o un camión mosquito. Pasó el 10/09 en
+    `florencio_varela/159`: una camioneta remolcada cruzó en rojo sobre una grúa y
+    el acta salió contra la chapa de la camioneta, que no manejaba nadie.
+    """
     x1, y1, x2, y2 = caja
     alto = y2 - y1
     if alto <= 0:
-        return None
-    propias = [
-        (confianza, ventana)
+        return []
+    return [
+        (confianza, ventana, (cy - y1) / alto)
         for (cx, cy), ventana, confianza in chapas
         if x1 <= cx <= x2 and y1 <= cy <= y2
         and ALTO_MINIMO_REL <= (cy - y1) / alto <= ALTO_MAXIMO_REL
     ]
-    if not propias:
-        return None
-    return max(propias, key=lambda par: par[0])[1]
 
 
 def _chapas_del_frame(imagen, detector: Detector, client: httpx.Client):
@@ -313,6 +341,7 @@ def buscar(imagenes, traza, detector: Detector, client: httpx.Client) -> "Busque
 
     observadas, vistos = [], []
     miramos = True
+    con_dos_chapas = con_dos_chapas_y_alta = 0
     for d in sorted(enteras, key=lambda d: -d.area())[:FRAMES_A_PROBAR]:
         if len(observadas) >= OBSERVACIONES_SUFICIENTES:
             break
@@ -321,9 +350,15 @@ def buscar(imagenes, traza, detector: Detector, client: httpx.Client) -> "Busque
         if chapas is None:
             miramos = False
             continue
-        propia = chapa_del_vehiculo(caja, chapas)
-        if propia is None:
+        propias = chapas_propias(caja, chapas)
+        if not propias:
             continue
+        mejor = max(propias, key=lambda t: t[0])
+        if len(propias) >= 2:
+            con_dos_chapas += 1
+            if mejor[2] < ALTURA_DE_CHAPA_REMOLCADA:
+                con_dos_chapas_y_alta += 1
+        propia = mejor[1]
         # La ventana viene relativa al FRAME; el recorte la necesita relativa a la
         # caja del vehiculo, que es lo que se propaga a los demas frames.
         observadas.append(Ventana(
@@ -339,6 +374,8 @@ def buscar(imagenes, traza, detector: Detector, client: httpx.Client) -> "Busque
         ubicacion=(None if ventana is None
                    else Ubicacion(ventana=ventana, frames=vistos)),
         miramos=miramos,
+        con_dos_chapas=con_dos_chapas,
+        con_dos_chapas_y_alta=con_dos_chapas_y_alta,
     )
 
 

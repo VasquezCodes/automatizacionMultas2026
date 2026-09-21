@@ -1142,3 +1142,47 @@ def test_una_sola_lectura_no_multa_pero_tampoco_anula():
     dos = veredicto_por_emergencia(Emergencia(terminos={"POLICIA"}, frames=[3, 4]))
     assert dos.decision is Decision.ANULAR
     assert dos.motivo_anulacion == MOTIVO_VEHICULO_OFICIAL
+
+
+# --- dos actas mal emitidas el 17/09 ------------------------------------------
+
+
+def test_la_chapa_de_un_vehiculo_que_sigue_en_su_lugar_no_es_la_del_que_cruzo():
+    """`florencio_varela/182/B`: chapa leida en el 22 sobre una camioneta parada;
+    el cruce en el 57 fue de otro. En el frame del despeje la camioneta sigue ahi."""
+    from triage.asociacion import Deteccion, Traza
+    from triage.veredicto import vehiculo_de_la_chapa_sigue_ahi
+
+    parada = (1500, 1000, 1750, 1140)
+    traza = Traza(track_id=1, detecciones=[
+        Deteccion(frame=22, track_id=1, x1=1500, y1=1000, x2=1750, y2=1140, confianza=0.9),
+        Deteccion(frame=57, track_id=1, x1=900, y1=400, x2=1000, y2=470, confianza=0.9),
+    ])
+    cajas = {61: [(1502, 1001, 1748, 1139, 0.9), (700, 300, 800, 360, 0.8)]}
+    assert vehiculo_de_la_chapa_sigue_ahi(traza, 22, cajas, c_fin=61)
+
+
+def test_un_vehiculo_que_cruzo_y_despejo_ya_no_esta_donde_se_le_leyo_la_chapa():
+    from triage.asociacion import Deteccion, Traza
+    from triage.veredicto import vehiculo_de_la_chapa_sigue_ahi
+
+    traza = Traza(track_id=1, detecciones=[
+        Deteccion(frame=10, track_id=1, x1=1500, y1=1000, x2=1750, y2=1140, confianza=0.9),
+    ])
+    cajas = {14: [(1400, 700, 1600, 820, 0.9)]}          # mas adelante, mas chico
+    assert not vehiculo_de_la_chapa_sigue_ahi(traza, 10, cajas, c_fin=14)
+    assert not vehiculo_de_la_chapa_sigue_ahi(traza, 10, {}, c_fin=14), "sin cajas no se afirma nada"
+    assert not vehiculo_de_la_chapa_sigue_ahi(None, 10, cajas, c_fin=14)
+
+
+def test_el_techo_de_respaldo_sale_del_otro_carril_de_la_esquina(monkeypatch):
+    """`177/B` no lee nunca su bloque de fases; `177/A` tiene rojo 28 confirmado."""
+    import triage.veredicto as V
+
+    monkeypatch.setattr(V, "_fases_por_camara", {"FOTOS/fv/3/177/A": {"rojo": 28}})
+    assert V.otro_lado("FOTOS/fv/3/177/B") == "FOTOS/fv/3/177/A"
+    assert V.techo_del_otro_lado("FOTOS/fv/3/177/B") == 28
+    assert V.techo_del_otro_lado("FOTOS/fv/3/177/A") is None, "el B no tiene nada"
+    assert V.techo_del_otro_lado(None) is None
+    monkeypatch.setattr(V, "_fases_por_camara", {"FOTOS/fv/3/177/A": {"rojo": 736}})
+    assert V.techo_del_otro_lado("FOTOS/fv/3/177/B") is None, "un rojo absurdo no es techo"

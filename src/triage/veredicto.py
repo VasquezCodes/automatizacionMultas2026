@@ -247,6 +247,43 @@ def _recuadro_de_chapa(dominio, traza, evidencia, tamano) -> dict:
     return {} if caja is None else {"frame": indice, "caja": list(caja)}
 
 
+# Cuanto tiene que solaparse la caja del vehiculo de la chapa con una caja
+# posterior al cruce para decir que ES el mismo objeto, que no se movio.
+SOLAPE_DE_VEHICULO_QUIETO = 0.8
+
+
+def _iou(a, b) -> float:
+    ax1, ay1, ax2, ay2 = a[:4]
+    bx1, by1, bx2, by2 = b[:4]
+    inter = max(0.0, min(ax2, bx2) - max(ax1, bx1)) * max(0.0, min(ay2, by2) - max(ay1, by1))
+    union = (ax2 - ax1) * (ay2 - ay1) + (bx2 - bx1) * (by2 - by1) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def vehiculo_de_la_chapa_sigue_ahi(traza, frame_chapa, cajas, c_fin) -> bool:
+    """Si el vehiculo del que se leyo la chapa esta en el mismo lugar DESPUES del cruce.
+
+    Un vehiculo que cruzo y despejo no puede seguir donde estaba cuando se le
+    leyo la chapa. Si ahi hay una caja igual, la traza cosio dos vehiculos: uno
+    parado, al que se le leyo la chapa, y otro que paso al lado y cruzo. Paso el
+    17/09 en `florencio_varela/182/B`: chapa `AA057BE` leida en el frame 22 sobre
+    una camioneta detenida junto a un colectivo, y el "cruce" en el frame 57 de
+    otro vehiculo. El acta salio contra la camioneta, que no se movio en toda la
+    rafaga.
+
+    Se compara contra el frame en que se lo vio despejar, no contra el ultimo de
+    la rafaga: en una cola, el lugar que deja un auto lo ocupa el siguiente, pero
+    no en las decimas que van del cruce al despeje.
+    """
+    if traza is None or frame_chapa is None or not cajas or c_fin not in cajas:
+        return False
+    de_la_chapa = next((d for d in traza.detecciones if d.frame == frame_chapa), None)
+    if de_la_chapa is None:
+        return False
+    caja = (de_la_chapa.x1, de_la_chapa.y1, de_la_chapa.x2, de_la_chapa.y2)
+    return any(_iou(caja, otra) >= SOLAPE_DE_VEHICULO_QUIETO for otra in cajas[c_fin])
+
+
 # Con qué luz cruzó un vehículo. Son TRES estados y no dos, y la diferencia entre
 # el segundo y el tercero es la que decide si sale un acta contra alguien.
 EN_ROJO = "ROJO"
@@ -726,6 +763,34 @@ def techo_de_rojo(
     )
 
 
+def otro_lado(camara: str | None) -> str | None:
+    """La clave del otro carril de la misma esquina: `.../177/B` de `.../177/A`."""
+    if not camara or camara[-2:] not in ("/A", "/B"):
+        return None
+    return camara[:-1] + ("B" if camara.endswith("A") else "A")
+
+
+def techo_del_otro_lado(camara: str | None) -> float | None:
+    """El rojo confirmado del otro carril de la esquina, como techo de respaldo.
+
+    SOLO PARA ELEGIR LOS FRAMES DEL ACTA, nunca para rechazar un cruce. Hay
+    camaras cuyo bloque de fases el OCR no lee nunca —texto blanco sobre un
+    edificio blanco en `florencio_varela/177/B`— y ahi no habia techo de ninguna
+    clase: el 17/09 salio un acta con `foto2` y el fin del video en TIR 30 y 32
+    con un rojo de 28 s, la luz en verde a la vista.
+
+    Los dos lados NO siempre comparten el rojo —medido: 32 de 49 esquinas si—,
+    pero para un techo eso no importa: si el del otro lado es mas corto, el acta
+    se acota de mas y el caso va a revision, que es reversible; si es mas largo,
+    no acota y se esta como hoy. Nunca deja pasar un frame que hoy se frenaria.
+    """
+    vecina = otro_lado(camara)
+    if vecina is None:
+        return None
+    with _candado_fases:
+        return _rojo_plausible(_fases_por_camara.get(vecina, {}).get("rojo"))
+
+
 def _tir_del_cruce_imposible(tir: float, fases: dict[str, int]) -> str | None:
     """El TIR del frame del CRUCE no puede superar la duración del rojo.
 
@@ -950,9 +1015,14 @@ def _analizar(
         fases=fases,
         # SE CALCULA ACA, UNA VEZ, porque es donde se conoce la clave de la
         # camara. `_acta_de` corre una vez por infractor y no la recibe.
-        techo_rojo=techo_de_rojo(fases, fases_de_la_rafaga(clave)),
+        # Y si esta camara no lee nunca su bloque de fases, el rojo del otro
+        # carril de la misma esquina. Solo acota frames: nunca rechaza el cruce.
+        techo_rojo=(techo_de_rojo(fases, fases_de_la_rafaga(clave))
+                    or techo_del_otro_lado(clave)),
         config=config,
         imagenes=imagenes,
+        # Para la guarda de "la chapa es de un vehiculo que sigue en su lugar".
+        cajas=cajas,
         frames_url=frames_url,
         repo_camaras=repo_camaras,
         api_key=api_key,
@@ -1168,6 +1238,7 @@ def _acta_de(
     api_key,
     tamano,
     limitador=None,
+    cajas=None,
 ) -> Veredicto:
     """El veredicto de UN vehiculo: sus cuatro frames, su patente, su recuadro.
 
@@ -1270,6 +1341,19 @@ def _acta_de(
             client=client,
             preferido=ev.foto1,
             limitador=limitador,
+        )
+    # LA CHAPA TIENE QUE SER DEL QUE CRUZO. Si el vehiculo del que se leyo sigue
+    # en el mismo lugar cuando el "infractor" ya despejo, la traza cosio dos
+    # vehiculos y el acta iria contra el que estaba parado.
+    if vehiculo_de_la_chapa_sigue_ahi(traza_del_caso, dominio.frame, cajas, cruce.c_fin):
+        return con_formulario(
+            _revision(
+                f"la chapa {dominio.texto or ''} se leyo en el frame {dominio.frame} "
+                f"sobre un vehiculo que sigue en el mismo lugar en el frame "
+                f"{cruce.c_fin}, cuando el que cruzo ya despejo: el seguimiento "
+                f"parece haber mezclado dos vehiculos"
+            ),
+            ev, camara,
         )
     if not dominio.confiable:
         decision = decision_por_causa(dominio.causa)

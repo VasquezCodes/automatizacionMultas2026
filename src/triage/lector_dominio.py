@@ -58,6 +58,7 @@ class Causa(StrEnum):
     SIN_LECTURA = "SIN_LECTURA"      # chapa ubicada, ninguna lectura con formato
     LECTURA_FLOJA = "LECTURA_FLOJA"  # formato valido, confianza insuficiente
     DISCREPANCIA = "DISCREPANCIA"    # dos textos empatados en apoyo
+    REMOLQUE = "REMOLQUE"            # dos chapas en el mismo vehiculo: uno arriba de otro
 
 
 # LAS UNICAS DOS CAUSAS QUE HABILITAN ANULAR LA RAFAGA.
@@ -127,6 +128,11 @@ SCORE_PARA_DESEMPATAR = 0.80
 # de tasa -el limitador serializa a 8 por segundo igual-; lo que evita es abrir 24
 # sockets para que 16 se queden esperando turno.
 HILOS_MAXIMOS = 8
+
+# En cuantos frames tienen que verse dos chapas en el mismo vehiculo para tratarlo
+# como remolque. `buscar` se detiene a las OBSERVACIONES_SUFICIENTES (2) chapas
+# vistas, asi que dos es tambien el maximo alcanzable en el caso normal.
+FRAMES_PARA_REMOLQUE = 2
 
 
 def frames_a_leer() -> int:
@@ -409,6 +415,26 @@ def leer_dominio(
         )
 
     busqueda = buscar(imagenes, traza, detector, client)
+    # UN VEHICULO REMOLCADO NO SE MULTA. Dos chapas dentro de la misma caja, en
+    # mas de un frame, es una grua con un auto encima o un camion mosquito: la
+    # chapa que mejor se lee es casi siempre la del que va arriba, y ese no
+    # maneja nadie. Se pide en dos frames para que una deteccion espuria de un
+    # frame no mande el caso a revision. Antes de leer, porque leer gasta cuota
+    # y lo que salga no se va a usar.
+    # O UNA SOLA VEZ, si ademas la chapa elegida cayo alta en la caja: las dos
+    # pistas juntas no describen a ningun vehiculo normal (ver chapa.py).
+    if (busqueda.con_dos_chapas >= FRAMES_PARA_REMOLQUE
+            or busqueda.con_dos_chapas_y_alta >= 1):
+        return Dominio(
+            texto=None,
+            motivo=(
+                f"el detector vio dos chapas dentro del mismo vehiculo en "
+                f"{busqueda.con_dos_chapas} frames: parece un vehiculo remolcado "
+                f"o transportado, y al remolcado no se lo multa"
+            ),
+            ventana=busqueda.ubicacion.ventana if busqueda.ubicacion else None,
+            causa=Causa.REMOLQUE,
+        )
     if busqueda.ubicacion is None:
         if not busqueda.miramos:
             # CAUSA PROPIA Y NO SIN_CUOTA, aunque las dos signifiquen "no llegamos

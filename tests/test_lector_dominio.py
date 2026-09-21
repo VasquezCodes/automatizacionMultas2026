@@ -759,3 +759,79 @@ def test_el_margen_no_salva_a_una_lectura_de_baja_confianza():
     d = decidir([(3, lectura("ONL116", 0.780)), (8, lectura("DML116", 0.500))])
     assert d.texto != "ONL116" or d.confiable is False
     assert d.causa is not Causa.OK
+
+
+# --- vehiculo remolcado: dos chapas en la misma caja --------------------------
+#
+# `florencio_varela/159`, 10/09: una camioneta sobre una grua de plataforma cruzo
+# en rojo y el acta salio contra la chapa de la camioneta, que no manejaba nadie.
+
+
+def test_dos_chapas_a_la_altura_de_chapa_dentro_de_la_misma_caja_son_dos():
+    from triage.chapa import chapas_propias, chapa_del_vehiculo
+
+    caja = (500, 300, 900, 1100)                 # la grua con el auto encima
+    chapas = [
+        ((700, 1050), "grua", 0.80),             # abajo de todo: la de la grua
+        ((700, 700), "remolcado", 0.95),         # a media altura: la del remolcado
+        ((200, 900), "vecino", 0.90),            # afuera de la caja
+    ]
+    propias = chapas_propias(caja, chapas)
+    assert {v for _, v, _rel in propias} == {"grua", "remolcado"}
+    assert chapa_del_vehiculo(caja, chapas) == "remolcado", "sola, ganaria la del de arriba"
+
+
+def test_dos_chapas_en_dos_frames_es_un_remolque_y_no_se_lee(monkeypatch):
+    import triage.lector_dominio as LD
+    from triage.chapa import Busqueda, Ubicacion
+    from triage.lector_dominio import Causa
+    from triage.veredicto import decision_por_causa
+    from triage.dominio import Decision
+
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[4, 7]), miramos=True, con_dos_chapas=2))
+    llamadas = []
+    monkeypatch.setattr(LD, "recortes", lambda *a, **k: llamadas.append(1) or [])
+
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(), client=None)
+    assert d.causa is Causa.REMOLQUE
+    assert d.texto is None
+    assert "remolcado" in d.motivo
+    assert llamadas == [], "no se gasta cuota en una chapa que no se va a usar"
+    assert decision_por_causa(Causa.REMOLQUE) is Decision.REVISION, "nunca anula"
+
+
+def test_dos_chapas_en_un_solo_frame_no_alcanza_para_remolque(monkeypatch):
+    import triage.lector_dominio as LD
+    from triage.chapa import Busqueda, Ubicacion
+    from triage.lector_dominio import Causa
+
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[4]), miramos=True, con_dos_chapas=1))
+    monkeypatch.setattr(LD, "recortes", lambda *a, **k: [])
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(), client=None)
+    assert d.causa is not Causa.REMOLQUE
+
+
+def test_dos_chapas_en_un_frame_con_la_elegida_alta_si_es_remolque(monkeypatch):
+    """Las dos pistas juntas: dos chapas y la mejor arriba de la caja."""
+    import triage.lector_dominio as LD
+    from triage.chapa import Busqueda, Ubicacion
+    from triage.lector_dominio import Causa
+
+    monkeypatch.setattr(LD, "buscar", lambda *a, **k: Busqueda(
+        ubicacion=Ubicacion(ventana="V", frames=[4]), miramos=True,
+        con_dos_chapas=1, con_dos_chapas_y_alta=1))
+    monkeypatch.setattr(LD, "recortes", lambda *a, **k: [])
+    d = LD.leer_dominio(imagenes={}, traza=None, api_key="x", detector=object(), client=None)
+    assert d.causa is Causa.REMOLQUE
+
+
+def test_chapas_propias_informa_la_altura_relativa():
+    from triage.chapa import ALTURA_DE_CHAPA_REMOLCADA, chapas_propias
+
+    caja = (500, 300, 900, 1100)
+    propias = chapas_propias(caja, [((700, 1050), "grua", 0.80), ((700, 700), "remolcado", 0.95)])
+    alturas = {v: round(rel, 3) for _, v, rel in propias}
+    assert alturas["grua"] > ALTURA_DE_CHAPA_REMOLCADA
+    assert alturas["remolcado"] < ALTURA_DE_CHAPA_REMOLCADA
