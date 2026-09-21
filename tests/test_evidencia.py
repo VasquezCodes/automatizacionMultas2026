@@ -1222,3 +1222,69 @@ def test_el_motivo_de_salida_sin_confirmar_dice_por_que():
     assert r.decision is Decision.REVISION
     assert "terminó" in r.motivo and "35 px" in r.motivo
     assert "se perdió el seguimiento" not in r.motivo
+
+
+# --- foto1 PREFIERE el vehiculo antes de la linea; medio vehiculo es el respaldo -
+#
+# Pedido del 21/09 sobre un caso de `pocito/813/B`: foto1 salio con la rueda
+# delantera sobre la linea (0.37 pasado) cuando el frame anterior lo mostraba
+# entero antes, en rojo. El respaldo es la regla de siempre, asi que no se pierde
+# ninguna infraccion que hoy sale.
+
+
+def test_foto1_prefiere_el_frame_con_el_vehiculo_antes_de_la_linea():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7, c_antes=6),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0, margen_video=1, margen_lampara=0,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 6
+    assert r.evidencia.video_desde == 5
+
+
+def test_si_el_frame_preferido_esta_en_amarillo_se_cae_a_medio_vehiculo():
+    """Cruzo apenas arrancado el rojo: antes de la linea estaba en amarillo."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5, c_antes=3),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0, margen_video=1, margen_lampara=0,
+    )
+    assert r.decision is Decision.INFRACCION, "no se pierde la infraccion"
+    assert r.evidencia.foto1 == 5
+
+
+def test_si_el_frame_preferido_no_pasa_el_margen_de_lampara_se_cae_a_medio_vehiculo():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,               # el 4 tiene TIR 0.2, el 5 tiene 0.4
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5, c_antes=4),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0, margen_video=1, margen_lampara=0.2,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 5
+
+
+def test_un_vehiculo_entero_a_caballo_le_gana_a_uno_antes_pero_cortado():
+    """En vista trasera los frames de mas atras estan mas cerca de la camara y
+    salen cortados por el borde: esa es la foto que el cliente rechaza."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7, c_antes=6),
+        visibilidad=Visibilidad(v_completo=7, v_parcial=2),
+        margen_acta=0, margen_video=1, margen_lampara=0,
+    )
+    assert r.evidencia.foto1 == 7
+    assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
+
+
+def test_sin_frame_preferido_todo_sigue_como_antes():
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7, c_antes=None),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0, margen_video=1, margen_lampara=0,
+    )
+    assert r.evidencia.foto1 == 7

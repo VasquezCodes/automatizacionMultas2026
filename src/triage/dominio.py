@@ -54,11 +54,17 @@ class Cruce:
     frente puede estar ya casi entero sobre la senda, y esa foto el cliente la
     rechaza. `None` cuando no hay ninguno: el vehículo aparece ya casi encima de
     la línea. Lo mide `cruce.analizar_cruces` con la caja del detector.
+
+    c_antes: el último frame, hasta `c_previo`, con el vehículo ANTES de la línea
+    —a lo sumo el paragolpes sobre ella—. Es el que se PREFIERE para la primera
+    foto; `c_mitad` es el límite que el cliente acepta cuando ése no sirve. `None`
+    cuando no lo hay, y ahí manda `c_mitad` solo.
     """
     c_inicio: int
     c_fin: int
     c_previo: int | None = None
     c_mitad: int | None = None
+    c_antes: int | None = None
 
     def __post_init__(self) -> None:
         if self.c_fin < self.c_inicio:

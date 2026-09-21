@@ -192,6 +192,16 @@ LARGO_SOBRE_LA_CAJA = 0.6
 # entero.
 MITAD_DEL_VEHICULO = 0.5
 
+# Hasta qué fracción se considera que el vehículo está ANTES de la línea: a lo
+# sumo el paragolpes sobre ella. Es lo que el cliente pidió de verdad —"que el
+# vehículo esté antes de la zona peatonal"—, y medio vehículo es el límite que
+# tolera. Con 0,1 las ruedas delanteras, que están a un 20% del frente, quedan
+# atrás de la línea aun con el error de la estimación.
+#
+# Visto el 21/09 en `pocito/813/B`: foto1 salió en el frame 12 con 0,37 pasado y
+# la rueda delantera sobre la línea, y el 11 lo mostraba entero antes, en rojo.
+ANTES_DE_LA_LINEA = 0.1
+
 
 def fraccion_pasada(
     deteccion: Deteccion, linea: LineaDetencion, referencia: float
@@ -213,12 +223,14 @@ def fraccion_pasada(
     return min(1.0, max(0.0, 1.0 - atras / largo))
 
 
-def _hasta_medio_vehiculo(pasada: dict[int, float], previo: int | None) -> int | None:
-    """El último frame, hasta `previo`, con como mucho medio vehículo pasado."""
+def _ultimo_hasta(
+    pasada: dict[int, float], previo: int | None, fraccion: float
+) -> int | None:
+    """El último frame, hasta `previo`, con como mucho `fraccion` del vehículo pasada."""
     if previo is None:
         return None
     return max(
-        (f for f, p in pasada.items() if f <= previo and p <= MITAD_DEL_VEHICULO),
+        (f for f, p in pasada.items() if f <= previo and p <= fraccion),
         default=None,
     )
 
@@ -426,7 +438,8 @@ def analizar_cruces(
         infractores.append(Infractor(
             traza=traza,
             cruce=Cruce(c_inicio=entra, c_fin=sale, c_previo=previo,
-                        c_mitad=_hasta_medio_vehiculo(pasada, previo)),
+                        c_mitad=_ultimo_hasta(pasada, previo, MITAD_DEL_VEHICULO),
+                        c_antes=_ultimo_hasta(pasada, previo, ANTES_DE_LA_LINEA)),
             visibilidad=Visibilidad(
                 v_completo=min((d.frame for d in completos), default=None),
                 v_parcial=min((d.frame for d in visibles), default=None),

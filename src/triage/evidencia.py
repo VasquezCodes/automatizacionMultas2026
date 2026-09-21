@@ -14,8 +14,9 @@ Regla (ver spec §6):
 
     video_desde = foto1 − 1 si ese frame está en rojo
                 = el frame en rojo más próximo si no lo está
-    foto1       = el frame previo al cruce (`C_previo`), sin pasar del último en
-                  que el vehículo está a lo sumo medio adelantado (`C_mitad`);
+    foto1       = el último frame con el vehículo ANTES de la línea (`C_antes`)
+                  si sirve; si no, el previo al cruce (`C_previo`) sin pasar del
+                  último con a lo sumo medio vehículo adelantado (`C_mitad`);
                   en rojo y con el vehículo a la vista, o el anterior que cumpla
                 = REVISION si no hay ninguno
     foto2       = C_fin + margen_acta
@@ -138,6 +139,9 @@ def _frame_del_acta(
       las ruedas son la cola, así que en `c_previo` el frente puede estar ya
       casi entero sobre la senda; ahí se retrocede un frame.
 
+    Y una preferencia, desde el 21/09: `c_antes`, el último frame con el vehículo
+    ANTES de la línea. Si está en rojo y sirve, va ése; si no, `c_mitad`.
+
     `foto1` es el último frame que no pasa de ninguna de las dos, en rojo, con
     TIR determinado y con el vehículo a la vista. Si ese no sirve se retrocede al
     anterior que sí; hacia adelante no hay a dónde ir, porque el siguiente es el
@@ -179,18 +183,27 @@ def _frame_del_acta(
             f"muestre más atrás"
         ))
     tope = min(previo, cruce.c_mitad)
+    # PRIMERO EL VEHÍCULO ANTES DE LA LÍNEA, DESPUÉS HASTA MEDIO VEHÍCULO. Lo que
+    # el cliente pidió es el vehículo antes de la zona peatonal; medio vehículo es
+    # el límite que tolera. El segundo tope es la regla de siempre, así que
+    # preferir el primero no le saca el acta a ningún caso que hoy la tiene.
+    topes = [tope] if cruce.c_antes is None else [min(tope, cruce.c_antes), tope]
 
     niveles = [(visibilidad.v_completo, CalidadFoto1.COMPLETO)]
     if not estricta:
         niveles.append((visibilidad.v_parcial, CalidadFoto1.PARCIAL))
     a_la_vista = [(v, c) for v, c in niveles if v is not None and v <= tope]
+    # La calidad manda sobre la posición: un vehículo entero a caballo de la línea
+    # le gana a uno antes de ella pero cortado por el borde, que es la foto que el
+    # cliente rechaza. En vista trasera los frames de más atrás son los cortados.
     for v, calidad in a_la_vista:
-        en_rojo = [
-            i for i in indices
-            if v <= i <= tope and tir_por_indice.get(i, 0.0) > piso_rojo
-        ]
-        if en_rojo:
-            return Foto1(en_rojo[-1], calidad)
+        for hasta in topes:
+            en_rojo = [
+                i for i in indices
+                if v <= i <= hasta and tir_por_indice.get(i, 0.0) > piso_rojo
+            ]
+            if en_rojo:
+                return Foto1(en_rojo[-1], calidad)
 
     if not a_la_vista:
         parcial = visibilidad.v_parcial

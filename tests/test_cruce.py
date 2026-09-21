@@ -565,3 +565,46 @@ def test_la_distancia_a_la_salida_es_al_tramo_y_no_a_su_prolongacion():
     # porque ya paso la recta: la salida quedo atras y al costado.
     assert round(inf.sin_salida.hasta_la_salida) == -158
     assert "más allá" in inf.sin_salida.motivo()
+
+
+# --- c_antes: el frame que se PREFIERE para la primera foto --------------------
+#
+# "Hasta medio vehiculo" es el limite que acepta el cliente, no lo que prefiere:
+# lo que pidio es el vehiculo antes de la zona peatonal. Visto el 21/09 en
+# `pocito/813/B`: foto1 salio en el frame 12, con 0.37 pasado y la rueda delantera
+# sobre la linea, cuando el 11 lo mostraba entero antes y tambien en rojo.
+
+
+def test_c_antes_es_el_ultimo_frame_con_el_vehiculo_antes_de_la_linea():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 760.0, 960.0),      # caja 200, ruedas a 160: nada pasado
+        (2, 680.0, 880.0),      # ruedas a 80, largo 120: 0.33 pasado, a caballo
+        (3, 600.0, 780.0),      # cruzo
+        (4, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_previo == 2 and i.cruce.c_mitad == 2
+    assert i.cruce.c_antes == 1
+
+
+def test_c_antes_tolera_el_paragolpes_sobre_la_linea():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 710.0, 910.0),      # ruedas a 110, largo 120: 0.08 pasado
+        (2, 600.0, 780.0),      # cruzo
+        (3, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_antes == 1 == i.cruce.c_mitad
+
+
+def test_c_antes_es_None_si_nunca_se_lo_vio_antes_de_la_linea():
+    t = traza_avanzando([
+        (0, 680.0, 880.0),      # aparece ya a caballo: 0.33
+        (1, 600.0, 780.0),      # cruzo
+        (2, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_mitad == 0
+    assert i.cruce.c_antes is None
