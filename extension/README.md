@@ -12,7 +12,14 @@ aprobar, anular o saltear lo hacés vos.
 Apenas la ráfaga termina de cargar, el asistente analiza, completa los seis campos
 y recorta la patente. Después decide:
 
-- **INFRACCIÓN** → aprieta **Aprobar y Generar otra**. Emite el acta.
+- **INFRACCIÓN** → con `APRUEBA_SOLO` encendida en `asistente.js`, aprieta
+  **Aprobar** y emite el acta. **Hoy está apagada** (20/09): el acta queda
+  cargada y recortada, el panel dice "Acta lista", y aprobar lo hacés vos. Tu
+  clic se anota como `APROBADO` a secas, y con eso el registro mide cuántas veces
+  coincidís con el veredicto. Si el caso tiene más de un acta, después de cada
+  "Aprobar y Generar otra" el asistente carga la siguiente y vuelve a esperar.
+- **ANULAR** → aprieta **Anular** con el motivo del portal. Cierra el expediente y
+  no se deshace; sigue siendo automático con la llave apagada.
 - **REVISIÓN** o **NO INFRACCIÓN** → aprieta **Siguiente**, que no rechaza:
   devuelve el caso a la cola, así que un caso mal salteado vuelve a aparecer.
 

@@ -653,6 +653,22 @@ function actaCargable(acta) {
 const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
 
 /**
+ * Si el asistente APRUEBA solo.
+ *
+ * En `false`, una INFRACCIÓN con el acta completa queda PREPARADA: los seis campos
+ * y el recorte se cargan igual, el panel avisa que está lista, y aprobar lo hace
+ * una persona. Su clic se anota como `APROBADO` a secas, sin `_BOT`, así que el
+ * registro mide cuántas veces el criterio de una persona coincide con el veredicto.
+ * `Siguiente` y `Anular` siguen solos: no cambian con esta llave.
+ *
+ * APAGADA el 20/09 por decisión del dueño, para probar lo nuevo —foto1 en el
+ * frame previo al cruce, el lector de fases, el motivo de la salida— contra su
+ * propio criterio antes de volver a dejar que el bot apruebe. Se cambia acá y se
+ * recarga la extensión.
+ */
+const APRUEBA_SOLO = false
+
+/**
  * Qué hace el asistente con un veredicto ya analizado.
  *
  * `"APROBAR"`, `"SALTEAR"`, `"ANULAR"`, o `null` para no tocar nada y dejarlo a una
@@ -673,7 +689,7 @@ const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
  * `null` queda solo para lo que el bot no debe tocar: sin veredicto, caso ciego, o
  * una decisión que el motor no conoce.
  */
-function desenlaceDelBot(estadoActual) {
+function desenlaceDelBot(estadoActual, { apruebaSolo = APRUEBA_SOLO } = {}) {
   if (!estadoActual || estadoActual.ciego || !estadoActual.veredicto) return null
   const decision = estadoActual.veredicto.decision
   if (decision === "INFRACCION") {
@@ -684,7 +700,9 @@ function desenlaceDelBot(estadoActual) {
     if (!estadoActual.actaCompleta) return "SALTEAR"
     const actas = actasDelCaso(estadoActual.veredicto)
     if (!actas.length || !actas.every(actaCargable)) return "SALTEAR"
-    return "APROBAR"
+    // `"PREPARAR"` es la misma acta, con la misma completitud, sin el clic: queda
+    // cargada y una persona la aprueba. Ver `APRUEBA_SOLO`.
+    return apruebaSolo ? "APROBAR" : "PREPARAR"
   }
   // ANULAR NO ENTRA EN `SE_SALTEAN_SOLAS`. Saltear difiere; anular cierra. Es el
   // único desenlace del bot que no se puede deshacer, así que se nombra aparte en
@@ -737,6 +755,7 @@ async function decidirSolo(mio = generacion) {
   const que = desenlaceDelBot(estado)
   try {
     if (que === "APROBAR") await aprobarSolo()
+    else if (que === "PREPARAR") prepararParaAprobar()
     else if (que === "SALTEAR") await saltearSolo()
     else if (que === "ANULAR") await anularSolo()
   } catch (e) {
@@ -746,6 +765,61 @@ async function decidirSolo(mio = generacion) {
     sumarAlResultado(`Me quedé a mitad de camino (${e.message}). Terminá a mano.`)
     pintar()
   }
+}
+
+/**
+ * Deja el acta cargada y se lo dice al operador, sin apretar nada.
+ *
+ * Es lo que hace el asistente con una infracción cuando `APRUEBA_SOLO` está
+ * apagada. La primera acta ya la cargó `completarSolo` y la recortó
+ * `recortarSolo`; acá solo se anota cuántas van y se avisa. Si el caso tiene más
+ * de una, las siguientes se cargan después de cada "Aprobar y Generar otra" de la
+ * persona: ver `actaTrasElClic`.
+ */
+function prepararParaAprobar() {
+  const actas = actasDelCaso(estado && estado.veredicto)
+  estado = { ...estado, actasCargadas: 1 }
+  sumarAlResultado(
+    actas.length > 1
+      ? `Acta 1 de ${actas.length} lista. Revisala y apretá "Aprobar y Generar ` +
+          `otra": cargo la siguiente.`
+      : "Acta lista. Revisala y apretá Aprobar."
+  )
+  pintar()
+}
+
+/**
+ * Qué acta cargar después de un clic HUMANO en "Aprobar y Generar otra".
+ *
+ * Con la aprobación manual, el asistente carga la primera acta y espera. Cuando
+ * la persona la aprueba y pide otra, el portal deja el formulario en blanco y
+ * toca cargar la siguiente. Es pura: la siguiente de las que faltan, o `null` si
+ * no hay nada que cargar —ya están todas, el botón fue otro, el bot aprueba solo,
+ * o no hay acta preparada por el asistente y la persona está cargando a mano—.
+ */
+function actaTrasElClic(estadoActual, idBoton, apruebaSolo = APRUEBA_SOLO) {
+  if (apruebaSolo || idBoton !== ID_APROBAR_Y_GENERAR_OTRA) return null
+  if (!estadoActual || !estadoActual.veredicto || !estadoActual.actasCargadas) return null
+  const actas = actasDelCaso(estadoActual.veredicto)
+  const k = estadoActual.actasCargadas
+  return k < actas.length ? actas[k] : null
+}
+
+/** Carga la acta que toca tras el clic de la persona, y avisa cómo quedó. */
+async function cargarLaSiguiente(acta) {
+  const total = actasDelCaso(estado && estado.veredicto).length
+  const r = await cargarActa(acta)
+  const k = (estado && estado.actasCargadas) || 0
+  estado = { ...estado, actasCargadas: k + 1 }
+  sumarAlResultado(
+    r.ok
+      ? `Acta ${k + 1} de ${total} lista. Revisala y apretá ` +
+          (k + 1 < total ? `"Aprobar y Generar otra".` : "Aprobar.")
+      : `No pude cargar el acta ${k + 1} de ${total} ` +
+          `(${(r.faltantes || []).join(", ") || (r.recorte && r.recorte.motivo) || ""}). ` +
+          `Cargala a mano o apretá Siguiente.`
+  )
+  pintar()
 }
 
 /** El que aprueba y nada más. */
@@ -1430,6 +1504,8 @@ if (typeof module !== "undefined" && module.exports) {
     vigia,
     botonDeAprobar,
     desenlaceDelBot,
+    actaTrasElClic,
+    APRUEBA_SOLO,
     actasDelCaso,
     actaCargable,
     secuenciaDeBotones,
@@ -1467,7 +1543,11 @@ if (typeof module !== "undefined" && module.exports) {
       const boton = ev.target.closest(SELECTOR_DESENLACES)
       const desenlace = boton && DESENLACES[boton.id]
       if (!desenlace) return
+      // Se mira ANTES de registrar: registrar borra el `fila_id` del estado pero
+      // no las actas, y lo que decide qué cargar son las actas.
+      const siguiente = actaTrasElClic(estado, boton.id)
       registrarDesenlace(desenlace)
+      if (siguiente) cargarLaSiguiente(siguiente)
     },
     true
   )

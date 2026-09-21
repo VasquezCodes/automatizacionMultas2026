@@ -19,6 +19,8 @@ const {
   vigia,
   botonDeAprobar,
   desenlaceDelBot,
+  actaTrasElClic,
+  APRUEBA_SOLO,
   actasDelCaso,
   actaCargable,
   secuenciaDeBotones,
@@ -364,9 +366,28 @@ test("desenlaceDelBot: REVISION se saltea sola", () => {
   assert.strictEqual(desenlaceDelBot(conVeredicto("REVISION")), "SALTEAR")
 })
 
-test("desenlaceDelBot: INFRACCION con el acta completa se aprueba", () => {
+test("desenlaceDelBot: INFRACCION con el acta completa se aprueba, si el bot aprueba solo", () => {
   const e = conVeredicto("INFRACCION", { actaCompleta: true })
-  assert.strictEqual(desenlaceDelBot(e), "APROBAR")
+  assert.strictEqual(desenlaceDelBot(e, { apruebaSolo: true }), "APROBAR")
+})
+
+test("desenlaceDelBot: con la aprobacion automatica apagada, la infraccion completa se PREPARA", () => {
+  // Decision del dueno del 20/09: el bot rellena y recorta, pero aprobar lo hace
+  // una persona, para medir lo nuevo contra su criterio. Siguiente y Anular no
+  // cambian.
+  const e = conVeredicto("INFRACCION", { actaCompleta: true })
+  assert.strictEqual(desenlaceDelBot(e, { apruebaSolo: false }), "PREPARAR")
+  assert.strictEqual(desenlaceDelBot(conVeredicto("REVISION"), { apruebaSolo: false }), "SALTEAR")
+  assert.strictEqual(desenlaceDelBot(conVeredicto("ANULAR"), { apruebaSolo: false }), "ANULAR")
+  // La incompleta sigue salteandose: no hay nada que una persona pueda aprobar.
+  const incompleta = conVeredicto("INFRACCION", { actaCompleta: false })
+  assert.strictEqual(desenlaceDelBot(incompleta, { apruebaSolo: false }), "SALTEAR")
+})
+
+test("desenlaceDelBot: la llave esta APAGADA hoy, y por defecto se prepara", () => {
+  assert.strictEqual(APRUEBA_SOLO, false)
+  const e = conVeredicto("INFRACCION", { actaCompleta: true })
+  assert.strictEqual(desenlaceDelBot(e), "PREPARAR")
 })
 
 test("desenlaceDelBot: INFRACCION con el acta incompleta se saltea, no se aprueba", () => {
@@ -384,11 +405,40 @@ test("desenlaceDelBot: el unico camino a APROBAR es la infraccion con el acta co
     for (const completa of [true, false]) {
       for (const ciego of [true, false]) {
         const e = conVeredicto(d, { actaCompleta: completa, ciego })
-        if (desenlaceDelBot(e) === "APROBAR") aprueban.push(`${d}/${completa}/${ciego}`)
+        if (desenlaceDelBot(e, { apruebaSolo: true }) === "APROBAR") {
+          aprueban.push(`${d}/${completa}/${ciego}`)
+        }
+        // Con la llave apagada NADA se aprueba solo, y lo unico que se prepara es
+        // exactamente lo que antes se aprobaba.
+        assert.notStrictEqual(desenlaceDelBot(e, { apruebaSolo: false }), "APROBAR")
+        assert.strictEqual(
+          desenlaceDelBot(e, { apruebaSolo: false }) === "PREPARAR",
+          d === "INFRACCION" && completa && !ciego
+        )
       }
     }
   }
   assert.deepStrictEqual(aprueban, ["INFRACCION/true/false"])
+})
+
+test("actaTrasElClic: tras 'Aprobar y Generar otra' de una persona, toca la siguiente acta", () => {
+  // Un caso con tres infractores tiene tres actas. Con la aprobacion manual, el
+  // asistente carga la primera y espera; cuando la persona aprieta "Aprobar y
+  // Generar otra", carga la segunda, y asi.
+  const actas = [actaLlena(1), actaLlena(11), actaLlena(21)]
+  const e = { veredicto: { decision: "INFRACCION", actas }, actasCargadas: 1 }
+  assert.deepStrictEqual(actaTrasElClic(e, "aprobar_next_Btn", false), actas[1])
+  assert.deepStrictEqual(actaTrasElClic({ ...e, actasCargadas: 2 }, "aprobar_next_Btn", false), actas[2])
+  // Ya estan todas cargadas: no hay nada mas que cargar.
+  assert.strictEqual(actaTrasElClic({ ...e, actasCargadas: 3 }, "aprobar_next_Btn", false), null)
+  // "Aprobar" a secas cierra el caso: nada que cargar. Siguiente y Anular tampoco.
+  assert.strictEqual(actaTrasElClic(e, "aprobarBtn", false), null)
+  assert.strictEqual(actaTrasElClic(e, "siguienteBtn", false), null)
+  // Con el bot aprobando solo, la carga la hace `aprobarSolo`, no el clic.
+  assert.strictEqual(actaTrasElClic(e, "aprobar_next_Btn", true), null)
+  // Sin acta preparada por el asistente no se toca nada: la persona esta
+  // cargando a mano.
+  assert.strictEqual(actaTrasElClic({ veredicto: { decision: "INFRACCION", actas } }, "aprobar_next_Btn", false), null)
 })
 
 test("desenlaceDelBot: sin veredicto, o cargando, no se toca nada", () => {
@@ -457,12 +507,13 @@ test("actaCargable: sin recuadro de chapa no se puede cargar", () => {
   assert.strictEqual(actaCargable(vacio), false)
 })
 
-test("desenlaceDelBot: dos actas completas se aprueban", () => {
+test("desenlaceDelBot: dos actas completas se aprueban, o se preparan", () => {
   const e = {
     veredicto: { decision: "INFRACCION", actas: [actaLlena(3), actaLlena(9)] },
     actaCompleta: true
   }
-  assert.strictEqual(desenlaceDelBot(e), "APROBAR")
+  assert.strictEqual(desenlaceDelBot(e, { apruebaSolo: true }), "APROBAR")
+  assert.strictEqual(desenlaceDelBot(e, { apruebaSolo: false }), "PREPARAR")
 })
 
 test("desenlaceDelBot: si la SEGUNDA acta no es cargable, no se aprueba ninguna", () => {
