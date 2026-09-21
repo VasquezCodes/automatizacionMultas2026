@@ -833,6 +833,37 @@ def _tir_del_cruce_imposible(tir: float, fases: dict[str, int]) -> str | None:
     )
 
 
+def _multadas_de(consulta) -> frozenset:
+    """Las patentes ya multadas en esta fase, o ninguna si no se pueden consultar."""
+    if consulta is None:
+        return frozenset()
+    try:
+        return frozenset(consulta())
+    except Exception:
+        # Que falle la consulta nunca puede tumbar un análisis.
+        log.exception("no se pudieron leer las patentes ya multadas en esta fase")
+        return frozenset()
+
+
+def _sin_la_ya_multada(veredicto: Veredicto, ya_multadas: frozenset) -> Veredicto:
+    """El caso de UN solo infractor cuya patente ya se multó en esta misma fase.
+
+    Es la misma regla que aplica `_varias_actas` acta por acta. Va a REVISIÓN y no
+    se anula sola: anular no se deshace, y la patente pudo leerse mal.
+    """
+    if veredicto.decision is not Decision.INFRACCION or veredicto.patente not in ya_multadas:
+        return veredicto
+    return veredicto.model_copy(
+        update={
+            "decision": Decision.REVISION,
+            "motivo": (
+                f"{veredicto.patente} ya tiene su multa emitida en otro evento de "
+                f"esta misma fase roja: es el mismo cruce, no se emite otra"
+            ),
+        }
+    )
+
+
 def _repetida(veredicto: Veredicto, ya_multadas) -> Veredicto:
     """Baja a revisión el veredicto cuya patente ya se multó hace poco.
 
@@ -880,6 +911,7 @@ def analizar_rafaga(
     api_key: str,
     archivador=None,
     ya_multadas=None,
+    multadas_en_la_fase=None,
 ) -> Veredicto:
     """El veredicto de una ráfaga.
 
@@ -891,7 +923,9 @@ def analizar_rafaga(
     """
     vistas: dict = {}
     veredicto = _repetida(
-        _con_la_rafaga(urls, repo_camaras, api_key, vistas), ya_multadas
+        _con_la_rafaga(urls, repo_camaras, api_key, vistas,
+                       _multadas_de(multadas_en_la_fase)),
+        ya_multadas,
     )
     if archivador is not None:
         try:
@@ -908,6 +942,7 @@ def _con_la_rafaga(
     repo_camaras: RepositorioCamaras,
     api_key: str,
     vistas: dict,
+    multadas_en_la_fase: frozenset = frozenset(),
 ) -> Veredicto:
     """El análisis. Deja en `vistas` los frames en cuanto los tiene."""
     frames_url = parsear_rafaga(urls)
@@ -944,11 +979,13 @@ def _con_la_rafaga(
     # diez frames. `leer_rafaga` despeja los que faltan desde su timestamp, y
     # `ordenar_temporalmente` los pone en orden real: en el tramo amarillo todos
     # valen TIR 0.0 y solo el timestamp los distingue.
-    return _analizar(imagenes, frames_url, config, repo_camaras, api_key, clave)
+    return _analizar(imagenes, frames_url, config, repo_camaras, api_key, clave,
+                     ya_multadas=multadas_en_la_fase)
 
 
 def _analizar(
-    imagenes, frames_url, config, repo_camaras, api_key, clave=None
+    imagenes, frames_url, config, repo_camaras, api_key, clave=None,
+    ya_multadas: frozenset = frozenset(),
 ) -> Veredicto:
     """El analisis, una vez bajada y decodificada la rafaga.
 
@@ -1041,7 +1078,7 @@ def _analizar(
     # cierre en el portal es distinto.
     if len(culpables) > 1 or (culpables and sin_juzgar):
         return _varias_actas(
-            culpables, comunes, sin_juzgar=len(sin_juzgar)
+            culpables, comunes, sin_juzgar=len(sin_juzgar), ya_multadas=ya_multadas
         ).model_copy(update={"mano_contraria": contramano})
 
     # Sin ningun candidato en rojo el caso igual necesita un cruce del que hablar:
@@ -1050,7 +1087,7 @@ def _analizar(
     # `sin_juzgar` antes que `infractores`: si hay uno del que no se pudo leer el
     # TIR, el veredicto tiene que hablar de ÉSE y no de otro que cruzó en amarillo.
     elegido = (culpables or sin_juzgar or infractores or [None])[0]
-    return _acta_de(elegido, **comunes).model_copy(
+    return _sin_la_ya_multada(_acta_de(elegido, **comunes), ya_multadas).model_copy(
         update={"mano_contraria": contramano}
     )
 
@@ -1086,7 +1123,9 @@ def lecturas_sin_acta(armadas, emitidas: set) -> list[dict]:
     ]
 
 
-def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
+def _varias_actas(
+    culpables, comunes: dict, sin_juzgar: int = 0, ya_multadas=frozenset()
+) -> Veredicto:
     """Un acta por cada vehículo que se pueda multar, y ninguna por los demás.
 
     Cada infractor se analiza entero y por separado —sus cuatro frames, su
@@ -1174,8 +1213,22 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
         ]
         salieron = [(c, a) for c, a in salieron if a.patente not in repetidas]
 
+    # LO QUE YA SE MULTÓ EN ESTA MISMA FASE NO SE VUELVE A MULTAR. La cámara
+    # dispara un evento por vehículo y la ráfaga de cada uno muestra a todos, así
+    # que el segundo evento de la fase trae a los que el primero ya multó. Se
+    # sacan ésos y se multa al resto. NO quedan pendientes: ya tienen su acta.
+    # Ver `Registro.patentes_multadas_en_la_fase`.
+    ya_con_multa = sorted({a.patente for _c, a in salieron if a.patente in ya_multadas})
+    salieron = [(c, a) for c, a in salieron if a.patente not in ya_multadas]
+
     pendientes = len(fallidas) + sin_juzgar
     cruzaron = len(culpables) + sin_juzgar
+    if ya_con_multa and not salieron and not pendientes:
+        return _revision(
+            f"los {len(ya_con_multa)} vehiculos que cruzaron en rojo "
+            f"({', '.join(ya_con_multa)}) ya tienen su multa emitida en otro evento "
+            f"de esta misma fase roja: no se emite otra"
+        ).model_copy(update={"lecturas_patente": todas_las_lecturas})
 
     emitidas = {id(a) for _c, a in salieron}
     sobrantes = lecturas_sin_acta(armadas, emitidas)
@@ -1187,6 +1240,11 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
         ).model_copy(update={"lecturas_patente": sobrantes})
 
     actas = [a for _c, a in salieron]
+    aparte = (
+        f". {', '.join(ya_con_multa)} ya tenia su multa en otro evento de esta "
+        f"misma fase y no se repite"
+        if ya_con_multa else ""
+    )
     if pendientes:
         motivo = (
             f"{len(actas)} de {cruzaron} vehiculos con acta "
@@ -1203,7 +1261,7 @@ def _varias_actas(culpables, comunes: dict, sin_juzgar: int = 0) -> Veredicto:
 
     return actas[0].model_copy(
         update={
-            "motivo": motivo,
+            "motivo": motivo + aparte,
             "sin_acta": pendientes,
             # SOLO las sobrantes, no las de `actas[0]`. Los campos de arriba son
             # una copia de la primera acta —para que todo lo que ya lee un

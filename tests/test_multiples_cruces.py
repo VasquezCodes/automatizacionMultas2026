@@ -423,3 +423,68 @@ def test_la_rafaga_anulada_conserva_las_lecturas_de_TODOS(monkeypatch):
     assert sorted(l["vehiculo"] for l in v.lecturas_patente) == [4, 9], (
         "cada lectura tiene que poder volver a su vehiculo"
     )
+
+
+# --- lo que ya se multo en esta misma fase no se vuelve a multar ----------------
+
+
+def _con_actas_y_multadas(monkeypatch, resultados, ya_multadas):
+    import triage.veredicto as V
+
+    pendientes = iter(resultados)
+    monkeypatch.setattr(V, "_acta_de", lambda c, **kw: next(pendientes))
+    culpables = [_Infractor(4), _Infractor(9), _Infractor(14)][: len(resultados)]
+    return V._varias_actas(culpables, {}, ya_multadas=frozenset(ya_multadas))
+
+
+def test_el_vehiculo_ya_multado_en_esta_fase_no_recibe_otra_acta(monkeypatch):
+    """El evento `_T003` muestra a los mismos que el `_T001`: se multa solo al nuevo."""
+    from triage.dominio import Decision
+
+    v = _con_actas_y_multadas(monkeypatch, [
+        _acta_lista("AD424EV", 3, 8, 2, 10),
+        _acta_lista("EF456GH", 7, 14, 6, 16),
+    ], {"AD424EV"})
+    assert v.decision is Decision.INFRACCION
+    assert [a.patente for a in v.actas] == ["EF456GH"]
+    assert v.patente == "EF456GH", "los campos de arriba son los de la primera acta que queda"
+    # No queda pendiente: ya tiene su multa. El caso se cierra con Aprobar.
+    assert v.sin_acta == 0
+    assert "AD424EV" in v.motivo and "ya" in v.motivo
+
+
+def test_si_todos_ya_estan_multados_en_esta_fase_no_sale_ningun_acta(monkeypatch):
+    from triage.dominio import Decision
+
+    v = _con_actas_y_multadas(monkeypatch, [
+        _acta_lista("AD424EV", 3, 8, 2, 10),
+        _acta_lista("EF456GH", 7, 14, 6, 16),
+    ], {"AD424EV", "EF456GH"})
+    assert v.decision is Decision.REVISION
+    assert v.actas == []
+    assert "ya tienen su multa" in v.motivo
+
+
+def test_un_solo_infractor_ya_multado_en_esta_fase_va_a_revision():
+    from triage.dominio import Decision
+    from triage.veredicto import _sin_la_ya_multada
+
+    acta = _acta_lista("AD424EV", 3, 8, 2, 10)
+    v = _sin_la_ya_multada(acta, frozenset({"AD424EV"}))
+    assert v.decision is Decision.REVISION
+    assert "AD424EV" in v.motivo and "misma fase" in v.motivo
+    # El que no esta multado sigue igual, y lo que no es infraccion ni se mira.
+    assert _sin_la_ya_multada(acta, frozenset({"ZZ999ZZ"})) is acta
+    assert _sin_la_ya_multada(acta, frozenset()) is acta
+
+
+def test_si_falla_la_consulta_de_la_fase_el_analisis_sigue(monkeypatch):
+    """Que falle el registro nunca puede tumbar un analisis."""
+    from triage.veredicto import _multadas_de
+
+    def revienta():
+        raise RuntimeError("la base esta bloqueada")
+
+    assert _multadas_de(revienta) == frozenset()
+    assert _multadas_de(None) == frozenset()
+    assert _multadas_de(lambda: {"AB123CD"}) == frozenset({"AB123CD"})

@@ -7,6 +7,7 @@ anclaje, así que tiene que estar operativo desde el primer día.
 
 import hashlib
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -133,6 +134,22 @@ def _colapsar_duplicados(con: sqlite3.Connection) -> None:
     )
 
 
+# De dónde sale la FASE ROJA de un evento. La ruta trae la localidad, el número de
+# la esquina y una carpeta `<esquina><AAAAMMDDhhmmss>_T<nnn>`. El sello de catorce
+# cifras es el de la fase: la cámara dispara un evento por cada vehículo que
+# detecta (`_T001`, `_T003`...) y todos los de la misma fase lo comparten, igual
+# que los dos carriles de la esquina, que sólo difieren en el sufijo del archivo.
+FASE_DEL_EVENTO = re.compile(
+    r"/FOTOS/(?P<localidad>[^/]+)/\d+/(?P<esquina>[^/]+)/(?P=esquina)(?P<sello>\d{14})_T\d+"
+)
+
+
+def fase_de(evento_id: str) -> str | None:
+    """La fase roja a la que pertenece un evento, o `None` si el id no se entiende."""
+    m = FASE_DEL_EVENTO.search(evento_id or "")
+    return f"{m['localidad']}/{m['esquina']}/{m['sello']}" if m else None
+
+
 class Registro:
     def __init__(self, ruta: Path) -> None:
         self.ruta = Path(ruta)
@@ -141,6 +158,11 @@ class Registro:
             con.executescript(ESQUEMA)
             _colapsar_duplicados(con)
             con.executescript(INDICE_UNICO)
+            # TODAS las patentes con acta del veredicto, no sólo la primera. Se
+            # agrega con ALTER porque las bases ya creadas no la tienen.
+            columnas = {f["name"] for f in con.execute("PRAGMA table_info(eventos)")}
+            if "patentes_json" not in columnas:
+                con.execute("ALTER TABLE eventos ADD COLUMN patentes_json TEXT")
 
     def _conexion(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.ruta)
@@ -170,8 +192,8 @@ class Registro:
                 INSERT INTO eventos (
                     evento_id, momento, version_codigo, ciego, decision, motivo,
                     frame_cruce, tir, semaforo, coincide, patente, patente_score,
-                    patente_valida, calidad_foto1, formulario_json
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    patente_valida, calidad_foto1, formulario_json, patentes_json
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(evento_id) DO UPDATE SET
                     momento         = excluded.momento,
                     version_codigo  = excluded.version_codigo,
@@ -186,7 +208,8 @@ class Registro:
                     patente_score   = excluded.patente_score,
                     patente_valida  = excluded.patente_valida,
                     calidad_foto1   = excluded.calidad_foto1,
-                    formulario_json = excluded.formulario_json
+                    formulario_json = excluded.formulario_json,
+                    patentes_json   = excluded.patentes_json
                 """,
                 (
                     evento_id,
@@ -204,6 +227,10 @@ class Registro:
                     int(veredicto.patente_valida),
                     veredicto.calidad_foto1,
                     json.dumps(veredicto.formulario.model_dump()),
+                    json.dumps(
+                        [a.patente for a in veredicto.actas if a.patente]
+                        or ([veredicto.patente] if veredicto.patente else [])
+                    ),
                 ),
             )
             # `lastrowid` no sirve acá: en el camino del UPDATE no apunta a la
@@ -257,6 +284,48 @@ class Registro:
                 (APROBADO, APROBADO_BOT, APROBADO_PARCIAL_BOT, int(cuantas)),
             ).fetchall()
         return {f["patente"] for f in filas}
+
+    def patentes_multadas_en_la_fase(self, evento_id: str) -> set[str]:
+        """Las patentes que ya tienen un acta emitida en la MISMA fase roja.
+
+        POR QUÉ HACE FALTA, MEDIDO EL 21/09
+
+        De 182 actas aprobadas ese día, cuatro patentes salieron multadas DOS
+        veces por el mismo cruce: `AD424EV` en `813…182538_T001` y `_T003`,
+        `DSK481`, `AH996IV` y `AB310QZ`. La cámara dispara un evento por cada
+        vehículo que detecta dentro de la misma fase roja, y la ráfaga de cada
+        evento muestra a TODOS los que cruzaron: multando a todos en cada evento,
+        el segundo repite al primero.
+
+        `patentes_multadas` no las veía por dos motivos. Mira sólo la última
+        multa, y entre dos eventos de la misma fase la cola mete otros casos —en
+        dos de los cuatro pasó una hora—. Y la busca por `id`, que no es el
+        orden de aprobación: un evento reanalizado conserva su fila vieja.
+
+        Acá el criterio es exacto y no una ventana: misma localidad, misma
+        esquina y mismo sello de fase. En una fase un vehículo cruza una vez, así
+        que no se traga al reincidente, que cae en OTRA fase. Incluye al propio
+        evento a propósito: una aprobación parcial lo devuelve a la cola con
+        actas ya emitidas, y al reanalizarlo no hay que volver a emitirlas.
+        """
+        fase = fase_de(evento_id)
+        if fase is None:
+            return set()
+        localidad, esquina, sello = fase.split("/")
+        with self._conexion() as con:
+            filas = con.execute(
+                "SELECT evento_id, patente, patentes_json FROM eventos "
+                "WHERE decision_humana IN (?, ?, ?) AND evento_id LIKE ?",
+                (APROBADO, APROBADO_BOT, APROBADO_PARCIAL_BOT,
+                 f"%/FOTOS/{localidad}/%/{esquina}/{esquina}{sello}_T%"),
+            ).fetchall()
+        patentes: set[str] = set()
+        for f in filas:
+            if fase_de(f["evento_id"]) != fase:
+                continue
+            todas = json.loads(f["patentes_json"]) if f["patentes_json"] else []
+            patentes.update(p for p in (todas or [f["patente"]]) if p)
+        return patentes
 
     def registrar_decision(self, fila_id: int, decision_humana: str) -> None:
         with self._conexion() as con:

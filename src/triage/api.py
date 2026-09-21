@@ -116,6 +116,13 @@ def crear_app(directorio_datos: Path, api_key: str, archivar: bool = True) -> Fa
             # visto por la otra camara de la esquina, o el mismo caso que volvio a
             # la cola. Va a revision, no se descarta.
             ya_multadas=registro.patentes_multadas,
+            # Y el control exacto: lo que ya se multo en ESTA fase roja no se
+            # vuelve a multar. La camara dispara un evento por vehiculo y cada
+            # rafaga muestra a todos, asi que el segundo evento repite al primero:
+            # el 21/09 salieron cuatro patentes multadas dos veces por eso.
+            multadas_en_la_fase=(
+                lambda: registro.patentes_multadas_en_la_fase(pedido.evento_id)
+            ),
             # Apagable con `TRIAGE_ARCHIVAR=0`. Apagado, el veredicto y el registro
             # no cambian, pero se pierde lo de arriba: un descarte equivocado ya no
             # deja imagenes con que encontrarlo despues.

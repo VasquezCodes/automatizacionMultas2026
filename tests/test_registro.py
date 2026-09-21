@@ -396,3 +396,76 @@ def test_lo_que_anulo_el_bot_no_cuenta_como_coincidencia(tmp_path):
     fila = repo.registrar_veredicto(evento_id="e2", veredicto=v, ciego=True)
     repo.registrar_decision(fila, RECHAZADO_BOT)
     assert repo.metricas()["ciegos"] == 0, "no entra en la comparacion"
+
+
+# --- el mismo cruce, multado una sola vez --------------------------------------
+#
+# El 21/09 salieron cuatro patentes multadas DOS veces por el mismo cruce. La
+# camara dispara un evento por vehiculo (`_T001`, `_T003`...) dentro de la misma
+# fase roja, y cada rafaga muestra a TODOS los que cruzaron: multando a todos en
+# cada evento, el segundo evento repite al primero. El control viejo miraba solo
+# la ultima multa y la buscaba por `id`, que no es el orden de aprobacion porque
+# un evento reanalizado conserva su fila vieja.
+
+EV_T001 = "/gvialblobcontainer/FOTOS/pocito/3/813/81320260917182538_T001/81320260917182538_T001_00B.jpg"
+EV_T003 = "/gvialblobcontainer/FOTOS/pocito/3/813/81320260917182538_T003/81320260917182538_T003_00B.jpg"
+EV_OTRA_FASE = "/gvialblobcontainer/FOTOS/pocito/3/813/81320260917183012_T001/81320260917183012_T001_00B.jpg"
+EV_OTRA_ESQUINA = "/gvialblobcontainer/FOTOS/pocito/3/814/81420260917182538_T001/81420260917182538_T001_00B.jpg"
+
+
+def _multa(r, evento, patentes, desenlace):
+    from triage.dominio import Decision
+    from triage.veredicto import Acta, Veredicto
+
+    v = Veredicto(decision=Decision.INFRACCION, motivo="x", patente=patentes[0],
+                  actas=[Acta(patente=p) for p in patentes] if len(patentes) > 1 else [])
+    fila = r.registrar_veredicto(evento, v, False)
+    if desenlace:
+        r.registrar_decision(fila, desenlace)
+
+
+def test_la_fase_sale_de_la_esquina_y_del_sello_del_evento():
+    from triage.registro import fase_de
+
+    assert fase_de(EV_T001) == fase_de(EV_T003) == "pocito/813/20260917182538"
+    assert fase_de(EV_OTRA_FASE) != fase_de(EV_T001)
+    assert fase_de(EV_OTRA_ESQUINA) != fase_de(EV_T001)
+    assert fase_de("cualquier-cosa") is None
+
+
+def test_las_patentes_ya_multadas_en_la_misma_fase(tmp_path):
+    from triage.registro import APROBADO, APROBADO_PARCIAL_BOT, Registro, SALTEADO_BOT
+
+    r = Registro(tmp_path / "r.db")
+    _multa(r, EV_T001, ["AD424EV", "AB111CD"], APROBADO_PARCIAL_BOT)   # dos actas
+    _multa(r, EV_OTRA_FASE, ["ZZ999ZZ"], APROBADO)                      # otra fase
+    _multa(r, EV_OTRA_ESQUINA, ["YY888YY"], APROBADO)                   # otra esquina
+    assert r.patentes_multadas_en_la_fase(EV_T003) == {"AD424EV", "AB111CD"}
+    # Un evento salteado de la misma fase no multo a nadie.
+    r2 = Registro(tmp_path / "r2.db")
+    _multa(r2, EV_T001, ["AD424EV"], SALTEADO_BOT)
+    assert r2.patentes_multadas_en_la_fase(EV_T003) == set()
+    assert r2.patentes_multadas_en_la_fase("cualquier-cosa") == set()
+
+
+def test_el_mismo_evento_que_vuelve_a_la_cola_ve_sus_propias_actas(tmp_path):
+    """Una aprobacion parcial devuelve el caso a la cola con actas YA emitidas."""
+    from triage.registro import APROBADO_PARCIAL_BOT, Registro
+
+    r = Registro(tmp_path / "r.db")
+    _multa(r, EV_T001, ["AD424EV"], APROBADO_PARCIAL_BOT)
+    assert r.patentes_multadas_en_la_fase(EV_T001) == {"AD424EV"}
+
+
+def test_una_base_vieja_sin_la_columna_de_patentes_sigue_andando(tmp_path):
+    import sqlite3
+    from triage.registro import APROBADO_BOT, Registro
+
+    ruta = tmp_path / "vieja.db"
+    Registro(ruta)
+    con = sqlite3.connect(ruta)
+    con.execute("ALTER TABLE eventos DROP COLUMN patentes_json")
+    con.commit(); con.close()
+    r = Registro(ruta)      # la vuelve a crear
+    _multa(r, EV_T001, ["AD424EV"], APROBADO_BOT)
+    assert r.patentes_multadas_en_la_fase(EV_T003) == {"AD424EV"}
