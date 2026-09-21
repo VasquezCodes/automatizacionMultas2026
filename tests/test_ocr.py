@@ -256,3 +256,39 @@ def test_el_rojo_sobre_la_referencia_de_fases():
     rojo = columnas["rojo"]
     assert len(rojo["mal"]) <= MAXIMO_ROJOS_ERRONEOS, resumen + "\n" + "\n".join(rojo["mal"])
     assert rojo["acierta"] >= MINIMO_ROJOS_CORRECTOS, resumen
+
+
+# --- el TIR leido por su etiqueta: el segundo lector, para VERIFICAR ------------
+#
+# El lector de produccion lee una ventana fija a la derecha de `TIR:`, ubicada una
+# vez por rafaga. Si esa ventana cae mal, TODA la rafaga se lee corrida igual y
+# ninguna guarda lo ve, porque las guardas comparan lecturas entre si. El 21/09
+# salio un acta con foto1 en amarillo (TIR 0.0 a la vista) porque el motor creia
+# que ese frame tenia TIR 10.0. Este lector ubica el renglon por su etiqueta, con
+# el detector de texto, y no comparte la ventana con el otro: sirve de testigo.
+
+
+def test_el_tir_se_lee_en_la_caja_de_su_etiqueta():
+    cajas = [_caja(10, 232, 38, "ROJO: 68"), _caja(2, 370, 142, "VERDE: 26 seg."),
+             _caja(6, 338, 194, "TIR: 24.0 seg.", 0.99)]
+    assert ocr._tir_de_cajas(cajas) == 24.0
+    assert ocr._tir_de_cajas([_caja(0, 300, 293, "TIR: 0.6 seg", 0.99)]) == 0.6
+    assert ocr._tir_de_cajas([_caja(0, 300, 193, "TIR: 0.0 seg.", 0.99)]) == 0.0
+
+
+def test_el_tir_puede_venir_en_la_caja_de_al_lado():
+    cajas = [_caja(8, 130, 191, "TIR:", 0.99), _caja(112, 298, 194, "7.0 seg", 0.94)]
+    assert ocr._tir_de_cajas(cajas) == 7.0
+    # Cajas superpuestas: `TIR: 2` + `21.4seg`. El `2` suelto no tiene decima y no
+    # vale; el numero es el de la caja de al lado.
+    partido = [_caja(4, 140, 191, "TIR: 2", 0.95), _caja(112, 330, 194, "21.4seg", 0.9)]
+    assert ocr._tir_de_cajas(partido) == 21.4
+
+
+def test_sin_etiqueta_o_sin_decima_no_hay_tir():
+    assert ocr._tir_de_cajas([_caja(4, 60, 193, "TR"), _caja(112, 200, 194, "14.")]) is None
+    assert ocr._tir_de_cajas([_caja(6, 338, 194, "TIR: 24 seg.")]) is None
+    assert ocr._tir_de_cajas([]) is None
+    # Una caja suelta de baja confianza no da el numero.
+    dudosa = [_caja(8, 130, 191, "TIR:", 0.99), _caja(112, 298, 194, "10.0 seg", 0.55)]
+    assert ocr._tir_de_cajas(dudosa) is None

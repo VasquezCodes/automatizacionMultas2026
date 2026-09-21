@@ -31,7 +31,11 @@ from triage.cuota import limitador_del_entorno
 from triage.evidencia import seleccionar_evidencia
 from triage.oficiales import NOMBRE_DEL_ARCHIVO as NOMBRE_DEL_PADRON
 from triage.oficiales import PadronOficiales
-from triage.overlay.ocr import leer_fases
+from triage.overlay.ocr import (
+    leer_fases,
+    leer_tir_por_etiqueta,
+    leer_tir_ubicado_en_el_frame,
+)
 from triage.overlay.serie import (
     LecturaFrame,
     RafagaIlegible,
@@ -457,6 +461,157 @@ def _incoherencia(lecturas: list[LecturaFrame]) -> str | None:
         f"el desfasaje entre el timestamp y el TIR varía {spread:.1f}s a lo largo de "
         f"la ráfaga cuando debería ser constante: alguna lectura del overlay es incorrecta"
     )
+
+
+# Cuanto puede mostrar 0.0 un frame despues del arranque del rojo. El contador
+# tiene resolucion de decimas y la captura no esta sincronizada con el, asi que un
+# frame pegado al arranque todavia puede decir 0.0. Medio segundo es holgado.
+CERO_TOLERADO_TRAS_EL_ARRANQUE = 0.5
+
+
+def _cero_desmentido(lecturas: list[LecturaFrame]) -> str | None:
+    """Un frame que MUESTRA 0.0 no convive con un reloj que dice que ya era rojo.
+
+    El arranque del rojo de la rafaga sale de `timestamp - TIR` sobre los frames
+    en rojo. Si ese reloj queda corrido -el 21/09 quedo 10 s antes en tres actas-,
+    los frames del amarillo, que se leen 0.0 de verdad, caen "diez segundos
+    despues del arranque". Las otras tres guardas no lo ven: `_incoherencia`
+    excluye justamente los ceros, y un corrimiento parejo no rompe ni el orden ni
+    la monotonia.
+
+    Solo cuentan lecturas propias, de los dos lados: en las recuperadas el TIR
+    salio de la constante y la cumplen por construccion.
+    """
+    arranques = sorted(
+        l.instante - l.tir for l in lecturas
+        if l.instante is not None and not l.recuperado and l.tir > 0
+    )
+    if not arranques:
+        return None
+    arranque = arranques[len(arranques) // 2]
+    for l in sorted(lecturas, key=lambda l: l.indice):
+        if l.recuperado or l.instante is None or l.tir != 0:
+            continue
+        tarde = l.instante - arranque
+        if tarde > CERO_TOLERADO_TRAS_EL_ARRANQUE:
+            return (
+                f"el frame {l.indice} muestra TIR 0.0 y, segun el reloj de la rafaga, "
+                f"el rojo llevaba {tarde:.1f}s: el reloj esta corrido y ningun TIR de "
+                f"esta rafaga es confiable"
+            )
+    return None
+
+
+# Cuanto pueden diferir dos lecturas del mismo TIR sin que sea un reloj corrido.
+# Un reloj corrido se va de a 10 s; medio segundo deja afuera lo que no es eso: en
+# `BA1/A` el overlay dice 15.9 y el despeje por timestamp da 16.0.
+TOLERANCIA_ENTRE_LECTORES = 0.5
+
+# Los campos donde un 0.0 a la vista es el error que ve el cliente.
+CAMPOS_QUE_NO_PUEDEN_VERSE_EN_AMARILLO = ("foto1", "fotoVideoDesde", "cruce")
+
+
+def _tir_del_acta_desmentido(
+    imagenes: dict,
+    tir_por_indice: dict[int, float],
+    campos: dict[str, int | None],
+    leer_por_etiqueta=None,
+    leer_por_ventana=None,
+) -> str | None:
+    """Relee con OTROS lectores el TIR de los frames del acta, y avisa si no da.
+
+    POR QUE HACE FALTA, MEDIDO EL 21/09
+
+    Salio un acta con `foto1` en AMARILLO -TIR 0.0 a la vista, la lampara del
+    medio encendida- porque el motor creia que ese frame tenia TIR 10.0: el reloj
+    de toda la rafaga quedo corrido 10 s. De las 182 actas de ese dia, otras dos
+    tenian el reloj corrido (11.2 por 1.2 y 3.6 por 13.6) y salieron bien de
+    casualidad, porque el cruce real tambien era en rojo.
+
+    Ninguna guarda lo veia, y no es un descuido: todas comparan lecturas del
+    MISMO lector entre si, y un error sistematico -la ventana del TIR mal puesta
+    para toda la rafaga, que mete un `1` de mas o corta el primer digito- las
+    cumple todas a la vez. Lo unico que lo ve es un testigo que lea por otro
+    camino. Hay dos:
+
+    - por ETIQUETA (`ocr.leer_tir_por_etiqueta`): ubica el renglon con el detector
+      y lo lee entero. 57 lecturas sobre las 113 de referencia, ninguna mala.
+    - por VENTANA DEL FRAME (`ocr.leer_tir_ubicado_en_el_frame`): la ventana sale
+      de ese frame y no de la rafaga. 58 lecturas, una mala.
+
+    LA REGLA, Y POR QUE ES ASI
+
+    Un reloj corrido es de TODA la rafaga: corre todos los frames igual. Asi que
+    se releen los cinco frames del acta y se mira el conjunto:
+
+    - Si NINGUNO coincide con el motor y alguno lo desmiente, el reloj esta
+      corrido y el acta no sale.
+    - Si al menos uno coincide, el reloj esta bien, y un frame suelto que
+      discrepa es un error del testigo y no del motor. Medido sobre 75 rafagas
+      locales, las dos discrepancias grandes eran eso: `11.0` por `1.0` en
+      `177/A`, con el borde de un edificio entre `TIR:` y el numero, y `12.0` por
+      `17.0` en `FV6/B`. Frenar por un frame suelto costaba multas buenas.
+    - Si ninguno se pudo leer, el acta sale: no poder verificar no es un
+      desmentido. En 7 de esas 75 rafagas ningun testigo lee nada, y frenarlas
+      era perder el 9% sin haber encontrado nada malo.
+    - Aparte de todo eso, un 0.0 A LA VISTA en `foto1`, en el inicio del video o
+      en el frame del cruce frena el acta siempre: es el error que ve el cliente.
+
+    Para cada frame se le pregunta primero al testigo por etiqueta y, si no
+    coincide con el motor, al de la ventana: alcanza con que uno le de la razon.
+
+    Va a REVISION, que es reversible. Cuesta alrededor de un segundo por acta.
+    """
+    if leer_por_etiqueta is None:
+        leer_por_etiqueta = leer_tir_por_etiqueta
+    if leer_por_ventana is None:
+        leer_por_ventana = leer_tir_ubicado_en_el_frame
+
+    def coincide(leido, asignado) -> bool:
+        return leido is not None and abs(leido - asignado) <= TOLERANCIA_ENTRE_LECTORES
+
+    confirmados = 0
+    desmentidos: list[tuple[str, int, float, float]] = []
+    vistos: set[int] = set()
+    for campo, indice in campos.items():
+        if indice is None or indice in vistos:
+            continue
+        vistos.add(indice)
+        imagen, asignado = imagenes.get(indice), tir_por_indice.get(indice)
+        if imagen is None or asignado is None:
+            continue
+        primero = leer_por_etiqueta(imagen)
+        if coincide(primero, asignado):
+            confirmados += 1
+            continue
+        segundo = leer_por_ventana(imagen)
+        if coincide(segundo, asignado):
+            confirmados += 1
+            continue
+        leido = primero if primero is not None else segundo
+        if leido is not None:
+            desmentidos.append((campo, indice, asignado, leido))
+
+    en_amarillo = [
+        d for d in desmentidos
+        if d[0] in CAMPOS_QUE_NO_PUEDEN_VERSE_EN_AMARILLO and d[3] == 0
+    ]
+    if en_amarillo:
+        campo, indice, asignado, _leido = en_amarillo[0]
+        return (
+            f"la foto de {campo} (frame {indice}) muestra TIR 0.0, o sea el semaforo "
+            f"en amarillo, y la rafaga le habia asignado {asignado}: esa foto no "
+            f"puede ir en un acta"
+        )
+    if desmentidos and not confirmados:
+        campo, indice, asignado, leido = desmentidos[0]
+        return (
+            f"el TIR de {campo} no coincide con lo que muestra la foto: la rafaga le "
+            f"asigno {asignado} al frame {indice} y en la imagen se lee {leido}, y "
+            f"ningun otro frame del acta confirma el reloj de la rafaga. Esta "
+            f"corrido, asi que no se puede afirmar con que luz cruzo"
+        )
+    return None
 
 
 def _tir_retrocede(lecturas: list[LecturaFrame]) -> str | None:
@@ -1008,6 +1163,7 @@ def _analizar(
         _incoherencia(lecturas),
         _orden_discrepante(lecturas),
         _tir_retrocede(lecturas),
+        _cero_desmentido(lecturas),
     ):
         if guarda is not None:
             return _revision(guarda)
@@ -1374,6 +1530,16 @@ def _acta_de(
             ),
             ev, camara,
         )
+
+    # EL RELOJ DE LA RAFAGA, CONFIRMADO POR OTRO LECTOR sobre los frames que van
+    # al acta. Antes de la patente, que gasta cuota. Ver `_tir_del_acta_desmentido`.
+    desmentido = _tir_del_acta_desmentido(
+        imagenes, tir_por_indice,
+        {"fotoVideoDesde": ev.video_desde, "foto1": ev.foto1, "cruce": cruce.c_inicio,
+         "foto2": ev.foto2, "fotoVideoHasta": ev.video_hasta},
+    )
+    if desmentido is not None:
+        return con_formulario(_revision(desmentido), ev, camara)
 
     # Antes de la patente, que gasta cuota de PlateRecognizer: una ambulancia no se
     # multa nunca, vaya o no a un llamado, y leerle el dominio no aporta nada. El

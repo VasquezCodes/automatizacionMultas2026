@@ -478,6 +478,76 @@ ETIQUETA_TIR = re.compile(r"T\s*[I1l|]\s*R", re.IGNORECASE)
 # El renglon de la fecha, en el bloque inferior.
 ETIQUETA_FECHA = re.compile(r"F\s*e\s*c\s*h", re.IGNORECASE)
 
+# El TIR con su decima, hasta tres cifras enteras: hay rojos de 110 s.
+TIR_CON_DECIMA = re.compile(r"(?<!\d)(\d{1,3})\s*[.,·]\s*(\d)")
+
+
+def _tir_con_decima(texto: str) -> float | None:
+    m = TIR_CON_DECIMA.search(texto.translate(CONFUSIONES))
+    return float(f"{m.group(1)}.{m.group(2)}") if m else None
+
+
+def _tir_de_cajas(cajas: list[dict], alto: int = 1440) -> float | None:
+    """El TIR que hay en las cajas de un bloque, ubicado por su etiqueta `TIR:`.
+
+    Misma idea que `_fases_de_cajas`: el numero se busca primero en la caja de la
+    etiqueta, a continuacion de ella, y si ahi no hay uno CON DECIMA, en las cajas
+    de la derecha del mismo renglon, una por una y solo si el reconocedor confia
+    en ellas. Un numero sin decima no vale: `TIR: 2` seguido de `21.4seg` son dos
+    cajas superpuestas, y el `2` suelto es el principio del otro.
+    """
+    rotuladas = [c for c in cajas if ETIQUETA_TIR.search(c["texto"])]
+    if not rotuladas:
+        return None
+    rotulo = max(rotuladas, key=lambda c: c["conf"])
+    valor = _tir_con_decima(rotulo["texto"][ETIQUETA_TIR.search(rotulo["texto"]).end():])
+    if valor is not None:
+        return valor
+    tolerancia = alto * TOLERANCIA_Y
+    a_la_derecha = sorted(
+        (c for c in cajas
+         if c is not rotulo and abs(c["y"] - rotulo["y"]) < tolerancia
+         and c["x"] >= rotulo["x"] and c["conf"] >= CONFIANZA_CAJA_SUELTA),
+        key=lambda c: c["x"],
+    )
+    return next(
+        (v for v in (_tir_con_decima(c["texto"]) for c in a_la_derecha) if v is not None),
+        None,
+    )
+
+
+def leer_tir_ubicado_en_el_frame(imagen: np.ndarray) -> float | None:
+    """El TIR leido con la ventana ubicada EN ESTE FRAME, no en la rafaga.
+
+    Segundo testigo. Es el mismo reconocedor que `leer_tir`, pero la ventana sale
+    de este frame solo: si la de la rafaga quedo mal puesta, esta no la hereda.
+    Medido sobre las 113 de referencia: lee 58 y se equivoca en 1 -`64.5` por
+    `4.5`, el primer digito cortado-, asi que se usa para desempatar y no solo.
+    """
+    try:
+        ubicacion = ubicar_tir([imagen])
+        return None if ubicacion is None else leer_tir(imagen, ubicacion)
+    except TIRIlegible:
+        return None
+
+
+def leer_tir_por_etiqueta(imagen: np.ndarray) -> float | None:
+    """El TIR del frame leido por OTRO camino: detector de texto y etiqueta.
+
+    ES EL TESTIGO DEL LECTOR DE PRODUCCION, no su reemplazo. `leer_tir` lee una
+    ventana a la derecha de `TIR:`, ubicada una vez por rafaga; si esa ventana cae
+    mal, toda la rafaga se lee corrida igual y las guardas no lo ven, porque
+    comparan lecturas del mismo lector entre si. Este ubica el renglon en cada
+    frame por su etiqueta y lee el renglon entero, con contexto. Es mas lento
+    -corre el detector- y lee menos frames, asi que se usa solo para verificar
+    los pocos frames que van al acta. Ver `veredicto._tir_del_acta_desmentido`.
+
+    Devuelve `None` cuando no puede leerlo; no levanta.
+    """
+    return _tir_de_cajas(
+        _ocr_bloque(imagen, BLOQUE_FASES_Y, BLOQUE_X), alto=imagen.shape[0]
+    )
+
 
 def ubicar_tir(imagenes: list[np.ndarray]) -> Ubicacion | None:
     """Encuentra donde esta el numero del TIR en las imagenes de esta camara.

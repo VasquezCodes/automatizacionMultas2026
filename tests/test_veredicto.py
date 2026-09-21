@@ -1248,3 +1248,124 @@ def test_un_dominio_que_no_esta_en_el_padron_se_multa_como_siempre(monkeypatch, 
     veredicto = _acta_con_dominio(monkeypatch, tmp_path, "AF123CH")
     assert veredicto.decision is Decision.INFRACCION
     assert veredicto.patente == "AF123CH"
+
+
+# --- el TIR de los frames del acta, verificado por un segundo lector ------------
+#
+# El 21/09 salio un acta con foto1 en AMARILLO, TIR 0.0 a la vista, porque el motor
+# creia que ese frame tenia TIR 10.0: el reloj de toda la rafaga quedo corrido
+# 10 s. Ese mismo dia otras dos actas tenian el reloj corrido (11.2 por 1.2, 3.6
+# por 13.6). Ninguna guarda lo veia, porque todas comparan lecturas del MISMO
+# lector entre si y un error sistematico las cumple todas. Lo que lo ve es un
+# testigo: otro lector, por otro camino, sobre los frames que van al acta.
+
+
+def _verificar(asignados, testigo1, testigo2=None):
+    """Corre la verificacion con lectores de mentira: {indice: valor leido}."""
+    from triage.veredicto import _tir_del_acta_desmentido
+
+    imagenes = {i: f"img{i}" for i in asignados}
+    campos = dict(zip(("fotoVideoDesde", "foto1", "cruce", "foto2", "fotoVideoHasta"),
+                      sorted(asignados)))
+    return _tir_del_acta_desmentido(
+        imagenes, asignados, campos,
+        leer_por_etiqueta=lambda img: testigo1.get(int(img[3:])),
+        leer_por_ventana=lambda img: (testigo2 or {}).get(int(img[3:])),
+    )
+
+
+def test_el_acta_con_foto1_en_amarillo_no_sale():
+    """El caso real: el motor asigno 10.0 al frame 0 y la foto dice 0.0."""
+    motivo = _verificar({0: 10.0, 1: 10.2, 2: 10.4, 7: 11.4, 12: 12.4},
+                        testigo1={}, testigo2={1: 0.2, 7: 1.4})
+    assert motivo is not None
+    assert "10.2" in motivo and "0.2" in motivo and "frame 1" in motivo
+
+
+def test_cuando_el_testigo_coincide_el_acta_sale():
+    assert _verificar({5: 1.0, 6: 1.2, 7: 1.4, 9: 1.8, 14: 2.8},
+                      testigo1={6: 1.2, 9: 1.8}) is None
+
+
+def test_si_un_testigo_discrepa_y_el_otro_le_da_la_razon_al_motor_el_acta_sale():
+    """Dos contra uno: el lector por etiqueta tambien se equivoca alguna vez."""
+    assert _verificar({5: 64.3, 6: 64.5, 7: 64.7, 9: 65.1, 14: 66.1},
+                      testigo1={6: 4.5}, testigo2={6: 64.5}) is None
+
+
+def test_si_los_dos_testigos_desmienten_al_motor_no_sale():
+    motivo = _verificar({5: 3.2, 6: 3.4, 7: 3.6, 9: 4.0, 14: 5.0},
+                        testigo1={7: 13.6}, testigo2={7: 13.6})
+    assert motivo is not None and "13.6" in motivo and "3.6" in motivo
+
+
+def test_sin_ningun_frame_legible_para_los_testigos_el_acta_sale_igual():
+    """No poder verificar no es un desmentido.
+
+    Medido sobre 75 rafagas locales: en 7 -las de `191/A`, `186/B` y `FV1/A`-
+    ningun testigo lee ningun frame. Frenarlas costaba el 9% de las multas buenas
+    sin haber encontrado nada malo en ninguna.
+    """
+    assert _verificar({5: 1.0, 6: 1.2, 7: 1.4, 9: 1.8, 14: 2.8}, testigo1={}) is None
+
+
+def test_un_reloj_corrido_es_de_TODA_la_rafaga_y_un_frame_confirmado_lo_descarta():
+    """Las dos falsas alarmas medidas: el testigo leyo `11.0` por `1.0` en `177/A`
+    -el borde de un edificio entre `TIR:` y el numero- y `12.0` por `17.0` en
+    `FV6/B`. Un reloj corrido corre TODOS los frames igual, asi que si otro frame
+    del acta coincide con su testigo, el reloj esta bien y el que erro es el
+    testigo."""
+    assert _verificar({13: 0.6, 14: 0.8, 15: 1.0, 20: 2.0, 25: 3.0},
+                      testigo1={14: 0.8, 15: 11.0, 20: 2.0}) is None
+
+
+def test_una_decima_de_diferencia_no_es_un_reloj_corrido():
+    """En `BA1/A` el overlay dice 15.9 y el despeje por timestamp da 16.0."""
+    assert _verificar({20: 14.0, 21: 15.0, 23: 16.0, 25: 17.0, 27: 30.0},
+                      testigo1={23: 15.9, 27: 29.9}) is None
+
+
+def test_un_cero_a_la_vista_en_foto1_frena_el_acta_aunque_otro_frame_coincida():
+    """El error que ve el cliente: la primera foto en amarillo."""
+    motivo = _verificar({5: 1.0, 6: 1.2, 7: 1.4, 9: 1.8, 14: 2.8},
+                        testigo1={6: 0.0, 9: 1.8})
+    assert motivo is not None and "0.0" in motivo and "foto1" in motivo
+
+
+def test_sin_imagenes_no_hay_nada_que_verificar():
+    from triage.veredicto import _tir_del_acta_desmentido
+
+    assert _tir_del_acta_desmentido({}, {5: 1.0}, {"foto1": 5}) is None
+
+
+# --- un 0.0 a la vista no convive con un reloj que dice que ya era rojo --------
+
+
+def test_un_frame_que_muestra_cero_desmiente_un_reloj_corrido():
+    """El frame 0 se leyo 0.0 de verdad y, segun el reloj, el rojo llevaba 10 s."""
+    from triage.overlay.serie import LecturaFrame
+    from triage.veredicto import _cero_desmentido
+
+    lecturas = [
+        LecturaFrame(0, 0.0, 35248.0, recuperado=False),     # amarillo, leido
+        LecturaFrame(1, 10.2, 35248.2, recuperado=True),     # reloj corrido +10
+        LecturaFrame(2, 10.4, 35248.4, recuperado=False),
+        LecturaFrame(7, 11.4, 35249.4, recuperado=False),
+    ]
+    motivo = _cero_desmentido(lecturas)
+    assert motivo is not None and "frame 0" in motivo
+
+
+def test_los_ceros_del_amarillo_de_verdad_no_desmienten_nada():
+    from triage.overlay.serie import LecturaFrame
+    from triage.veredicto import _cero_desmentido
+
+    lecturas = [
+        LecturaFrame(0, 0.0, 35247.6, recuperado=False),
+        LecturaFrame(1, 0.0, 35247.8, recuperado=False),
+        LecturaFrame(2, 0.0, 35248.0, recuperado=False),     # justo en el arranque
+        LecturaFrame(3, 0.2, 35248.2, recuperado=False),
+        LecturaFrame(4, 0.4, 35248.4, recuperado=False),
+    ]
+    assert _cero_desmentido(lecturas) is None
+    assert _cero_desmentido([]) is None
