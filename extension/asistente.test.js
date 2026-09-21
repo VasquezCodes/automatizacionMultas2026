@@ -384,10 +384,13 @@ test("desenlaceDelBot: con la aprobacion automatica apagada, la infraccion compl
   assert.strictEqual(desenlaceDelBot(incompleta, { apruebaSolo: false }), "SALTEAR")
 })
 
-test("desenlaceDelBot: la llave esta APAGADA hoy, y por defecto se prepara", () => {
-  assert.strictEqual(APRUEBA_SOLO, false)
+test("desenlaceDelBot: la llave esta ENCENDIDA hoy, y por defecto se aprueba", () => {
+  // Apagada el 20/09 para probar lo nuevo a mano; el dueno la volvio a encender
+  // el 21/09 despues de revisar las actas preparadas. Si se vuelve a apagar, este
+  // test es el que lo dice.
+  assert.strictEqual(APRUEBA_SOLO, true)
   const e = conVeredicto("INFRACCION", { actaCompleta: true })
-  assert.strictEqual(desenlaceDelBot(e), "PREPARAR")
+  assert.strictEqual(desenlaceDelBot(e), "APROBAR")
 })
 
 test("desenlaceDelBot: INFRACCION con el acta incompleta se saltea, no se aprueba", () => {
