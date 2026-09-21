@@ -1206,3 +1206,19 @@ def test_los_frames_del_acta_no_pueden_estar_a_un_minuto_del_cruce():
         assert tirs[i] - tir_cruce <= SEGUNDOS_MAXIMOS_TRAS_EL_CRUCE, (
             f"{campo} quedo a {tirs[i] - tir_cruce}s del cruce"
         )
+
+
+def test_el_motivo_de_salida_sin_confirmar_dice_por_que():
+    """Lo que diga `cruce.SinSalida` va en el motivo: es lo que lee el operador."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=6, c_fin=11, c_previo=5, c_mitad=5),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=2, margen_video=2, margen_lampara=0,
+        salida_confirmada=False,
+        sin_salida="la ráfaga terminó sin que cruzara la salida marcada: en el frame "
+                   "11, el último, todavía estaba a 35 px de la salida marcada",
+    )
+    assert r.decision is Decision.REVISION
+    assert "terminó" in r.motivo and "35 px" in r.motivo
+    assert "se perdió el seguimiento" not in r.motivo

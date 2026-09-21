@@ -542,6 +542,43 @@ def _config_minima():
                            correr_al_margen=False, foto1_estricta=False)
 
 
+def test_acta_de_archiva_por_que_no_se_vio_la_salida(monkeypatch):
+    """`sin_salida` viaja al JSON del caso: con eso se recalibran las salidas."""
+    import triage.veredicto as V
+    from types import SimpleNamespace
+    from triage.cruce import SinSalida
+    from triage.dominio import CalidadFoto1, Cruce, Decision, Evidencia
+    from triage.evidencia import ResultadoEvidencia
+
+    recibido = {}
+
+    def falso(**kw):
+        recibido.update(kw)
+        return ResultadoEvidencia(
+            Decision.REVISION, "cruzó ... pero " + kw["sin_salida"],
+            Evidencia(foto1=4, foto2=None, video_desde=3, video_hasta=None,
+                      calidad_foto1=CalidadFoto1.COMPLETO))
+    monkeypatch.setattr(V, "seleccionar_evidencia", falso)
+
+    class _Url:
+        camara = "pocito/3/812/B"
+
+    elegido = SimpleNamespace(
+        traza=None, cruce=Cruce(c_inicio=5, c_fin=24, c_previo=4, c_mitad=4),
+        visibilidad=None, salida_confirmada=False, pasada={},
+        sin_salida=SinSalida(frame=24, llego_al_final=True, hasta_la_salida=35.0),
+    )
+    veredicto = V._acta_de(
+        elegido, frames=[], tir_por_indice={5: 1.2}, fases={},
+        config=_config_minima(), imagenes={}, frames_url=[_Url()],
+        repo_camaras=SimpleNamespace(ruta=__import__("pathlib").Path("datos/camaras.json")),
+        api_key="x", tamano=(1440, 2560),
+    )
+    assert "terminó" in recibido["sin_salida"] and "35 px" in recibido["sin_salida"]
+    assert veredicto.decision is Decision.REVISION
+    assert veredicto.sin_salida == {"frame": 24, "llego_al_final": True, "hasta_la_salida": 35.0}
+
+
 def test_el_limitador_es_uno_solo_para_toda_la_rafaga(monkeypatch):
     """UN LIMITADOR POR RAFAGA, NO POR VEHICULO.
 

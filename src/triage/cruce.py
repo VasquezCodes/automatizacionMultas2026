@@ -54,19 +54,58 @@ from triage.vehiculos import Deteccion, Traza
 
 
 @dataclass(frozen=True)
+class SinSalida:
+    """Por qué no se vio al vehículo cruzar la salida marcada.
+
+    Son DOS cosas distintas y piden arreglos distintos. Medido el 20/09 sobre
+    las 395 revisiones archivadas con "se perdió el seguimiento": en
+    `pocito/812/B`, 129 de 141 trazas llegaban al ÚLTIMO frame de la ráfaga. El
+    vehículo no se perdió: siguió andando y nunca cruzó la salida, marcada a
+    432 px de la línea, donde ya mide 45 px. Eso es calibración. La traza que
+    se corta con la ráfaga en curso es detección o seguimiento.
+
+    `hasta_la_salida` es a cuántos px del tramo de salida más cercano quedaron
+    las ruedas en la última detección. Positivo si todavía no llegó; negativo
+    si ya pasó la recta pero por fuera del tramo marcado, que es la firma de
+    un tramo corto. Es el dato con que se recalibra.
+    """
+    frame: int
+    llego_al_final: bool
+    hasta_la_salida: float
+
+    def motivo(self) -> str:
+        px = abs(self.hasta_la_salida)
+        donde = (
+            f"a {px:.0f} px de la salida marcada" if self.hasta_la_salida >= 0
+            else f"ya {px:.0f} px más allá de la prolongación de la salida marcada, "
+                 f"fuera del tramo"
+        )
+        if self.llego_al_final:
+            return (
+                f"la ráfaga terminó sin que cruzara la salida marcada: en el frame "
+                f"{self.frame}, el último, todavía estaba {donde}"
+            )
+        return (
+            f"el seguimiento se cortó en el frame {self.frame} con la ráfaga todavía "
+            f"en curso, {donde}"
+        )
+
+
+@dataclass(frozen=True)
 class Infractor:
     """Un vehículo que cruzó la línea de detención, con su cruce y su visibilidad.
 
     `salida_confirmada` dice si además se lo vio despejar la bocacalle. Cuando es
-    False, el vehículo cruzó la entrada y el seguimiento se cortó antes de poder
-    confirmar la salida: el caso no se puede descartar ni multar solo, va a
-    revisión humana.
+    False, el vehículo cruzó la entrada y no se lo vio cruzar ningún tramo de
+    salida; `sin_salida` dice por qué. El caso no se puede descartar ni multar
+    solo, va a revisión humana.
     """
 
     traza: Traza
     cruce: Cruce
     visibilidad: Visibilidad
     salida_confirmada: bool = True
+    sin_salida: SinSalida | None = None
     # Qué parte del vehículo se estima ya sobre la senda en cada frame en que se
     # lo detectó, de 0 a 1. Ver `fraccion_pasada`. Se archiva con el caso para
     # poder ajustar el umbral mirando actas reales.
@@ -182,6 +221,25 @@ def _hasta_medio_vehiculo(pasada: dict[int, float], previo: int | None) -> int |
         (f for f, p in pasada.items() if f <= previo and p <= MITAD_DEL_VEHICULO),
         default=None,
     )
+
+
+def _hasta_la_salida(
+    entrada: LineaDetencion, salidas: list[LineaDetencion], punto: tuple[float, float]
+) -> float:
+    """Px desde `punto` al tramo de salida más cercano; negativo si ya pasó su recta.
+
+    "Antes" es el lado de la salida en que está la línea de entrada, que es de
+    donde viene el vehículo.
+    """
+    centro_entrada = ((entrada.x1 + entrada.x2) / 2, (entrada.y1 + entrada.y2) / 2)
+    mejor = None
+    for salida in salidas:
+        d = salida.distancia_al_tramo(punto)
+        if salida.lado(punto) * salida.lado(centro_entrada) < 0:
+            d = -d
+        if mejor is None or abs(d) < abs(mejor):
+            mejor = d
+    return mejor if mejor is not None else 0.0
 
 
 def _lado_de_la_salida(
@@ -334,6 +392,7 @@ def analizar_cruces(
             continue    # no llegó a entrar a la senda
         sale = _primer_frame_saliendo(traza, salidas, entra)
         confirmada = sale is not None
+        sin_salida = None
         if not confirmada:
             llega_al_final = ultimo_frame is None or traza.ultimo_frame >= ultimo_frame
             # Llegar al final de la ráfaga sin cruzar la salida se descartaba
@@ -350,6 +409,13 @@ def analizar_cruces(
             if llega_al_final and not _seguia_andando(traza):
                 continue    # parado sobre la senda al terminar: ése no atravesó
             sale = traza.ultimo_frame   # hasta acá se lo vio
+            sin_salida = SinSalida(
+                frame=sale,
+                llego_al_final=llega_al_final,
+                hasta_la_salida=_hasta_la_salida(
+                    entrada, salidas, traza.detecciones[-1].centro_inferior()
+                ),
+            )
 
         referencia = entrada.lado(traza.detecciones[0].centro_inferior())
         pasada = {
@@ -366,6 +432,7 @@ def analizar_cruces(
                 v_parcial=min((d.frame for d in visibles), default=None),
             ),
             salida_confirmada=confirmada,
+            sin_salida=sin_salida,
             pasada=pasada,
         ))
 

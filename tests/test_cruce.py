@@ -496,3 +496,72 @@ def test_la_fraccion_pasada_se_estima_por_frame():
     assert i.pasada[1] == 0.5
     assert i.pasada[2] == 1.0
     assert i.cruce.c_mitad == 1, "la mitad justa todavia vale"
+
+
+# --- sin salida: por que no se lo vio despejar --------------------------------
+#
+# "Se perdio el seguimiento" tapaba dos cosas distintas. Medido el 20/09 sobre
+# 395 revisiones con ese motivo: en `pocito/812/B`, 129 de 141 trazas llegaban al
+# ULTIMO frame de la rafaga, o sea que el vehiculo no se perdio, siguio andando y
+# nunca cruzo la salida marcada, que estaba a 432 px de la linea. La otra es la
+# traza que se corta con la rafaga todavia en curso. Piden arreglos distintos:
+# la primera es calibracion, la segunda es deteccion. Y para calibrar hace falta
+# saber a cuantos px de la salida quedo el vehiculo.
+
+
+def test_sin_salida_distingue_que_la_rafaga_termino_antes_de_la_salida():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 900.0, 1000.0),
+        (2, 700.0, 780.0),      # cruza la ENTRADA (800)
+        (3, 650.0, 700.0),
+        (4, 640.0, 690.0),      # sigue andando, a 40 px de la SALIDA (650)
+    ])
+    inf = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO, ultimo_frame=4)[0]
+    assert not inf.salida_confirmada
+    assert inf.sin_salida.llego_al_final is True
+    assert inf.sin_salida.frame == 4
+    assert inf.sin_salida.hasta_la_salida == 40
+    motivo = inf.sin_salida.motivo()
+    assert "terminó" in motivo and "frame 4" in motivo and "40 px" in motivo
+
+
+def test_sin_salida_distingue_la_traza_que_se_corta_con_la_rafaga_en_curso():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 900.0, 1000.0),
+        (2, 700.0, 780.0),
+        (3, 650.0, 700.0),
+        (4, 640.0, 690.0),      # ultima deteccion; la rafaga sigue hasta el 9
+    ])
+    inf = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO, ultimo_frame=9)[0]
+    assert not inf.salida_confirmada
+    assert inf.sin_salida.llego_al_final is False
+    motivo = inf.sin_salida.motivo()
+    assert "se cortó" in motivo and "frame 4" in motivo and "40 px" in motivo
+
+
+def test_sin_salida_es_None_cuando_se_lo_vio_despejar():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0), (1, 900.0, 1000.0), (2, 700.0, 780.0), (4, 500.0, 600.0),
+    ])
+    inf = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert inf.salida_confirmada and inf.sin_salida is None
+
+
+def test_la_distancia_a_la_salida_es_al_tramo_y_no_a_su_prolongacion():
+    """Un vehiculo que paso al costado del tramo marcado esta a la distancia del
+    extremo del tramo, no a cero: es justo el dato que dice que el tramo es corto."""
+    salida_corta = LineaDetencion(x1=0, y1=650, x2=1000, y2=650)   # termina en x=1000
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 900.0, 1000.0),
+        (2, 700.0, 780.0),
+        (3, 550.0, 600.0),      # ya arriba de y=650, pero en x=1150: fuera del tramo
+    ])
+    inf = analizar_cruces([t], ENTRADA, [salida_corta], TAMANO, ultimo_frame=3)[0]
+    assert not inf.salida_confirmada
+    # Distancia al extremo (1000, 650) desde las ruedas en (1150, 600), negativa
+    # porque ya paso la recta: la salida quedo atras y al costado.
+    assert round(inf.sin_salida.hasta_la_salida) == -158
+    assert "más allá" in inf.sin_salida.motivo()

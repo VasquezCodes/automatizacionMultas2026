@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import threading
+from dataclasses import asdict
 from pathlib import Path
 from triage.asociacion import asociar
 from triage.chapa import detector_del_entorno, recuadro_en
@@ -119,6 +120,12 @@ class Veredicto(BaseModel):
     # Ver `cruce.fraccion_pasada`. Se archiva para poder ajustar con actas reales
     # el umbral de "como mucho medio vehiculo" que pidio el cliente el 20/09.
     pasado_foto1: float | None = None
+    # Por que no se vio al vehiculo cruzar la salida marcada, cuando no se lo
+    # vio: `{"frame": 24, "llego_al_final": true, "hasta_la_salida": 35.0}`. Ver
+    # `cruce.SinSalida`. Se archiva para poder recalibrar las salidas con datos:
+    # si en una camara los vehiculos llegan al final de la rafaga a pocos px de
+    # la salida, la salida esta lejos.
+    sin_salida: dict | None = None
     # Donde cae la chapa y en que frame: `{"frame": 12, "caja": [x1,y1,x2,y2]}`,
     # en pixeles del cuadro original. El portal pide recortar la chapa a mano y
     # esta es la misma posicion con la que el motor la leyo.
@@ -1184,6 +1191,7 @@ def _acta_de(
         if elegido is not None
         else (None, None, True)
     )
+    sin_salida = getattr(elegido, "sin_salida", None) if elegido is not None else None
 
     # El tercer guard del overlay, acá y no arriba: recién ahora se sabe cuál es el
     # frame del cruce, que es el único TIR que sostiene la multa.
@@ -1199,6 +1207,7 @@ def _acta_de(
         margen_acta=config.margen_acta,
         margen_video=config.margen_video,
         salida_confirmada=salida_confirmada,
+        sin_salida=sin_salida.motivo() if sin_salida is not None else "",
         margen_lampara=config.margen_lampara,
         margen_fin_rojo=config.margen_fin_rojo,
         correr_al_margen=config.correr_al_margen,
@@ -1209,7 +1218,10 @@ def _acta_de(
         techo_tir=techo_rojo,
     )
 
-    veredicto = Veredicto(decision=resultado.decision, motivo=resultado.motivo)
+    veredicto = Veredicto(
+        decision=resultado.decision, motivo=resultado.motivo,
+        sin_salida=None if sin_salida is None else asdict(sin_salida),
+    )
     if resultado.evidencia is None:
         return veredicto
 

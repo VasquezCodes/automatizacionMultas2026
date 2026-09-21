@@ -147,6 +147,19 @@ class LineaDetencion:
         largo = ((self.x2 - self.x1) ** 2 + (self.y2 - self.y1) ** 2) ** 0.5
         return self.lado(punto) / largo if largo else 0.0
 
+    def distancia_al_tramo(self, punto: tuple[float, float]) -> float:
+        """Distancia al SEGMENTO, siempre positiva: al punto más cercano de él.
+
+        Frente al tramo es la perpendicular; pasado un extremo, la distancia a
+        ese extremo. Es la que dice si un vehículo pasó al costado del tramo.
+        """
+        dx, dy = self.x2 - self.x1, self.y2 - self.y1
+        largo2 = dx * dx + dy * dy
+        t = 0.0 if largo2 == 0 else max(0.0, min(1.0, (
+            (punto[0] - self.x1) * dx + (punto[1] - self.y1) * dy) / largo2))
+        cx, cy = self.x1 + t * dx, self.y1 + t * dy
+        return ((punto[0] - cx) ** 2 + (punto[1] - cy) ** 2) ** 0.5
+
 
 @dataclass(frozen=True)
 class ConfigCamara:

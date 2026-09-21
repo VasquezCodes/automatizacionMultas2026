@@ -185,3 +185,9 @@ def test_las_claves_viejas_de_foto1_en_el_json_se_ignoran(tmp_path):
     assert config.foto1_estricta is True
     assert not hasattr(config, "margen_foto1")
     assert not hasattr(config, "tope_foto1")
+
+
+def test_distancia_al_tramo_usa_el_extremo_fuera_del_segmento():
+    l = LineaDetencion(x1=0, y1=650, x2=1000, y2=650)
+    assert l.distancia_al_tramo((500, 690)) == 40, "frente al tramo: la perpendicular"
+    assert l.distancia_al_tramo((1300, 1050)) == 500, "pasado el extremo: hasta (1000, 650)"

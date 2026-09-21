@@ -228,6 +228,7 @@ def seleccionar_evidencia(
     margen_acta: int,
     margen_video: int,
     salida_confirmada: bool = True,
+    sin_salida: str = "",
     margen_lampara: float = 0.6,
     techo_tir: float | None = None,
     margen_fin_rojo: float = 2.0,
@@ -329,12 +330,19 @@ def seleccionar_evidencia(
                 video_hasta=None,
                 calidad_foto1=primera.calidad,
             )
+        # El motivo dice POR QUÉ no se lo vio despejar, porque son dos cosas
+        # distintas —la ráfaga terminó antes de la salida marcada, o la traza se
+        # cortó— y la primera se arregla recalibrando. "Se perdió el seguimiento"
+        # las tapaba a las dos; ver `cruce.SinSalida`.
+        porque = sin_salida or (
+            f"se perdió el seguimiento en el frame {cruce.c_fin} sin llegar a "
+            f"verlo despejar la bocacalle"
+        )
         return ResultadoEvidencia(
             Decision.REVISION,
             f"cruzó la línea de detención en el frame {cruce.c_inicio} con el rojo "
-            f"iniciado, pero se perdió el seguimiento en el frame {cruce.c_fin} sin "
-            f"llegar a verlo despejar la bocacalle: falta elegir a mano el frame "
-            f"donde despeja y el fin del video",
+            f"iniciado, pero {porque}: falta elegir a mano el frame donde despeja y "
+            f"el fin del video",
             parcial,
         )
 
