@@ -438,13 +438,61 @@ def test_sin_salida_marcada_no_se_cuenta_a_nadie_de_mano_contraria():
     assert contar_mano_contraria([contra], ENTRADA, [ENTRADA]) == 0
 
 
-def test_holgado_exige_aire_entre_el_vehiculo_y_el_borde():
-    """A 4 px del borde es entero; bien adentro pide el 5% del lado corto."""
-    from triage.asociacion import Deteccion
+# --- c_mitad: hasta donde puede ir la primera foto del acta -------------------
+#
+# `c_previo` garantiza que las ruedas todavia no pasaron la linea, pero en vista
+# trasera el frente puede estar ya sobre la senda. El cliente acepta como mucho
+# medio vehiculo adelantado. La caja incluye la altura del vehiculo, que en vista
+# trasera cae entera hacia adelante; el largo sobre el asfalto se estima en 0,6
+# de la caja (ver `LARGO_SOBRE_LA_CAJA`), asi que "medio vehiculo atras" son las
+# ruedas a 0,3 de la altura de la caja de la linea.
 
-    pegado = Deteccion(frame=1, track_id=1, x1=10, y1=800, x2=600, y2=1430, confianza=0.9)
-    adentro = Deteccion(frame=2, track_id=1, x1=300, y1=600, x2=900, y2=1300, confianza=0.9)
-    holgura = int(0.05 * 1440)
-    assert not pegado.toca_borde(2560, 1440)
-    assert pegado.toca_borde(2560, 1440, holgura)
-    assert not adentro.toca_borde(2560, 1440, holgura)
+
+def test_c_mitad_es_el_previo_cuando_las_ruedas_quedan_lejos_de_la_linea():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),
+        (1, 700.0, 900.0),      # caja de 200, ruedas a 100 de la linea: >= 60
+        (2, 600.0, 780.0),      # cruzo
+        (3, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_previo == 1
+    assert i.cruce.c_mitad == 1
+
+
+def test_c_mitad_retrocede_cuando_en_el_previo_ya_paso_mas_de_medio_vehiculo():
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),    # caja de 200, ruedas a 400: bien atras
+        (1, 620.0, 820.0),      # caja de 200, ruedas a 20 de la linea: < 60
+        (2, 600.0, 780.0),      # cruzo
+        (3, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_previo == 1
+    assert i.cruce.c_mitad == 0
+
+
+def test_c_mitad_es_None_cuando_aparece_ya_con_mas_de_medio_vehiculo_pasado():
+    t = traza_avanzando([
+        (0, 620.0, 820.0),      # primera deteccion: ruedas a 20 de la linea
+        (1, 600.0, 780.0),      # cruzo
+        (2, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.cruce.c_previo == 0
+    assert i.cruce.c_mitad is None
+
+
+def test_la_fraccion_pasada_se_estima_por_frame():
+    """Se archiva por caso para poder ajustar el umbral mirando actas reales."""
+    t = traza_avanzando([
+        (0, 1000.0, 1200.0),    # ruedas a 400 con caja de 200: nada pasado
+        (1, 660.0, 860.0),      # ruedas a 60, largo estimado 120: la mitad
+        (2, 600.0, 780.0),      # ruedas pasadas: todo el vehiculo
+        (3, 500.0, 600.0),
+    ])
+    i = analizar_cruces([t], ENTRADA, [SALIDA], TAMANO)[0]
+    assert i.pasada[0] == 0.0
+    assert i.pasada[1] == 0.5
+    assert i.pasada[2] == 1.0
+    assert i.cruce.c_mitad == 1, "la mitad justa todavia vale"

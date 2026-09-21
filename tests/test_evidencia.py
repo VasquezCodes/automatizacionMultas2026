@@ -17,7 +17,7 @@ AMARILLO_LUEGO_ROJO = rafaga([0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 
 def test_cruce_en_amarillo_no_es_infraccion():
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=2, c_fin=3, c_previo=1),
+        cruce=Cruce(c_inicio=2, c_fin=3, c_previo=1, c_mitad=1),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=2,
@@ -31,21 +31,17 @@ def test_cruce_en_amarillo_no_es_infraccion():
 def test_caso_limpio_elige_los_cuatro_frames():
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=2,
         margen_lampara=0,
     )
     assert r.decision is Decision.INFRACCION
-    # El video arranca un frame antes del acta SI ese frame esta en rojo. Aca
-    # `foto1` es 4, que es el primer frame en rojo, asi que el 3 esta en amarillo:
-    # el arranque cae en el mas proximo en rojo, que es `foto1` mismo.
+    # foto1 = el frame previo al cruce: el ultimo con las ruedas antes de la linea.
+    assert r.evidencia.foto1 == 5
+    # El video arranca un frame antes del acta, que esta en rojo (TIR 0.2).
     assert r.evidencia.video_desde == 4
-    assert r.evidencia.video_desde == r.evidencia.foto1
-    # foto1 = el ultimo frame en rojo hasta `c_inicio - margen_foto1` = 6-2 = 4.
-    # Muestra al vehiculo acercandose, ni pegado a la linea ni al fondo de la cuadra.
-    assert r.evidencia.foto1 == 4
     # foto2 = c_fin + margen_acta = 9
     assert r.evidencia.foto2 == 9
     # video_hasta = foto2 + margen_video = 11
@@ -53,35 +49,31 @@ def test_caso_limpio_elige_los_cuatro_frames():
     assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
-def test_vehiculo_que_aparece_despues_del_rojo_corre_foto1():
-    """V acota por abajo y el cruce por arriba: `foto1` cae entre los dos.
+def test_vehiculo_que_aparece_despues_del_rojo_tiene_foto1_igual():
+    """El auto entra en escena con el rojo ya puesto: `foto1` es el previo igual.
 
-    El auto entra en escena con el rojo ya puesto, asi que antes de `v_completo` no
-    hay nada utilizable; y despues de `c_inicio` ya cruzo la linea. El frame que
-    sirve es el ultimo del medio.
+    Antes de `v_completo` no hay nada utilizable, pero el frame previo al cruce
+    viene despues, asi que nada cambia.
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=8, c_previo=7),
+        cruce=Cruce(c_inicio=8, c_fin=8, c_previo=7, c_mitad=7),
         visibilidad=Visibilidad(v_completo=6, v_parcial=5),
         margen_acta=1,
         margen_video=1,
         margen_lampara=0,
     )
     assert r.decision is Decision.INFRACCION
-    # `foto1` es 6 y el frame 5 tiene TIR 0.4: esta en rojo, asi que el arranque
-    # es un frame antes del acta, sin necesitar el respaldo.
-    assert r.evidencia.video_desde == r.evidencia.foto1 - 1 == 5
-    # El margen pediria el frame 6, pero `v_completo` tambien es 6 y el margen es
-    # una preferencia: queda el ultimo disponible.
-    assert r.evidencia.foto1 == 6
+    assert r.evidencia.foto1 == 7
+    # El frame 6 tiene TIR 1.2: esta en rojo, asi que el video arranca ahi.
+    assert r.evidencia.video_desde == 6
     assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
 def test_cae_a_parcial_cuando_el_completo_llega_tarde():
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=6, c_fin=6, c_previo=5),
+        cruce=Cruce(c_inicio=6, c_fin=6, c_previo=5, c_mitad=5),
         visibilidad=Visibilidad(v_completo=9, v_parcial=5),
         margen_acta=1,
         margen_video=1,
@@ -104,7 +96,7 @@ def test_cruce_justo_al_arrancar_el_rojo_va_a_revision():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=4, c_fin=4, c_previo=3),
+        cruce=Cruce(c_inicio=4, c_fin=4, c_previo=3, c_mitad=3),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -117,7 +109,7 @@ def test_cruce_justo_al_arrancar_el_rojo_va_a_revision():
 def test_rafaga_sin_fase_roja_va_a_revision():
     r = seleccionar_evidencia(
         frames=rafaga([0.0, 0.0, 0.0]),
-        cruce=Cruce(c_inicio=1, c_fin=2, c_previo=0),
+        cruce=Cruce(c_inicio=1, c_fin=2, c_previo=0, c_mitad=0),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -160,7 +152,7 @@ def test_si_la_rafaga_termina_antes_de_que_despeje_va_a_revision():
 def test_video_hasta_se_acota_al_ultimo_frame():
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=50,
@@ -175,7 +167,7 @@ def test_invariante_de_rojo_se_verifica_en_los_cuatro():
     frames = rafaga([0.0, 0.0, 0.5, 1.0, 0.0, 2.0, 2.5, 3.0])
     r = seleccionar_evidencia(
         frames=frames,
-        cruce=Cruce(c_inicio=3, c_fin=3, c_previo=2),
+        cruce=Cruce(c_inicio=3, c_fin=3, c_previo=2, c_mitad=2),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -188,7 +180,7 @@ def test_invariante_de_rojo_se_verifica_en_los_cuatro():
 def test_sin_visibilidad_alguna_va_a_revision():
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5),
         visibilidad=Visibilidad(v_completo=None, v_parcial=None),
         margen_acta=1,
         margen_video=1,
@@ -207,7 +199,7 @@ def test_el_margen_del_acta_no_puede_rechazar_un_caso_resuelto():
     frames = [Frame(indice=i, tir=0.2 * i) for i in range(1, 24)]
     r = seleccionar_evidencia(
         frames=frames,
-        cruce=Cruce(c_inicio=17, c_fin=22, c_previo=16),
+        cruce=Cruce(c_inicio=17, c_fin=22, c_previo=16, c_mitad=16),
         visibilidad=Visibilidad(v_completo=5, v_parcial=5),
         margen_acta=2,      # pediria el frame 24, que no existe
         margen_video=5,
@@ -232,7 +224,7 @@ def test_salida_sin_confirmar_con_el_rojo_puesto_va_a_revision():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=6, c_fin=8, c_previo=5),
+        cruce=Cruce(c_inicio=6, c_fin=8, c_previo=5, c_mitad=5),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=2,
@@ -258,7 +250,7 @@ def test_salida_sin_confirmar_en_amarillo_sigue_sin_ser_infraccion():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=2, c_fin=3, c_previo=1),
+        cruce=Cruce(c_inicio=2, c_fin=3, c_previo=1, c_mitad=1),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=2,
@@ -279,7 +271,7 @@ def test_con_margen_cero_foto2_es_el_frame_en_que_despeja():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=6, c_fin=8, c_previo=5),
+        cruce=Cruce(c_inicio=6, c_fin=8, c_previo=5, c_mitad=5),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=0,
         margen_video=2,
@@ -289,25 +281,112 @@ def test_con_margen_cero_foto2_es_el_frame_en_que_despeja():
     assert r.evidencia.foto2 == 8
 
 
-def test_foto1_es_el_ultimo_frame_antes_de_cruzar():
+# --- foto1: el frame previo al cruce, con como mucho medio vehiculo adelantado --
+#
+# Lo pidio el cliente el 20/09: la primera foto del acta tiene que ser el frame
+# anterior a cruzar la senda, y en ese frame el vehiculo puede estar como mucho
+# medio adelantado, nunca entero. Antes se exigia un minimo de 5 frames y se
+# elegia el mas viejo hasta 15 atras, y eso dejaba fotos lejos de la senda y
+# mandaba a revision los cruces sin 5 frames de rojo previo.
+#
+# `c_previo` garantiza las ruedas antes de la linea. `c_mitad` -que mide cruce.py
+# con la caja del detector- es hasta donde el vehiculo esta a lo sumo medio
+# pasado. `foto1` es el ultimo frame en rojo que no pasa de ninguno de los dos.
+
+
+def test_foto1_es_el_frame_previo_al_cruce():
     """`foto1` muestra de donde venia el vehiculo, no que el semaforo estaba rojo.
 
-    Eso lo prueba el TIR del frame del CRUCE. La primera foto cumple otra funcion:
-    mostrar al vehiculo sobre la linea o antes, para que se vea que venia desde
-    atras. El frame mas util para eso es el ultimo anterior al cruce, no el
-    primero: en el primero el auto esta lejos o entrando al cuadro.
+    Eso lo prueba el TIR del frame del CRUCE. Hay rojo desde el frame 4, y aun
+    asi la foto es el 7: no se va mas atras de lo que hace falta.
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7),
         visibilidad=Visibilidad(v_completo=2, v_parcial=0),
         margen_acta=0,
         margen_video=1,
         margen_lampara=0,
-        margen_foto1=1,
     )
     assert r.decision is Decision.INFRACCION
     assert r.evidencia.foto1 == 7, "el frame justo anterior al cruce"
+    assert r.evidencia.video_desde == 6
+
+
+def test_foto1_retrocede_hasta_el_ultimo_frame_con_medio_vehiculo_atras():
+    """En el previo las ruedas no pasaron, pero el frente ya esta casi entero
+    sobre la senda: se toma el ultimo frame en que esta a lo sumo a la mitad."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=6),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 6
+    assert r.evidencia.video_desde == 5
+
+
+def test_sin_ningun_frame_con_medio_vehiculo_atras_no_hay_acta():
+    """El vehiculo aparece ya casi encima de la linea: lo decide una persona."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=None),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+    )
+    assert r.decision is Decision.REVISION
+    assert r.evidencia is None
+    assert "mitad" in r.motivo and "frame 7" in r.motivo
+
+
+def test_foto1_salta_el_frame_previo_si_no_tiene_TIR():
+    """De un frame sin TIR no se puede afirmar que estuviera en rojo."""
+    con_hueco = [f for f in AMARILLO_LUEGO_ROJO if f.indice != 7]
+    r = seleccionar_evidencia(
+        frames=con_hueco,
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7),
+        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 6
+
+
+def test_sin_frame_en_rojo_antes_del_cruce_que_sirva_va_a_revision():
+    """El previo no tiene TIR y el anterior esta en amarillo: no hay foto."""
+    con_hueco = [f for f in AMARILLO_LUEGO_ROJO if f.indice != 4]
+    r = seleccionar_evidencia(
+        frames=con_hueco,                     # R = 5 con el hueco
+        cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4),
+        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+    )
+    assert r.decision is Decision.REVISION
+    assert r.evidencia is None
+
+
+def test_foto1_es_parcial_cuando_en_el_previo_el_vehiculo_esta_cortado():
+    """Sin estricta, un vehiculo cortado por el borde vale, marcado como PARCIAL."""
+    r = seleccionar_evidencia(
+        frames=AMARILLO_LUEGO_ROJO,
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9, c_mitad=9),
+        visibilidad=Visibilidad(v_completo=None, v_parcial=4),
+        margen_acta=0,
+        margen_video=1,
+        margen_lampara=0,
+    )
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 9
+    assert r.evidencia.calidad_foto1 is CalidadFoto1.PARCIAL
 
 
 def test_foto1_nunca_esta_en_amarillo():
@@ -320,7 +399,7 @@ def test_foto1_nunca_esta_en_amarillo():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,      # R = 4
-        cruce=Cruce(c_inicio=4, c_fin=6, c_previo=3),
+        cruce=Cruce(c_inicio=4, c_fin=6, c_previo=3, c_mitad=3),
         visibilidad=Visibilidad(v_completo=1, v_parcial=0),
         margen_acta=0,
         margen_video=1,
@@ -328,22 +407,6 @@ def test_foto1_nunca_esta_en_amarillo():
     )
     assert r.decision is Decision.REVISION
     assert r.evidencia is None
-
-
-def test_foto1_no_toma_el_primer_frame_donde_aparece():
-    """Antes de `v_completo` el vehiculo esta cortado por el borde del cuadro."""
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=9, c_fin=10, c_previo=8),
-        visibilidad=Visibilidad(v_completo=6, v_parcial=0),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-    )
-    # Cruza en el 9 y el margen por defecto son 3 frames: 6 es el mas cercano al
-    # objetivo entre los que muestran el vehiculo entero.
-    assert r.evidencia.foto1 == 6
-    assert r.evidencia.calidad_foto1 is CalidadFoto1.COMPLETO
 
 
 def test_los_otros_tres_frames_siguen_exigiendo_rojo():
@@ -354,7 +417,7 @@ def test_los_otros_tres_frames_siguen_exigiendo_rojo():
     frames = rafaga([0.0, 0.0, 0.5, 1.0, 1.5, 0.0, 2.5, 3.0])
     r = seleccionar_evidencia(
         frames=frames,
-        cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),   # `foto2` caeria en el frame 5, TIR 0.0
+        cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3, c_mitad=3),   # `foto2` caeria en el frame 5, TIR 0.0
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=0,
         margen_video=1,
@@ -364,209 +427,24 @@ def test_los_otros_tres_frames_siguen_exigiendo_rojo():
     assert "rojo" in r.motivo.lower()
 
 
-def test_el_margen_de_foto1_corre_la_foto_hacia_atras():
-    """Un frame antes del cruce deja al vehiculo casi encima de la linea.
+def test_foto1_estricta_no_acepta_al_vehiculo_cortado_por_el_borde():
+    """Solo el capo entrando en cuadro: con estricta, revision.
 
-    Con dos, se ve venir desde atras, que es lo que la foto tiene que mostrar.
-    Medido en la rafaga 000006: cruza en el frame 14, con margen 1 la foto salia
-    del 13 —pegada a la linea— y el frame util era el 12.
+    `foto1_estricta` significa hoy solo esto. Hasta el 20/09 tambien convertia el
+    margen de frames en un requisito, y el margen ya no existe.
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
-        visibilidad=Visibilidad(v_completo=2, v_parcial=0),
+        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9, c_mitad=9),
+        visibilidad=Visibilidad(v_completo=None, v_parcial=4),
         margen_acta=0,
         margen_video=1,
         margen_lampara=0,
-        margen_foto1=2,
-    )
-    assert r.evidencia.foto1 == 6
-
-
-def test_cuando_el_margen_no_entra_se_toma_el_frame_mas_LEJOS_de_la_linea():
-    """Este test afirmaba lo contrario y el comportamiento estaba mal.
-
-    El vehiculo aparece en escena dos frames antes de cruzar, asi que un margen de
-    cuatro no tiene donde caer. Se caia entonces al ultimo frame antes del cruce
-    —el pegado a la linea—, que es justo la foto que el margen viene a evitar.
-
-    El efecto se veia al reves de lo que uno espera: subir el margen de 2 a 3
-    movia foto1 del frame 4 al 5, o sea MAS encima de la linea, porque al dejar de
-    entrar el margen se saltaba al peor candidato disponible.
-
-    Ahora se toma el mas cercano al objetivo: el ultimo de los que lo alcanzan, y
-    si ninguno lo alcanza, el primero que hay.
-    """
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
-        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=4,
-    )
-    assert r.decision is Decision.INFRACCION
-    assert r.evidencia.foto1 == 6, "el mas lejos de la linea entre los que hay"
-
-
-# --- foto1 estricta: sin distancia no hay acta --------------------------------
-#
-# El cliente reclamo dos actas cuya primera foto muestra el vehiculo ya sobre la
-# senda peatonal, y el operador decidio el 17/09 que en ese caso no se multa: el
-# caso va a revision y lo mira una persona. Es a pedido y por camara, porque el
-# costo es alto -el margen solo entra cuando hubo rojo corriendo antes del cruce,
-# y el 53% de las actas cruzan con TIR <= 2.0 s-.
-
-
-def test_foto1_estricta_manda_a_revision_cuando_el_margen_no_entra():
-    """El respaldo al frame pegado a la linea es justo lo que se quiere evitar."""
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
-        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=4,                       # pide el frame 4; el mas viejo es el 6
         foto1_estricta=True,
     )
     assert r.decision is Decision.REVISION
     assert r.evidencia is None
-    assert "senda" in r.motivo
-
-
-def test_foto1_estricta_no_cambia_nada_cuando_el_margen_entra():
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
-        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=4,
-        foto1_estricta=True,
-    )
-    assert r.decision is Decision.INFRACCION
-    assert r.evidencia.foto1 == 4, "el frame que pide el margen, en rojo"
-
-
-def test_con_tope_se_elige_el_frame_en_rojo_mas_viejo_dentro_del_tope():
-    """La patente no sale de foto1, asi que cuanto mas lejos de la senda, mejor."""
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
-        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
-        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=2,                           # minimo: hasta el 8
-        tope_foto1=4,                             # no mas atras que el 6
-    )
-    assert r.decision is Decision.INFRACCION
-    assert r.evidencia.foto1 == 6, "el mas viejo en rojo sin pasarse del tope"
-    assert r.evidencia.video_desde == 5
-
-
-def test_sin_tope_se_sigue_eligiendo_el_mas_cercano_al_margen():
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
-        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=2,
-    )
-    assert r.evidencia.foto1 == 8
-
-
-def test_el_tope_no_va_mas_atras_que_el_primer_frame_en_rojo():
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
-        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),
-        visibilidad=Visibilidad(v_completo=0, v_parcial=0),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=1,
-        tope_foto1=15,
-    )
-    assert r.evidencia.foto1 == 4, "el 3 esta en amarillo: no se toma"
-
-
-def test_el_tope_no_afloja_el_minimo_estricto():
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
-        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=4,
-        foto1_estricta=True,
-        tope_foto1=15,
-    )
-    assert r.decision is Decision.REVISION
-
-
-def test_se_prefiere_el_frame_con_el_vehiculo_bien_adentro_del_cuadro():
-    """Entero a 4 px del borde es entero, pero no es la foto que se quiere."""
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,               # rojo desde el 4
-        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
-        visibilidad=Visibilidad(v_completo=4, v_parcial=4, v_holgado=6),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=2,
-        tope_foto1=15,
-    )
-    assert r.evidencia.foto1 == 6, "el mas viejo con aire alrededor, no el 4"
-
-
-def test_sin_frame_holgado_se_cae_al_entero_pegado_al_borde():
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
-        visibilidad=Visibilidad(v_completo=4, v_parcial=4, v_holgado=None),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=2,
-        tope_foto1=15,
-    )
-    assert r.decision is Decision.INFRACCION
-    assert r.evidencia.foto1 == 4
-
-
-def test_foto1_estricta_no_acepta_al_vehiculo_cortado_por_el_borde():
-    """Solo el capo entrando en cuadro: con estricta, revision."""
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=10, c_fin=11, c_previo=9),
-        visibilidad=Visibilidad(v_completo=None, v_parcial=4, v_holgado=None),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=2,
-        foto1_estricta=True,
-    )
-    assert r.decision is Decision.REVISION
-
-
-def test_foto1_estricta_apagada_es_el_comportamiento_de_siempre():
-    r = seleccionar_evidencia(
-        frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
-        visibilidad=Visibilidad(v_completo=6, v_parcial=6),
-        margen_acta=0,
-        margen_video=1,
-        margen_lampara=0,
-        margen_foto1=4,
-    )
-    assert r.decision is Decision.INFRACCION
-    assert r.evidencia.foto1 == 6
+    assert "borde" in r.motivo
 
 
 # --- el guard del arranque del video ----------------------------------------
@@ -580,12 +458,11 @@ def test_arranque_del_video_cae_en_foto1_cuando_el_anterior_esta_en_amarillo():
     """El caso que motivo el guard, y el que describio el operador."""
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,          # R = 4
-        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),
+        cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=2,
         margen_lampara=0,
-        margen_foto1=2,
     )
     assert r.decision is Decision.INFRACCION
     assert r.evidencia.foto1 == 4, "el primer frame en rojo"
@@ -614,7 +491,7 @@ def test_arranque_del_video_saltea_un_hueco_sin_tir():
     ]
     r = seleccionar_evidencia(
         frames=con_hueco,
-        cruce=Cruce(c_inicio=7, c_fin=7, c_previo=6),
+        cruce=Cruce(c_inicio=7, c_fin=7, c_previo=6, c_mitad=6),
         visibilidad=Visibilidad(v_completo=6, v_parcial=6),
         margen_acta=1,
         margen_video=1,
@@ -636,7 +513,7 @@ def test_el_arranque_del_video_nunca_queda_despues_de_foto1():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,          # R = 4
-        cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),
+        cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3, c_mitad=3),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -647,8 +524,7 @@ def test_el_arranque_del_video_nunca_queda_despues_de_foto1():
 
 
 @pytest.mark.parametrize("c_inicio", [4, 5, 6, 7, 8, 9])
-@pytest.mark.parametrize("margen_foto1", [1, 2, 3, 4])
-def test_el_arranque_del_video_siempre_cae_en_rojo(c_inicio, margen_foto1):
+def test_el_arranque_del_video_siempre_cae_en_rojo(c_inicio):
     """La garantia, barrida sobre la grilla en vez de sobre un caso.
 
     Es la que justifica haber metido `fotoVideoDesde` en el invariante de rojo.
@@ -656,12 +532,11 @@ def test_el_arranque_del_video_siempre_cae_en_rojo(c_inicio, margen_foto1):
     tirs = {f.indice: f.tir for f in AMARILLO_LUEGO_ROJO}
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=c_inicio, c_fin=c_inicio, c_previo=c_inicio - 1),
+        cruce=Cruce(c_inicio=c_inicio, c_fin=c_inicio, c_previo=c_inicio - 1, c_mitad=c_inicio - 1),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
         margen_lampara=0,
-        margen_foto1=margen_foto1,
     )
     if r.decision is not Decision.INFRACCION:
         pytest.skip(f"{r.decision.value}: {r.motivo}")
@@ -672,9 +547,8 @@ def test_el_arranque_del_video_siempre_cae_en_rojo(c_inicio, margen_foto1):
 
 
 @pytest.mark.parametrize("c_inicio", [4, 5, 6, 7, 8, 9, 10, 11])
-@pytest.mark.parametrize("margen_foto1", [1, 2, 3, 4])
 @pytest.mark.parametrize("margen_acta", [0, 1, 2])
-def test_los_cuatro_campos_del_acta_estan_en_rojo(c_inicio, margen_foto1, margen_acta):
+def test_los_cuatro_campos_del_acta_estan_en_rojo(c_inicio, margen_acta):
     """La regla que no se negocia, barrida sobre la grilla en vez de sobre un caso.
 
     Un acta que muestra el amarillo no se sostiene delante de nadie, por mas que el
@@ -683,12 +557,11 @@ def test_los_cuatro_campos_del_acta_estan_en_rojo(c_inicio, margen_foto1, margen
     tirs = {f.indice: f.tir for f in AMARILLO_LUEGO_ROJO}
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=c_inicio, c_fin=c_inicio, c_previo=c_inicio - 1),
+        cruce=Cruce(c_inicio=c_inicio, c_fin=c_inicio, c_previo=c_inicio - 1, c_mitad=c_inicio - 1),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=margen_acta,
         margen_video=1,
         margen_lampara=0,
-        margen_foto1=margen_foto1,
     )
     if r.decision is not Decision.INFRACCION:
         pytest.skip(f"{r.decision.value}")
@@ -709,7 +582,7 @@ def test_cruce_acotado_entero_dentro_del_rojo_es_infraccion():
     """Detras de la linea con el rojo YA iniciado, y del otro lado despues."""
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,          # R = 4
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),   # el 7 ya esta en rojo
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7),   # el 7 ya esta en rojo
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -727,7 +600,7 @@ def test_cruce_que_arranca_en_amarillo_no_se_puede_afirmar():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,          # R = 4
-        cruce=Cruce(c_inicio=4, c_fin=6, c_previo=3),   # el 3 esta en amarillo
+        cruce=Cruce(c_inicio=4, c_fin=6, c_previo=3, c_mitad=3),   # el 3 esta en amarillo
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -760,7 +633,7 @@ def test_el_cruce_en_amarillo_sigue_siendo_NO_INFRACCION_y_no_revision():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,          # R = 4
-        cruce=Cruce(c_inicio=2, c_fin=3, c_previo=1),
+        cruce=Cruce(c_inicio=2, c_fin=3, c_previo=1, c_mitad=1),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -775,7 +648,7 @@ def test_ninguna_infraccion_sale_con_el_cruce_arrancando_en_amarillo(c_previo):
     """Barrido: con R=4, cualquier `c_previo` en amarillo impide la infraccion."""
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=5, c_fin=6, c_previo=c_previo),
+        cruce=Cruce(c_inicio=5, c_fin=6, c_previo=c_previo, c_mitad=c_previo),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -797,7 +670,7 @@ def test_el_de_adelante_sin_acotar_no_arrastra_al_de_atras():
     # R = 4. El de adelante: detras en el 3 (amarillo), pasado en el 4.
     adelante = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),
+        cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3, c_mitad=3),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -809,7 +682,7 @@ def test_el_de_adelante_sin_acotar_no_arrastra_al_de_atras():
     # El de atras: detras en el 7 (TIR 0.6, en rojo), pasado en el 8.
     atras = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -836,7 +709,7 @@ def test_el_acta_no_se_arma_con_frames_donde_la_lampara_sigue_en_amarillo():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,          # R = 4, pasos de 0.2
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -859,7 +732,7 @@ def test_si_no_hay_ningun_frame_sobre_el_margen_correr_tampoco_salva_el_caso():
     """
     r = seleccionar_evidencia(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7),
+        cruce=Cruce(c_inicio=8, c_fin=9, c_previo=7, c_mitad=7),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -874,7 +747,7 @@ def test_con_el_rojo_corriendo_hace_rato_el_margen_no_molesta():
     largo = rafaga([0.0] * 4 + [round(0.2 * i, 1) for i in range(1, 40)])
     r = seleccionar_evidencia(
         frames=largo,
-        cruce=Cruce(c_inicio=20, c_fin=22, c_previo=19),
+        cruce=Cruce(c_inicio=20, c_fin=22, c_previo=19, c_mitad=19),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -883,29 +756,28 @@ def test_con_el_rojo_corriendo_hace_rato_el_margen_no_molesta():
     assert r.decision is Decision.INFRACCION
 
 
-def test_el_invariante_de_rojo_no_depende_del_margen_de_lampara():
+def test_un_frame_con_TIR_cero_en_medio_del_rojo_no_puede_ser_foto1():
     """Son dos cosas distintas: una se configura por camara, la otra no.
 
     Con el margen en 0 -una camara sin retardo medido- un frame en amarillo tiene
     que seguir cayendo, porque TIR 0.0 es amarillo y punto.
 
-    El frame 4 quedo con TIR 0.0 en medio del rojo -una lectura mala del overlay-.
-    `_frame_del_acta` lo toma igual porque filtra por INDICE (`i >= r`), y el
-    invariante es lo unico que lo detiene.
+    El frame 4 quedo con TIR 0.0 en medio del rojo -una lectura mala del overlay-
+    y es el previo al cruce. No puede ser `foto1`: se retrocede al 3, que si esta
+    en rojo. (En el servicio esa rafaga ni llega aca: `_tir_retrocede` la manda a
+    revision antes.)
     """
     con_hueco = rafaga([0.0, 0.0, 0.2, 0.4, 0.0, 0.8, 1.0, 1.2, 1.4, 1.6])
     r = seleccionar_evidencia(
         frames=con_hueco,                     # R = 2
-        cruce=Cruce(c_inicio=6, c_fin=6, c_previo=5),
+        cruce=Cruce(c_inicio=5, c_fin=5, c_previo=4, c_mitad=4),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
-        margen_foto1=2,                       # apunta al frame 4
         margen_lampara=0,
     )
-    assert r.decision is Decision.REVISION
-    assert "invariante de rojo" in r.motivo
-    assert "foto1" in r.motivo
+    assert r.decision is Decision.INFRACCION
+    assert r.evidencia.foto1 == 3
 
 
 # --- el techo: ningun frame del acta pasa la duracion del rojo ---------------
@@ -930,7 +802,7 @@ def test_los_frames_del_acta_se_eligen_dentro_del_techo():
     tirs = {f.indice: f.tir for f in largo}
     r = seleccionar_evidencia(
         frames=largo,                      # llega hasta TIR 14.5
-        cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9),
+        cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9, c_mitad=9),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=5,
@@ -953,7 +825,7 @@ def test_sin_techo_confirmado_no_se_concluye_nada():
     largo = rafaga([0.0] * 3 + [round(0.5 * i, 1) for i in range(1, 30)])
     r = seleccionar_evidencia(
         frames=largo,
-        cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9),
+        cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9, c_mitad=9),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=5,
@@ -967,7 +839,7 @@ def test_con_el_techo_holgado_el_acta_sale_igual():
     largo = rafaga([0.0] * 3 + [round(0.5 * i, 1) for i in range(1, 30)])
     r = seleccionar_evidencia(
         frames=largo,
-        cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9),
+        cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9, c_mitad=9),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=5,
@@ -992,7 +864,7 @@ def test_foto1_nunca_puede_pasarse_del_techo():
     for techo in (5.0, 7.0, 9.0, 12.0):
         r = seleccionar_evidencia(
             frames=largo,
-            cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9),
+            cruce=Cruce(c_inicio=10, c_fin=12, c_previo=9, c_mitad=9),
             visibilidad=Visibilidad(v_completo=0, v_parcial=0),
             margen_acta=1,
             margen_video=5,
@@ -1009,7 +881,7 @@ def test_sin_ningun_frame_despejado_dentro_del_techo_va_a_revision():
     largo = rafaga([0.0, 0.0] + [round(1.0 * i, 1) for i in range(1, 20)])
     r = seleccionar_evidencia(
         frames=largo,
-        cruce=Cruce(c_inicio=4, c_fin=12, c_previo=3),
+        cruce=Cruce(c_inicio=4, c_fin=12, c_previo=3, c_mitad=3),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=2,
@@ -1032,11 +904,10 @@ def test_el_margen_de_lampara_rechaza_el_frame_que_lo_iguala():
     fv5 = rafaga([0.0, 0.2, 0.4, 0.8, 1.2, 1.6, 2.0, 2.6, 3.0, 3.4])
     r = seleccionar_evidencia(
         frames=fv5,                        # R = 1
-        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2),
+        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2, c_mitad=2),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=2,
-        margen_foto1=2,                    # apunta a foto1 = frame 1, TIR 0.2
         margen_lampara=0.2,
         correr_al_margen=False,   # esta rama es la que rechaza; ver el test de abajo
     )
@@ -1059,11 +930,10 @@ def test_la_misma_rafaga_de_FV5_hoy_sale_con_acta_en_vez_de_rechazarse():
     fv5 = rafaga([0.0, 0.2, 0.4, 0.8, 1.2, 1.6, 2.0, 2.6, 3.0, 3.4])
     r = seleccionar_evidencia(
         frames=fv5,
-        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2),
+        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2, c_mitad=2),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=2,
-        margen_foto1=2,
         margen_lampara=0.2,
     )
     assert r.decision is Decision.INFRACCION, r.motivo
@@ -1076,11 +946,10 @@ def test_con_el_margen_en_cero_no_rechaza_nada_de_mas():
     fv5 = rafaga([0.0, 0.2, 0.4, 0.8, 1.2, 1.6, 2.0, 2.6, 3.0, 3.4])
     r = seleccionar_evidencia(
         frames=fv5,
-        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2),
+        cruce=Cruce(c_inicio=3, c_fin=4, c_previo=2, c_mitad=2),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=2,
-        margen_foto1=2,
         margen_lampara=0,
     )
     assert r.decision is Decision.INFRACCION
@@ -1098,7 +967,7 @@ def test_no_se_toman_frames_pegados_al_final_del_rojo():
     tirs = {f.indice: f.tir for f in largo}
     r = seleccionar_evidencia(
         frames=largo,
-        cruce=Cruce(c_inicio=56, c_fin=62, c_previo=55),
+        cruce=Cruce(c_inicio=56, c_fin=62, c_previo=55, c_mitad=55),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=5,
@@ -1137,7 +1006,7 @@ def test_sin_TIR_en_el_frame_del_cruce_no_revienta():
                   (7, 1.2), (8, 1.4), (9, 1.6), (10, 1.8))]
     r = seleccionar_evidencia(
         frames=con_hueco,
-        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5),   # el 6 no tiene TIR
+        cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5),   # el 6 no tiene TIR
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=1,
         margen_video=1,
@@ -1165,42 +1034,55 @@ def test_sin_TIR_en_el_frame_del_cruce_no_revienta():
 CON_RETARDO = rafaga([0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6])
 
 
-def _con_retardo(correr, margen_foto1=3, cruce=Cruce(c_inicio=7, c_fin=8, c_previo=6)):
+def _con_retardo(correr, cruce=Cruce(c_inicio=7, c_fin=8, c_previo=6, c_mitad=6)):
     return seleccionar_evidencia(
         frames=CON_RETARDO,
         cruce=cruce,
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2,
         margen_video=2,
-        margen_foto1=margen_foto1,
         margen_lampara=0.2,
         correr_al_margen=correr,
     )
 
 
 def test_sin_correr_al_margen_el_caso_se_rechaza_como_hasta_ahora():
-    """Es lo que hace `florencio_varela/FV5/B`, y no se toca sin medirlo ahi."""
-    r = _con_retardo(correr=False)
+    """Es lo que hace `florencio_varela/FV5/B`, y no se toca sin medirlo ahi.
+
+    Cruce en el frame 5: el previo es el 4, con TIR 0.2 y la lampara en amarillo.
+    """
+    r = _con_retardo(correr=False, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4))
     assert r.decision is Decision.REVISION
     assert "lámpara" in r.motivo
     assert r.evidencia is None
 
 
-def test_correr_al_margen_mueve_foto1_al_primer_frame_con_la_lampara_encendida():
-    """El frame 4 tiene TIR 0.2 y la lampara en amarillo: `foto1` pasa al 5."""
-    r = _con_retardo(correr=True)
-    assert r.decision is Decision.INFRACCION, r.motivo
-    assert r.evidencia.foto1 == 5, "el primero con TIR > 0.2"
+def test_correr_al_margen_no_puede_mover_foto1_hacia_adelante():
+    """Adelante del previo esta la linea: `foto1` no tiene a donde correrse.
+
+    Hasta el 20/09 `foto1` iba unos frames antes del cruce y correrla un frame
+    la acercaba a la linea. Ahora ES el frame previo, asi que si ahi la lampara
+    sigue en amarillo el caso va a revision, con o sin correr.
+    """
+    r = _con_retardo(correr=True, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4))
+    assert r.decision is Decision.REVISION
+    assert "lámpara" in r.motivo and "frame 4" in r.motivo
+    assert r.evidencia is None
 
 
 def test_el_arranque_del_video_tampoco_baja_del_margen():
     """`foto1 - 1` cae justo en la franja amarilla, y ahi arrancaba el clip.
 
-    Sin esto el acta se armaba con `foto1` corrido pero `fotoVideoDesde` en
-    amarillo, y el caso volvia a caer en revision por el otro campo.
+    Sin esto el acta se armaba con `fotoVideoDesde` en amarillo y el caso caia
+    en revision por ese campo. Es lo unico que `correr_al_margen` decide hoy.
     """
-    r = _con_retardo(correr=True)
-    assert r.evidencia.video_desde == 5, "no puede ser el frame 4, que esta en 0.2"
+    con = _con_retardo(correr=True, cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5))
+    assert con.decision is Decision.INFRACCION, con.motivo
+    assert con.evidencia.foto1 == 5
+    assert con.evidencia.video_desde == 5, "no puede ser el frame 4, que esta en 0.2"
+    sin = _con_retardo(correr=False, cruce=Cruce(c_inicio=6, c_fin=7, c_previo=5, c_mitad=5))
+    assert sin.decision is Decision.REVISION
+    assert "fotoVideoDesde" in sin.motivo
 
 
 def test_si_no_queda_ningun_frame_sobre_el_margen_se_rechaza(monkeypatch):
@@ -1210,16 +1092,17 @@ def test_si_no_queda_ningun_frame_sobre_el_margen_se_rechaza(monkeypatch):
     TIR 0.2, que no pasa el margen. No hay `foto1` posible y el caso va a revision
     en vez de salir con la primera foto en amarillo.
     """
-    r = _con_retardo(correr=True, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4))
+    r = _con_retardo(correr=True, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4))
     assert r.decision is Decision.REVISION
     assert r.evidencia is None
+    assert "frame 4" in r.motivo and "0.2" in r.motivo
 
 
 def test_correr_al_margen_sin_margen_no_cambia_nada():
     """Las 61 camaras con margen 0 tienen que comportarse exactamente igual."""
     comun = dict(
         frames=AMARILLO_LUEGO_ROJO,
-        cruce=Cruce(c_inicio=7, c_fin=8, c_previo=6),
+        cruce=Cruce(c_inicio=7, c_fin=8, c_previo=6, c_mitad=6),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=2, margen_video=2, margen_lampara=0,
     )
@@ -1227,16 +1110,6 @@ def test_correr_al_margen_sin_margen_no_cambia_nada():
     prendido = seleccionar_evidencia(**comun, correr_al_margen=True)
     assert apagado.decision is prendido.decision
     assert apagado.evidencia == prendido.evidencia
-
-
-def test_correr_al_margen_respeta_el_margen_de_foto1():
-    """Correr `foto1` no puede pisar la preferencia de cuantos frames antes va.
-
-    Con margen 1 el objetivo es el frame 6; con 3, el 4 — que no pasa la lampara,
-    asi que cae al mas temprano que si pasa, el 5.
-    """
-    assert _con_retardo(correr=True, margen_foto1=1).evidencia.foto1 == 6
-    assert _con_retardo(correr=True, margen_foto1=3).evidencia.foto1 == 5
 
 
 def test_NINGUN_campo_del_acta_queda_por_debajo_del_margen(subtests=None):
@@ -1266,9 +1139,9 @@ def test_NINGUN_campo_del_acta_queda_por_debajo_del_margen(subtests=None):
                     r = seleccionar_evidencia(
                         frames=frames,
                         cruce=Cruce(c_inicio=c_inicio, c_fin=c_inicio + 1,
-                                    c_previo=c_inicio - 1),
+                                    c_previo=c_inicio - 1, c_mitad=c_inicio - 1),
                         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
-                        margen_acta=2, margen_video=2, margen_foto1=3,
+                        margen_acta=2, margen_video=2,
                         margen_lampara=margen_lampara, correr_al_margen=correr,
                     )
                     if r.decision is not Decision.INFRACCION:
@@ -1319,7 +1192,7 @@ def test_los_frames_del_acta_no_pueden_estar_a_un_minuto_del_cruce():
     tirs = [0.0, 0.0] + [round(0.5 * i, 1) for i in range(1, 200)]
     r = seleccionar_evidencia(
         frames=rafaga(tirs),
-        cruce=Cruce(c_inicio=30, c_fin=32, c_previo=29),
+        cruce=Cruce(c_inicio=30, c_fin=32, c_previo=29, c_mitad=29),
         visibilidad=Visibilidad(v_completo=0, v_parcial=0),
         margen_acta=0,
         margen_video=5,

@@ -45,11 +45,12 @@ DETENIDO antes de la senda tenía ese borde 15 px pasado con las ruedas todavía
 le faltaban metros.
 """
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, field
 
 from triage.camaras import LineaDetencion
 from triage.dominio import Cruce, Visibilidad
-from triage.vehiculos import Traza
+from triage.vehiculos import Deteccion, Traza
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,10 @@ class Infractor:
     cruce: Cruce
     visibilidad: Visibilidad
     salida_confirmada: bool = True
+    # Qué parte del vehículo se estima ya sobre la senda en cada frame en que se
+    # lo detectó, de 0 a 1. Ver `fraccion_pasada`. Se archiva con el caso para
+    # poder ajustar el umbral mirando actas reales.
+    pasada: dict[int, float] = field(default_factory=dict)
 
 
 def _cruzo(linea: LineaDetencion, punto: tuple[float, float], referencia: float) -> bool:
@@ -114,6 +119,69 @@ def _cruce_acotado(
             return d.frame, previo
         previo = d.frame
     return None, None
+
+
+# QUÉ PARTE DE LA CAJA ES LARGO SOBRE EL ASFALTO.
+#
+# La caja de un vehículo visto de atrás y desde arriba suma dos cosas: su largo
+# proyectado sobre el asfalto y su altura, que en la imagen se proyecta HACIA
+# ADELANTE. Para un auto (4,5 m de largo, 1,5 de alto) con la cámara mirando entre
+# 15 y 30 grados hacia abajo, el largo es entre el 45% y el 63% de la caja; para un
+# colectivo, parecido; para una moto, menos.
+#
+# Se toma el EXTREMO ALTO del rango, y no el medio, por dos motivos. Uno: el
+# error tiene un lado barato y uno caro. Decir "más pasado" de lo real cuesta un
+# frame más atrás en la foto; decir "menos pasado" saca un acta con el vehículo
+# más adelantado de lo que el cliente acepta. Dos: medido el 20/09 sobre diez
+# ráfagas de Florencio Varela mirando a ojo cinco frames elegidos, la fracción
+# real quedaba entre 0,05 y 0,15 por encima de la estimada con la mitad de la
+# caja: esas cámaras miran más empinado de lo que la mitad supone.
+#
+# Sigue siendo una aproximación con error del orden del 30% según la cámara, y
+# alcanza para lo que decide: un vehículo 10% pasado se acepta, uno 90% pasado
+# se retrocede un frame, y en el medio ni una persona distingue 45% de 55%. Se
+# archiva la fracción por caso (`pasado_foto1`) para afinarlo con actas reales.
+#
+# Vale para VISTA TRASERA, que es la de las 159 cámaras calibradas al 20/09: en
+# todas la salida queda arriba de la línea, o sea que el vehículo se aleja. En
+# una cámara que lo viera de frente las ruedas serían el frente y esto diría
+# "más pasado" de lo real, que es el lado seguro del error.
+LARGO_SOBRE_LA_CAJA = 0.6
+
+# Hasta qué fracción del vehículo puede estar sobre la senda en la primera foto
+# del acta. Lo pidió el cliente: como mucho medio vehículo, nunca el vehículo
+# entero.
+MITAD_DEL_VEHICULO = 0.5
+
+
+def fraccion_pasada(
+    deteccion: Deteccion, linea: LineaDetencion, referencia: float
+) -> float:
+    """Qué parte del vehículo se estima ya sobre la senda, de 0 a 1.
+
+    Las ruedas —el punto inferior de la caja— son lo único que está sobre el
+    asfalto, y en vista trasera son la COLA del vehículo: el frente está un largo
+    más adelante. Con las ruedas a `d` de la línea y un largo `F`, sobre la senda
+    hay `F − d`. Con las ruedas ya pasadas, está entero.
+
+    `referencia` es el lado en que arrancó la traza —el signo de `lado()` en su
+    primera detección—, y dice cuál de los dos lados es "atrás".
+    """
+    largo = (deteccion.y2 - deteccion.y1) * LARGO_SOBRE_LA_CAJA
+    if largo <= 0:
+        return 1.0
+    atras = math.copysign(1.0, referencia) * linea.distancia(deteccion.centro_inferior())
+    return min(1.0, max(0.0, 1.0 - atras / largo))
+
+
+def _hasta_medio_vehiculo(pasada: dict[int, float], previo: int | None) -> int | None:
+    """El último frame, hasta `previo`, con como mucho medio vehículo pasado."""
+    if previo is None:
+        return None
+    return max(
+        (f for f, p in pasada.items() if f <= previo and p <= MITAD_DEL_VEHICULO),
+        default=None,
+    )
 
 
 def _lado_de_la_salida(
@@ -223,14 +291,6 @@ def _primer_frame_saliendo(
 # que es el error caro de este sistema.
 PIXELES_PARA_ESTAR_EN_MARCHA = 6.0
 
-# Cuánto aire tiene que haber entre el vehículo y los bordes del cuadro para que
-# la foto del acta lo muestre "bien adentro": fracción del lado corto (72 px en
-# 2560x1440). Con `tope_foto1` se elige el frame MÁS VIEJO en que se ve entero,
-# que es justo el instante en que acaba de entrar en cuadro: entero a 4 px del
-# borde. El cliente pidió que el vehículo se vea, no que apenas entre.
-HOLGURA_BORDE_ACTA = 0.05
-
-
 def _seguia_andando(traza) -> bool:
     """Si el vehículo todavía se movía en sus últimas detecciones."""
     d = traza.detecciones
@@ -291,19 +351,22 @@ def analizar_cruces(
                 continue    # parado sobre la senda al terminar: ése no atravesó
             sale = traza.ultimo_frame   # hasta acá se lo vio
 
+        referencia = entrada.lado(traza.detecciones[0].centro_inferior())
+        pasada = {
+            d.frame: fraccion_pasada(d, entrada, referencia) for d in traza.detecciones
+        }
         visibles = [d for d in traza.detecciones if d.frame <= sale]
         completos = [d for d in visibles if not d.toca_borde(ancho, alto)]
-        holgura = int(HOLGURA_BORDE_ACTA * min(ancho, alto))
-        holgados = [d for d in completos if not d.toca_borde(ancho, alto, holgura)]
         infractores.append(Infractor(
             traza=traza,
-            cruce=Cruce(c_inicio=entra, c_fin=sale, c_previo=previo),
+            cruce=Cruce(c_inicio=entra, c_fin=sale, c_previo=previo,
+                        c_mitad=_hasta_medio_vehiculo(pasada, previo)),
             visibilidad=Visibilidad(
                 v_completo=min((d.frame for d in completos), default=None),
                 v_parcial=min((d.frame for d in visibles), default=None),
-                v_holgado=min((d.frame for d in holgados), default=None),
             ),
             salida_confirmada=confirmada,
+            pasada=pasada,
         ))
 
     infractores.sort(key=lambda i: i.cruce.c_inicio)

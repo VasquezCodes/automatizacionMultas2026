@@ -142,6 +142,11 @@ class LineaDetencion:
         x, y = punto
         return (self.x2 - self.x1) * (y - self.y1) - (self.y2 - self.y1) * (x - self.x1)
 
+    def distancia(self, punto: tuple[float, float]) -> float:
+        """Distancia a la recta en píxeles, con el mismo signo que `lado()`."""
+        largo = ((self.x2 - self.x1) ** 2 + (self.y2 - self.y1) ** 2) ** 0.5
+        return self.lado(punto) / largo if largo else 0.0
+
 
 @dataclass(frozen=True)
 class ConfigCamara:
@@ -178,7 +183,6 @@ class ConfigCamara:
     salida: tuple[tuple[int, int], ...] = ()
     margen_acta: int = 0
     margen_video: int = 5
-    margen_foto1: int = 3
     # Cuánto TIR se le exige a los cuatro frames del acta, en segundos.
     #
     # No es un margen de criterio sino de RETARDO FÍSICO: la lámpara llega tarde al
@@ -196,10 +200,15 @@ class ConfigCamara:
     margen_lampara: float = MARGEN_LAMPARA_SIN_ROI
     # Que hacer cuando un frame del acta no llega al margen de la lampara.
     #
-    # False -por defecto- rechaza el caso entero: va a revision y lo mira una
-    # persona. True elige los frames del acta directamente por encima del margen,
-    # o sea corre `foto1` al primer frame con la lampara encendida, y solo rechaza
-    # si no queda ninguno antes del cruce.
+    # False rechaza el caso entero: va a revision y lo mira una persona. True
+    # elige los frames del acta directamente por encima del margen y solo rechaza
+    # si no queda ninguno.
+    #
+    # DESDE EL 20/09 ESTO YA NO MUEVE `foto1`. `foto1` es el frame previo al
+    # cruce y adelante esta la linea: si ahi la lampara sigue en amarillo, el
+    # caso va a revision con o sin esto. Lo que si corre es el arranque del
+    # video: cuando `foto1 - 1` cae en la franja amarilla, el clip arranca en
+    # `foto1`. Lo de abajo cuenta por que se prendio y sigue valiendo para eso.
     #
     # ARRANCA PRENDIDO. Estuvo apagado mientras `margen_lampara` valia 0 por
     # defecto: ahi el flag no hacia nada en casi ninguna camara y prenderlo era la
@@ -217,29 +226,18 @@ class ConfigCamara:
     # algun campo no llega al margen.
     correr_al_margen: bool = True
     margen_fin_rojo: float = MARGEN_FIN_ROJO
-    # QUE PASA CUANDO `margen_foto1` NO ENTRA.
+    # SI `foto1` ADMITE AL VEHICULO CORTADO POR EL BORDE DEL CUADRO.
     #
-    # Por defecto el margen es una preferencia: si no hay un frame tan atras, el
-    # acta sale igual con el que este, aunque quede pegado a la linea. El cliente
-    # reclamo el 17/09 dos actas asi -"que el vehiculo este antes de la zona
-    # peatonal"- y con esto en True el caso va a REVISION en vez de salir con esa
-    # foto.
+    # Con esto en True, una primera foto donde el vehiculo no entra entero -solo
+    # el capo asomando por abajo- no vale, y el caso va a REVISION. Es lo unico
+    # que decide hoy. Hasta el 20/09 tambien convertia en requisito un margen de
+    # frames antes del cruce (`margen_foto1`, con su `tope_foto1`), y eso ya no
+    # existe: `foto1` es el frame previo al cruce, con el vehiculo a lo sumo
+    # medio adelantado sobre la senda (ver `evidencia._frame_del_acta`), sin
+    # margen ni tope que configurar. Las claves viejas en el JSON se ignoran.
     #
-    # Va por camara y apagado por defecto porque el costo es alto y depende de la
-    # esquina: el margen solo entra si hubo rojo corriendo antes del cruce, y el
-    # 53% de las actas cruzan con TIR <= 2.0 s. Medido sobre 7282 actas, exigir 8
-    # frames (1.6 s en Florencio Varela) deja afuera casi la mitad.
+    # Esta puesto en las 158 camaras calibradas al 20/09.
     foto1_estricta: bool = False
-    # HASTA CUANTOS FRAMES ATRAS SE BUSCA `foto1`. 0 = apagado.
-    #
-    # Con esto encendido, `foto1` deja de ser "el frame a `margen_foto1` del
-    # cruce" y pasa a ser EL MAS VIEJO en rojo en que se ve el vehiculo, sin ir
-    # mas atras que `tope_foto1`. La patente no sale de esa foto -se recorta del
-    # frame donde se leyo-, asi que no cuesta nada alejarla, y un tope de 15
-    # frames (3 s en Florencio Varela) evita que quede a media cuadra.
-    # `margen_foto1` sigue siendo el minimo: si ni el mas viejo lo alcanza y
-    # `foto1_estricta` esta puesto, revision.
-    tope_foto1: int = 0
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
         return [
@@ -284,12 +282,10 @@ class RepositorioCamaras:
             linea=LineaDetencion(**datos["linea"]),
             salida=_salida_de(datos),
             margen_acta=datos["margen_acta"],
-            margen_foto1=datos.get("margen_foto1", 3),
             margen_video=datos["margen_video"],
             margen_lampara=datos.get("margen_lampara", MARGEN_LAMPARA_SIN_ROI),
             correr_al_margen=bool(datos.get("correr_al_margen", True)),
             foto1_estricta=bool(datos.get("foto1_estricta", False)),
-            tope_foto1=int(datos.get("tope_foto1", 0)),
             margen_fin_rojo=datos.get("margen_fin_rojo", MARGEN_FIN_ROJO),
         )
 

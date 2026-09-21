@@ -235,7 +235,7 @@ def test_recalibrar_no_borra_los_margenes_medidos_de_la_camara(tmp_path):
         salida=((0, 650), (2560, 650)),
         margen_lampara=0.7,
         correr_al_margen=False,
-        margen_foto1=2,
+        foto1_estricta=True,
     ))
 
     c = cliente(tmp_path)
@@ -251,4 +251,4 @@ def test_recalibrar_no_borra_los_margenes_medidos_de_la_camara(tmp_path):
     assert config.salida == ((0, 700), (2560, 700)), "y la salida nueva tambien"
     assert config.margen_lampara == 0.7, "el retardo medido de la lampara se conserva"
     assert config.correr_al_margen is False
-    assert config.margen_foto1 == 2
+    assert config.foto1_estricta is True

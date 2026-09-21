@@ -130,7 +130,6 @@ def veredicto_local(carpeta: Path, repo) -> tuple[str, str, dict]:
         margen_acta=config.margen_acta,
         margen_video=config.margen_video,
         salida_confirmada=elegido.salida_confirmada if elegido else True,
-        margen_foto1=config.margen_foto1,
     )
     if ev.decision is Decision.INFRACCION and ev.evidencia is not None:
         marca = V.detectar_emergencia(

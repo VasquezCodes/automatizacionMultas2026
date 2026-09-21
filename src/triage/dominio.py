@@ -47,10 +47,18 @@ class Cruce:
 
     Es `None` cuando nunca se lo vio detrás de la línea —aparece ya cruzando—. Ahí
     el cruce no está acotado por ningún lado y no se puede afirmar cuándo ocurrió.
+
+    c_mitad: el último frame, hasta `c_previo`, en que el vehículo tiene como mucho
+    la MITAD sobre la senda. Es hasta dónde puede ir la primera foto del acta: en
+    `c_previo` las ruedas todavía no pasaron la línea, pero en vista trasera el
+    frente puede estar ya casi entero sobre la senda, y esa foto el cliente la
+    rechaza. `None` cuando no hay ninguno: el vehículo aparece ya casi encima de
+    la línea. Lo mide `cruce.analizar_cruces` con la caja del detector.
     """
     c_inicio: int
     c_fin: int
     c_previo: int | None = None
+    c_mitad: int | None = None
 
     def __post_init__(self) -> None:
         if self.c_fin < self.c_inicio:
@@ -61,15 +69,9 @@ class Cruce:
 
 @dataclass(frozen=True)
 class Visibilidad:
-    """Primeros frames en que el vehículo infractor es utilizable.
-
-    `v_holgado` es el primer frame en que además está BIEN adentro del cuadro,
-    lejos de los bordes. Entero a 4 px del borde es entero, pero en el acta se
-    ve un vehículo pegado al margen de la foto; ése no es el que se quiere.
-    """
+    """Primeros frames en que el vehículo infractor es utilizable."""
     v_completo: int | None
     v_parcial: int | None
-    v_holgado: int | None = None
 
 
 @dataclass(frozen=True)

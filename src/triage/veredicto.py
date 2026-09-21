@@ -115,6 +115,10 @@ class Veredicto(BaseModel):
     # sirve para mostrarlo marcado, no para darlo por bueno.
     patente_valida: bool = False
     calidad_foto1: str | None = None
+    # Que parte del vehiculo se estimo ya sobre la senda en `foto1`, de 0 a 1.
+    # Ver `cruce.fraccion_pasada`. Se archiva para poder ajustar con actas reales
+    # el umbral de "como mucho medio vehiculo" que pidio el cliente el 20/09.
+    pasado_foto1: float | None = None
     # Donde cae la chapa y en que frame: `{"frame": 12, "caja": [x1,y1,x2,y2]}`,
     # en pixeles del cuadro original. El portal pide recortar la chapa a mano y
     # esta es la misma posicion con la que el motor la leyo.
@@ -1195,12 +1199,10 @@ def _acta_de(
         margen_acta=config.margen_acta,
         margen_video=config.margen_video,
         salida_confirmada=salida_confirmada,
-        margen_foto1=config.margen_foto1,
         margen_lampara=config.margen_lampara,
         margen_fin_rojo=config.margen_fin_rojo,
         correr_al_margen=config.correr_al_margen,
         foto1_estricta=config.foto1_estricta,
-        tope_foto1=config.tope_foto1,
         # Ver `techo_de_rojo`: es el confirmado si es plausible, y si no lo que
         # leyo esta misma rafaga. NO es la misma cota que usa
         # `_tir_del_cruce_imposible`, que sigue exigiendo confirmacion.
@@ -1278,6 +1280,10 @@ def _acta_de(
             "patente_valida": dominio.confiable,
             "lecturas_patente": lecturas_a_json(dominio.lecturas),
             "calidad_foto1": ev.calidad_foto1.value,
+            "pasado_foto1": (
+                None if elegido is None or ev.foto1 not in elegido.pasada
+                else round(elegido.pasada[ev.foto1], 2)
+            ),
             "recuadro_patente": _recuadro_de_chapa(
                 dominio, traza_del_caso, ev, tamano
             ),

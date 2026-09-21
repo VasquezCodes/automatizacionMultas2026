@@ -260,7 +260,6 @@ def main() -> int:
             or Visibilidad(v_completo=None, v_parcial=None),
             margen_acta=config.margen_acta, margen_video=config.margen_video,
             salida_confirmada=inf.salida_confirmada,
-            margen_foto1=config.margen_foto1,
         )
         marca = (detectar_emergencia(imagenes, inf.traza, vocabulario)
                  if ev.decision is Decision.INFRACCION else None)

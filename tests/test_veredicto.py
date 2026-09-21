@@ -506,8 +506,11 @@ def test_acta_de_deja_en_el_veredicto_lo_que_contesto_la_api(monkeypatch):
     from triage.dominio import Cruce
 
     elegido = SimpleNamespace(
-        traza=None, cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),
+        traza=None, cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3, c_mitad=3),
         visibilidad=None, salida_confirmada=True,
+        # Que parte del vehiculo se estimo sobre la senda, por frame. `foto1` es
+        # el 4 (ver el `seleccionar_evidencia` falso de arriba).
+        pasada={3: 0.1, 4: 0.3, 5: 1.0},
     )
     veredicto = V._acta_de(
         elegido, frames=[], tir_por_indice={4: 1.2}, fases={},
@@ -519,6 +522,9 @@ def test_acta_de_deja_en_el_veredicto_lo_que_contesto_la_api(monkeypatch):
 
     assert veredicto.decision is Decision.INFRACCION
     assert veredicto.patente == "AF123CH"
+    # La fraccion del vehiculo sobre la senda en `foto1` se archiva con el caso:
+    # es lo que permite ajustar el umbral de "medio vehiculo" con actas reales.
+    assert veredicto.pasado_foto1 == 0.3
     assert len(veredicto.lecturas_patente) == 1, "la respuesta de la API no llego"
     lectura = veredicto.lecturas_patente[0]
     assert lectura["frame"] == 4
@@ -531,10 +537,9 @@ def _config_minima():
     """La config de camara que `_acta_de` toca antes de elegir la evidencia."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(margen_acta=0, margen_video=0, margen_foto1=0,
+    return SimpleNamespace(margen_acta=0, margen_video=0,
                            margen_lampara=0.0, margen_fin_rojo=2.0,
-                           correr_al_margen=False, foto1_estricta=False,
-                           tope_foto1=0)
+                           correr_al_margen=False, foto1_estricta=False)
 
 
 def test_el_limitador_es_uno_solo_para_toda_la_rafaga(monkeypatch):
@@ -577,10 +582,10 @@ def test_el_limitador_es_uno_solo_para_toda_la_rafaga(monkeypatch):
 
     # Dos infractores, misma rafaga: dos llamadas a `_acta_de`.
     culpables = [
-        SimpleNamespace(traza=None, cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3),
-                        visibilidad=None, salida_confirmada=True),
-        SimpleNamespace(traza=None, cruce=Cruce(c_inicio=9, c_fin=10, c_previo=8),
-                        visibilidad=None, salida_confirmada=True),
+        SimpleNamespace(traza=None, cruce=Cruce(c_inicio=4, c_fin=5, c_previo=3, c_mitad=3),
+                        visibilidad=None, salida_confirmada=True, pasada={}),
+        SimpleNamespace(traza=None, cruce=Cruce(c_inicio=9, c_fin=10, c_previo=8, c_mitad=8),
+                        visibilidad=None, salida_confirmada=True, pasada={}),
     ]
     comunes = dict(
         frames=[], tir_por_indice={4: 1.2, 9: 2.0}, fases={},

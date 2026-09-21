@@ -14,8 +14,10 @@ Regla (ver spec §6):
 
     video_desde = foto1 − 1 si ese frame está en rojo
                 = el frame en rojo más próximo si no lo está
-    foto1       = último frame en rojo hasta `C_inicio − margen_foto1`, visible
-                = REVISION si no hay ninguno en rojo anterior al cruce
+    foto1       = el frame previo al cruce (`C_previo`), sin pasar del último en
+                  que el vehículo está a lo sumo medio adelantado (`C_mitad`);
+                  en rojo y con el vehículo a la vista, o el anterior que cumpla
+                = REVISION si no hay ninguno
     foto2       = C_fin + margen_acta
     video_hasta = foto2 + margen_video, acotado al último frame
 
@@ -107,34 +109,43 @@ def _arranque_del_video(
     return en_rojo[0] if en_rojo else foto1
 
 
+@dataclass(frozen=True)
+class Foto1:
+    """La primera foto del acta, o por qué no la hay."""
+    indice: int | None
+    calidad: CalidadFoto1 | None = None
+    motivo: str = ""
+
+
 def _frame_del_acta(
-    indices: list[int], visibilidad: Visibilidad, c_inicio: int, r: int,
-    margen: int = 3,
-    tir_por_indice: dict[int, float] | None = None,
+    indices: list[int], visibilidad: Visibilidad, cruce: Cruce,
+    tir_por_indice: dict[int, float],
     piso_rojo: float = 0.0,
     estricta: bool = False,
-    tope: int = 0,
-) -> tuple[int, CalidadFoto1] | None:
-    """El mejor frame ANTERIOR al cruce para documentar de dónde venía el vehículo.
+) -> Foto1:
+    """El frame previo al cruce, para documentar de dónde venía el vehículo.
 
     `foto1` cumple una función distinta de las otras tres: no prueba que el
     semáforo estuviera en rojo —eso lo prueba el TIR del frame del cruce— sino que
-    el vehículo venía desde atrás y cruzó la línea. Para eso sirve el frame que lo
-    muestra sobre la línea o justo antes, no el primero de la ráfaga, donde está
-    lejos o entrando al cuadro. Por eso se toma el ÚLTIMO anterior al cruce.
+    el vehículo venía desde atrás y cruzó la línea. El cliente pidió el 20/09 que
+    sea EL FRAME ANTERIOR A CRUZAR LA SENDA, con el vehículo como mucho medio
+    adelantado sobre ella y nunca entero. Son dos cotas, y las dos vienen del
+    cruce:
 
-    `margen` es cuántos frames antes del cruce se busca. Con 1 el vehículo queda
-    casi encima de la línea y no se ve de dónde venía; medido en la ráfaga 000006,
-    que cruza en el frame 14, el frame útil era el 12. Con 2 seguía quedando
-    demasiado encima sobre las cámaras de Florencio Varela, así que el piso pasó a
-    3. Si el margen no entra —porque el vehículo aparece en escena poco antes de
-    cruzar— se usa el último disponible: una foto pegada a la línea es mejor que
-    ninguna, y ese respaldo es el que hace que pasarse de lejos no cueste caro.
+    - `c_previo`: el último frame con las ruedas todavía antes de la línea.
+    - `c_mitad`: el último en que el vehículo está a lo sumo medio pasado, medido
+      con la caja del detector (ver `cruce.fraccion_pasada`). En vista trasera
+      las ruedas son la cola, así que en `c_previo` el frente puede estar ya
+      casi entero sobre la senda; ahí se retrocede un frame.
 
-    Es un piso, no una regla fija: cada cámara puede subirlo con `margen_foto1` en
-    su configuración. El paso entre frames no es el mismo en todas —hay ráfagas con
-    0.2 s entre frames y otras con 1.0 s— así que dos frames significan distinta
-    distancia recorrida según la esquina.
+    `foto1` es el último frame que no pasa de ninguna de las dos, en rojo, con
+    TIR determinado y con el vehículo a la vista. Si ese no sirve se retrocede al
+    anterior que sí; hacia adelante no hay a dónde ir, porque el siguiente es el
+    del cruce y ahí el vehículo ya está entero del otro lado.
+
+    Hasta el 20/09 se exigía un mínimo de frames antes del cruce (3, después 5) y
+    se elegía el más viejo hasta 15 atrás. Eso dejaba la foto lejos de la senda y
+    mandaba a revisión todo cruce sin cinco frames de rojo previo.
 
     EL FRAME TIENE QUE ESTAR EN ROJO. Sin excepción.
 
@@ -152,76 +163,62 @@ def _frame_del_acta(
     Sin este respaldo el caso va a revisión, que es lo correcto: cruzar en el
     primerísimo frame del rojo es justo el caso que merece que lo mire una persona.
 
-    Cuando el margen no entra se usa el frame en rojo MÁS TEMPRANO de los que hay,
-    que es el más lejos de la línea. Caer al más cercano sería quedarse justo con
-    la foto que el margen viene a evitar.
+    Prefiere el vehículo entero en cuadro y cae a parcial si no hay otra cosa,
+    salvo con `estricta`, donde una foto con solo el capó no vale. `piso_rojo` es
+    el retardo de la lámpara de la cámara: por debajo el contador dice rojo y la
+    foto muestra amarillo.
 
-    Prefiere el vehículo entero en cuadro; cae a parcial si el completo llega
-    demasiado tarde. Devuelve None si ninguno de los dos sirve.
+    Cuando no hay foto, el motivo dice exactamente qué faltó: es lo que lee la
+    persona que después decide el caso.
     """
-    # Tres niveles, del mejor al peor: bien adentro del cuadro, entero pero
-    # pegado al borde, y cortado por el borde. Con `estricta` el último no vale:
-    # una foto donde se ve sólo el capó es la que el cliente rechaza.
-    for v, calidad in (
-        (visibilidad.v_holgado, CalidadFoto1.COMPLETO),
-        (visibilidad.v_completo, CalidadFoto1.COMPLETO),
-        (visibilidad.v_parcial, CalidadFoto1.PARCIAL),
-    ):
-        if v is None or (estricta and calidad is CalidadFoto1.PARCIAL):
-            continue
-        anteriores = [i for i in indices if v <= i < c_inicio]
-        en_rojo = [i for i in anteriores if i >= r]
-        if piso_rojo:
-            # CORRER `foto1` EN VEZ DE RECHAZAR EL CASO.
-            #
-            # En las camaras con retardo de lampara, el primer frame "en rojo"
-            # segun el contador todavia muestra amarillo. Elegir `foto1` ahi y
-            # rechazar el caso despues tira infracciones legitimas: medido sobre
-            # `pocito/812/B`, 9 de 120 actas caian asi, y en las 9 el vehiculo
-            # habia cruzado con TIR entre 0.4 y 0.8 — o sea en rojo de verdad.
-            #
-            # Filtrar los candidatos ANTES de elegir corre `foto1` al primer frame
-            # con la lampara encendida. Si no queda ninguno antes del cruce la
-            # lista se vacia, `del_acta` sale None y el caso va a revision: "si no
-            # hay lugar, rechazar" sale solo, sin una rama aparte.
-            tirs = tir_por_indice or {}
-            en_rojo = [i for i in en_rojo if tirs.get(i, 0.0) > piso_rojo]
+    previo = cruce.c_previo
+    if cruce.c_mitad is None:
+        return Foto1(None, motivo=(
+            f"en el frame {previo}, el último antes del cruce, el vehículo ya tiene "
+            f"más de la mitad sobre la senda, y no hay ningún frame anterior que lo "
+            f"muestre más atrás"
+        ))
+    tope = min(previo, cruce.c_mitad)
+
+    niveles = [(visibilidad.v_completo, CalidadFoto1.COMPLETO)]
+    if not estricta:
+        niveles.append((visibilidad.v_parcial, CalidadFoto1.PARCIAL))
+    a_la_vista = [(v, c) for v, c in niveles if v is not None and v <= tope]
+    for v, calidad in a_la_vista:
+        en_rojo = [
+            i for i in indices
+            if v <= i <= tope and tir_por_indice.get(i, 0.0) > piso_rojo
+        ]
         if en_rojo:
-            # El margen es una preferencia y no un requisito, pero cuando no entra
-            # el respaldo tiene que ser el frame MAS LEJOS de la linea, no el mas
-            # cerca. Antes se caia a `en_rojo[-1]`, que es el pegado a la linea:
-            # justo lo que el margen viene a evitar. El efecto era al reves de lo
-            # que uno espera —subir el margen de 2 a 3 movia foto1 del frame 4 al
-            # 5, o sea mas encima— porque al no entrar el margen se saltaba al peor
-            # candidato disponible.
-            #
-            # Se elige el mas cercano al objetivo `c_inicio - margen`: el ultimo de
-            # los que lo alcanzan, y si ninguno lo alcanza, el primero que hay.
-            holgados = [i for i in en_rojo if i <= c_inicio - margen]
-            if holgados:
-                # CON `tope`, LO MAS ATRAS POSIBLE. La patente no sale de esta
-                # foto -se recorta del frame donde se leyo-, asi que lo unico que
-                # importa aca es que el vehiculo se vea lejos de la senda. Se
-                # toma el frame en rojo MAS VIEJO en que se lo ve, sin pasarse
-                # del tope, para que no quede a media cuadra hecho un punto.
-                if tope:
-                    dentro = [i for i in holgados if i >= c_inicio - tope]
-                    return (dentro[0] if dentro else holgados[-1]), calidad
-                return holgados[-1], calidad
-            # CON `estricta`, EL MARGEN DEJA DE SER UNA PREFERENCIA.
-            #
-            # El respaldo de abajo entrega el frame pegado a la linea, que es
-            # justo la foto que el cliente rechaza: el vehiculo ya sobre la senda.
-            # Estricta prefiere no tener acta antes que tener esa. Se sigue al
-            # siguiente nivel de calidad —el parcial arranca antes y puede llegar
-            # al margen— y si tampoco hay, el caso va a revision.
-            if estricta:
-                continue
-            return en_rojo[0], calidad
-        # Sin ningún frame en rojo antes del cruce no hay `foto1`: el caso va a
-        # revisión. Acá estaba el respaldo al frame de la transición, y de ahí
-        # salían las actas con la primera foto en amarillo.
-    return None
+            return Foto1(en_rojo[-1], calidad)
+
+    if not a_la_vista:
+        parcial = visibilidad.v_parcial
+        return Foto1(None, motivo=(
+            f"en los frames anteriores al cruce (hasta el {tope}) el vehículo está "
+            f"cortado por el borde del cuadro, y esta cámara no admite esa foto"
+            if parcial is not None and parcial <= tope
+            else "el vehículo no se ve en ningún frame anterior al cruce"
+        ))
+    desde = min(v for v, _ in a_la_vista)
+    con_tir = [i for i in indices if desde <= i <= tope]
+    if not con_tir:
+        return Foto1(None, motivo=(
+            f"ningún frame anterior al cruce, hasta el {tope}, tiene TIR "
+            f"determinado con el vehículo a la vista"
+        ))
+    ultimo = con_tir[-1]
+    tir = tir_por_indice[ultimo]
+    if tir > 0:
+        return Foto1(None, motivo=(
+            f"el último frame antes del cruce que sirve para la primera foto es el "
+            f"frame {ultimo}, con TIR {tir}, y esta cámara necesita más de "
+            f"{piso_rojo}s de rojo para que la lámpara esté encendida"
+        ))
+    return Foto1(None, motivo=(
+        f"el último frame antes del cruce que sirve para la primera foto es el "
+        f"frame {ultimo} y está en amarillo (TIR {tir})"
+    ))
 
 
 def seleccionar_evidencia(
@@ -231,13 +228,11 @@ def seleccionar_evidencia(
     margen_acta: int,
     margen_video: int,
     salida_confirmada: bool = True,
-    margen_foto1: int = 3,
     margen_lampara: float = 0.6,
     techo_tir: float | None = None,
     margen_fin_rojo: float = 2.0,
     correr_al_margen: bool = True,
     foto1_estricta: bool = False,
-    tope_foto1: int = 0,
 ) -> ResultadoEvidencia:
     if not frames:
         return ResultadoEvidencia(Decision.REVISION, "ráfaga vacía")
@@ -312,9 +307,8 @@ def seleccionar_evidencia(
     # por camara porque cambia a que se le llama "en rojo" para armar el acta, y
     # eso solo tiene sentido donde el retardo esta medido.
     piso_rojo = margen_lampara if correr_al_margen else 0.0
-    del_acta = _frame_del_acta(determinados, visibilidad, cruce.c_inicio, r,
-                               margen_foto1, tir_por_indice, piso_rojo,
-                               foto1_estricta, tope_foto1)
+    primera = _frame_del_acta(determinados, visibilidad, cruce, tir_por_indice,
+                              piso_rojo, foto1_estricta)
 
     if not salida_confirmada:
         # Revisión, pero con lo que sí se sabe. Lo único que falta cuando no se vio
@@ -326,14 +320,14 @@ def seleccionar_evidencia(
         # vio: ahí el vehículo estaba todavía sobre la senda, y esa foto
         # certificaría un despeje que nadie observó.
         parcial = None
-        if del_acta is not None:
-            foto1, calidad = del_acta
+        if primera.indice is not None:
             parcial = Evidencia(
-                foto1=foto1,
+                foto1=primera.indice,
                 foto2=None,
-                video_desde=_arranque_del_video(foto1, tir_por_indice, piso_rojo),
+                video_desde=_arranque_del_video(primera.indice, tir_por_indice,
+                                                piso_rojo),
                 video_hasta=None,
-                calidad_foto1=calidad,
+                calidad_foto1=primera.calidad,
             )
         return ResultadoEvidencia(
             Decision.REVISION,
@@ -344,19 +338,13 @@ def seleccionar_evidencia(
             parcial,
         )
 
-    if del_acta is None:
+    if primera.indice is None:
         return ResultadoEvidencia(
             Decision.REVISION,
-            (
-                f"no hay ningún frame en rojo al menos {margen_foto1} frames antes "
-                f"del cruce: la primera foto mostraría al vehículo ya sobre la senda, "
-                f"así que el caso lo decide una persona"
-            ) if foto1_estricta else (
-                "no hay ningún frame anterior al cruce que muestre al vehículo: sin "
-                "eso no se puede documentar de dónde venía"
-            ),
+            f"no hay primera foto para el acta: {primera.motivo}; el caso lo decide "
+            f"una persona",
         )
-    foto1, calidad = del_acta
+    foto1, calidad = primera.indice, primera.calidad
 
     # `foto2` tiene que mostrar al vehículo ya despejado. El margen es una
     # PREFERENCIA, no un requisito: da una foto más holgada, pero si la ráfaga no

@@ -163,3 +163,25 @@ def test_un_margen_escrito_a_mano_manda(tmp_path):
                   "margen_acta": 0, "margen_video": 5, "margen_lampara": 0.5},
     }), encoding="utf-8")
     assert RepositorioCamaras(ruta).obtener("cam/x").margen_lampara == 0.5
+
+
+def test_las_claves_viejas_de_foto1_en_el_json_se_ignoran(tmp_path):
+    """`margen_foto1` y `tope_foto1` dejaron de existir el 20/09.
+
+    `foto1` es ahora el frame previo al cruce, sin margen ni tope. Un JSON que
+    todavia los traiga tiene que cargar igual, y la config no los expone: si
+    siguieran ahi, alguien los tocaria creyendo que hacen algo.
+    """
+    ruta = tmp_path / "camaras.json"
+    ruta.write_text(json.dumps({
+        "x/1/A": {
+            "linea": {"x1": 0, "y1": 800, "x2": 2560, "y2": 800},
+            "salida": [[0, 650], [2560, 650]],
+            "margen_acta": 0, "margen_video": 5,
+            "margen_foto1": 5, "tope_foto1": 15, "foto1_estricta": True,
+        }
+    }), encoding="utf-8")
+    config = RepositorioCamaras(ruta).obtener("x/1/A")
+    assert config.foto1_estricta is True
+    assert not hasattr(config, "margen_foto1")
+    assert not hasattr(config, "tope_foto1")
