@@ -355,14 +355,103 @@ def leer_fecha(imagen: np.ndarray, ubicacion: Ubicacion | None = None) -> Marca:
 
 
 # Centros verticales de las tres primeras lineas del bloque superior.
-CENTROS_FASE = {"rojo": 37.5 / 1440, "amarillo": 87 / 1440, "verde": 137 / 1440}
+# Ventana del bloque de fases. Mas alta que `BLOQUE_Y` porque el bloque NO esta
+# a la misma altura en todas las camaras: en `florencio_varela/182/B` arranca
+# 100 px mas abajo, con el renglon del rojo en y=135 y el del verde en y=241.
+# Con la ventana vieja el verde quedaba afuera y el rojo se tomaba por verde.
+BLOQUE_FASES_Y = (10 / 1440, 330 / 1440)
 
-# Un entero de hasta tres cifras, no seguido de otra. Se busca sobre el texto SIN
-# traducir letras a digitos: en estas lineas la etiqueta es solo letras y el valor
-# solo cifras, asi que cualquier traduccion solo puede inventar numeros. Con la
-# tabla de confusiones puesta, `ROJO` daba `0` y `AMARIL` daba `1`, y esas lecturas
-# fantasma llegaron a ser mayoria en varios eventos.
-DURACION = re.compile(r"(\d{1,3})(?!\d)")
+# Como se reconoce cada renglon: por su ETIQUETA, no por su altura. La `O` de
+# `ROJO` sale como cero o como Q seguido, y la `J` como U: `ROUO` en 177/B y
+# `ROJQ:` en 191/B, que sin esto no tenian rojo en ningun frame.
+ETIQUETAS_FASE = {
+    "rojo": re.compile(r"R\s*[O0Q]\s*[JU]\s*[O0Q]", re.IGNORECASE),
+    "amarillo": re.compile(r"AMAR", re.IGNORECASE),
+    "verde": re.compile(r"VERD", re.IGNORECASE),
+}
+
+# Que valores puede tener cada fase, en segundos. Un valor fuera de rango no se
+# devuelve: devolver basura es peor que no devolver nada, porque el llamador vota
+# sobre lo que recibe y una basura consistente gana votaciones. Medido sobre la
+# referencia a ojo de 92 camaras (`tests/datos/fases_referencia.json`): rojo entre
+# 21 y 110, amarillo 2 o 3, verde entre 10 y 80.
+#
+# El tope del rojo es 120 y no 180 a proposito. Los dos puntos, o un poste de la
+# escena, se leen como un `1` pegado al numero: `ROJO150` por 50, `ROJ0:133`
+# por 33. Con 180 esos valores pasaban y eran 6 de las 10 equivocaciones de rojo
+# que quedaban sobre 904 frames; un rojo real de mas de 120 s no existe en la
+# flota, y si apareciera, no leerlo manda el caso a revision, que es reversible.
+# Al verde le pasa lo mismo (`VERDE:115` por 15, `132` por 32) y ninguno pasa de
+# 80 s, asi que su tope es 100.
+RANGO_FASE = {"rojo": (15, 120), "amarillo": (1, 9), "verde": (5, 100)}
+
+# Confianza minima de una caja SUELTA para tomarle el numero. La caja de la
+# etiqueta se acepta con lo que traiga -ya la valido la etiqueta-, pero una caja
+# vecina sola puede ser cualquier cosa: `053` con 0.65 por `70` en FV6/B.
+CONFIANZA_CAJA_SUELTA = 0.8
+
+# Un entero de hasta tres cifras, no pegado a otra cifra. Se busca sobre el texto
+# SIN traducir letras a digitos: en estas lineas la etiqueta es solo letras y el
+# valor solo cifras, asi que cualquier traduccion solo puede inventar numeros.
+ENTERO = re.compile(r"(?<!\d)(\d{1,3})(?!\d)")
+
+
+def _entero(texto: str) -> int | None:
+    m = ENTERO.search(texto)
+    return int(m.group(1)) if m else None
+
+
+def _fases_de_cajas(cajas: list[dict], alto: int = 1440) -> dict[str, int]:
+    """Las duraciones de fase que hay en las cajas de un bloque, por etiqueta.
+
+    Cada renglon se reconoce por su etiqueta (`ROJO`, `AMARILLO`, `VERDE`), y el
+    numero se busca PRIMERO en la misma caja de la etiqueta, a continuacion de
+    ella, y solo si ahi no hay ninguno en las cajas que siguen a la derecha en
+    el mismo renglon, una por una y sin concatenarlas.
+
+    Las dos decisiones vienen de fallas medidas el 20/09. Ubicar por altura fija
+    perdia entero el bloque de `182/B`, que esta 100 px mas abajo, y devolvia
+    `verde: 0` en sus 72 casos archivados. Concatenar las cajas del renglon antes
+    de buscar el numero convertia `ROJO: 68` mas una caja superpuesta `69s` en
+    `869`, en 44 de 52 frames de `FV9/A`; y `ROJ0.85-seg`, sin dos puntos, daba
+    el 0 de la etiqueta.
+
+    Si hay dos cajas con la misma etiqueta, manda la de mas confianza. Un valor
+    fuera del rango de su fase no se devuelve (ver `RANGO_FASE`), y una caja
+    vecina solo se consulta si el reconocedor confia en ella
+    (`CONFIANZA_CAJA_SUELTA`).
+
+    Medido sobre 904 frames archivados de 92 camaras contra la referencia a ojo,
+    el 20/09:
+
+                    lector por altura fija        este
+        rojo        lee 762, mal 161              lee 782, mal 0
+        amarillo    lee 527, mal  83              lee 702, mal 7
+        verde       lee 786, mal 123              lee 820, mal 13
+
+    Y las camaras sin rojo en ningun frame pasan de 7 a 2.
+    """
+    tolerancia = alto * TOLERANCIA_Y
+    fases: dict[str, int] = {}
+    for fase, etiqueta in ETIQUETAS_FASE.items():
+        rotuladas = [c for c in cajas if etiqueta.search(c["texto"])]
+        if not rotuladas:
+            continue
+        rotulo = max(rotuladas, key=lambda c: c["conf"])
+        valor = _entero(rotulo["texto"][etiqueta.search(rotulo["texto"]).end():])
+        if valor is None:
+            a_la_derecha = sorted(
+                (c for c in cajas
+                 if c is not rotulo and abs(c["y"] - rotulo["y"]) < tolerancia
+                 and c["x"] >= rotulo["x"] and c["conf"] >= CONFIANZA_CAJA_SUELTA),
+                key=lambda c: c["x"],
+            )
+            valor = next((v for v in map(lambda c: _entero(c["texto"]), a_la_derecha)
+                          if v is not None), None)
+        minimo, maximo = RANGO_FASE[fase]
+        if valor is not None and minimo <= valor <= maximo:
+            fases[fase] = valor
+    return fases
 
 
 def leer_fases(imagen: np.ndarray) -> dict[str, int]:
@@ -371,27 +460,17 @@ def leer_fases(imagen: np.ndarray) -> dict[str, int]:
     Devuelve solo las que se pudieron leer, en segundos. No levanta: la ausencia de
     una fase es normal y el llamador decide.
 
-    Se leen de una sola pasada de OCR junto con el TIR. Sirven para autoconfigurar
-    la camara y, sobre todo, como cota: el TIR no puede superar la duracion del
-    rojo. Pero NO son confiables frame a frame —medido sobre las imagenes de
-    referencia, `88` se lee `68` o `86` en la mitad de los frames de una camara—,
-    asi que hay que votarlas sobre la rafaga y exigir acuerdo amplio. Ver
-    `veredicto.fases_consensuadas`.
+    Sirven para autoconfigurar la camara y, sobre todo, como cota: el TIR no puede
+    superar la duracion del rojo, y ningun frame del acta puede caer despues de
+    que el rojo termino. Pero NO son confiables frame a frame —medido sobre las
+    imagenes de referencia, `88` se lee `68` o `86` en la mitad de los frames de
+    una camara—, asi que hay que votarlas sobre la rafaga y exigir acuerdo amplio.
+    Ver `veredicto.fases_consensuadas`. La vara para medir cualquier cambio aca es
+    `tests/datos/fases_referencia.json`: 92 camaras leidas a ojo.
     """
-    cajas = _ocr_bloque(imagen, BLOQUE_Y, BLOQUE_X)
-    alto = imagen.shape[0]
-    fases: dict[str, int] = {}
-    for fase, centro in CENTROS_FASE.items():
-        texto = unir(_del_renglon(cajas, alto, centro))
-        # Se corta por los dos puntos para saltear la etiqueta. La `O` de `ROJO`
-        # se lee como un cero bastante seguido, y sin este corte el numero que
-        # sale es ese: medido sobre una camara con `ROJO: 75 seg.`, la mitad de
-        # los frames devolvia 0. Un rojo de 0 segundos despues hacia saltar la
-        # guarda del TIR en rafagas enteras.
-        m = DURACION.search(texto.split(":", 1)[-1] if ":" in texto else texto)
-        if m is not None:
-            fases[fase] = int(m.group(1))
-    return fases
+    return _fases_de_cajas(
+        _ocr_bloque(imagen, BLOQUE_FASES_Y, BLOQUE_X), alto=imagen.shape[0]
+    )
 
 
 # El renglon del TIR, para ubicarlo entre los otros tres del bloque.

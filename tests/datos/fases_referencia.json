@@ -1,0 +1,557 @@
+{
+ "_nota": "Duraciones de fase leidas A OJO del overlay el 20/09/2026, una camara por entrada, sobre el frame archivado que indica `frame`. Es la vara contra la que se mide el lector de fases: cobertura, aciertos y errores por fase.",
+ "camaras": {
+  "florencio_varela/155/A": {
+   "rojo": 29,
+   "amarillo": 3,
+   "verde": 43,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_155_15520260915142530_T000_15520260915142530_T000_00A.jpg/foto1_17.jpg"
+  },
+  "florencio_varela/156/A": {
+   "rojo": 32,
+   "amarillo": 3,
+   "verde": 39,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_156_15620260914174411_T013_15620260914174411_T013_00A.jpg/foto1_11.jpg"
+  },
+  "florencio_varela/159/A": {
+   "rojo": 21,
+   "amarillo": 3,
+   "verde": 35,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_159_15920260914171526_T001_15920260914171526_T001_00A.jpg/foto1_17.jpg"
+  },
+  "florencio_varela/173/A": {
+   "rojo": 34,
+   "amarillo": 3,
+   "verde": 65,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_173_17320260913145529_T000_17320260913145529_T000_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/174/A": {
+   "rojo": 38,
+   "amarillo": 2,
+   "verde": 35,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_174_17420260913175240_T027_17420260913175240_T027_00A.jpg/foto1_17.jpg"
+  },
+  "florencio_varela/175/A": {
+   "rojo": 24,
+   "amarillo": 3,
+   "verde": 29,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_175_17520260913155419_T013_17520260913155419_T013_00A.jpg/foto1_18.jpg"
+  },
+  "florencio_varela/177/A": {
+   "rojo": 28,
+   "amarillo": 3,
+   "verde": 58,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_177_17720260915170401_T000_17720260915170401_T000_00A.jpg/foto1_14.jpg"
+  },
+  "florencio_varela/177/B": {
+   "rojo": 28,
+   "amarillo": 3,
+   "verde": 58,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_177_17720260917150744_T007_17720260917150744_T007_00B.jpg/foto1_20.jpg"
+  },
+  "florencio_varela/179/A": {
+   "rojo": 30,
+   "amarillo": 3,
+   "verde": 50,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_179_17920260915180802_T002_17920260915180802_T002_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/182/B": {
+   "rojo": 85,
+   "amarillo": 3,
+   "verde": 10,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_182_18220260914172406_T001_18220260914172406_T001_00B.jpg/foto1_09.jpg"
+  },
+  "florencio_varela/186/A": {
+   "rojo": 42,
+   "amarillo": 3,
+   "verde": 40,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_186_18620260914162836_T001_18620260914162836_T001_00A.jpg/foto1_11.jpg"
+  },
+  "florencio_varela/186/B": {
+   "rojo": 36,
+   "amarillo": 3,
+   "verde": 35,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_186_18620260914144227_T017_18620260914144227_T017_00B.jpg/foto1_24.jpg"
+  },
+  "florencio_varela/187/A": {
+   "rojo": 65,
+   "amarillo": 2,
+   "verde": 41,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_187_18720260915145054_T000_18720260915145054_T000_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/187/B": {
+   "rojo": 65,
+   "amarillo": 2,
+   "verde": 41,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_187_18720260914144654_T002_18720260914144654_T002_00B.jpg/foto1_09.jpg"
+  },
+  "florencio_varela/191/A": {
+   "rojo": 42,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_191_19120260915153433_T001_19120260915153433_T001_00A.jpg/foto1_07.jpg"
+  },
+  "florencio_varela/191/B": {
+   "rojo": 42,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_191_19120260914174714_T001_19120260914174714_T001_00B.jpg/foto1_09.jpg"
+  },
+  "florencio_varela/1F1/A": {
+   "rojo": 50,
+   "amarillo": 3,
+   "verde": 25,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_1F1_1F120260915082954_T011_1F120260915082954_T011_00A.jpg/foto1_08.jpg"
+  },
+  "florencio_varela/1F2/A": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 45,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_1F2_1F220260915144854_T014_1F220260915144854_T014_00A.jpg/foto1_40.jpg"
+  },
+  "florencio_varela/1F2/B": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 45,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_1F2_1F220260914171854_T015_1F220260914171854_T015_00B.jpg/foto1_36.jpg"
+  },
+  "florencio_varela/1F3/A": {
+   "rojo": 50,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_1F3_1F320260915150706_T002_1F320260915150706_T002_00A.jpg/foto1_08.jpg"
+  },
+  "florencio_varela/1F3/B": {
+   "rojo": 40,
+   "amarillo": 3,
+   "verde": 30,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_1F3_1F320260913122155_T000_1F320260913122155_T000_00B.jpg/foto1_13.jpg"
+  },
+  "florencio_varela/BA1/A": {
+   "rojo": 37,
+   "amarillo": 3,
+   "verde": 63,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA1_BA120260913181708_T003_BA120260913181708_T003_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/BA1/B": {
+   "rojo": 37,
+   "amarillo": 3,
+   "verde": 63,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA1_BA120260914103806_T003_BA120260914103806_T003_00B.jpg/foto1_24.jpg"
+  },
+  "florencio_varela/BA2/A": {
+   "rojo": 29,
+   "amarillo": 3,
+   "verde": 58,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA2_BA220260914152116_T001_BA220260914152116_T001_00A.jpg/foto1_15.jpg"
+  },
+  "florencio_varela/BA3/A": {
+   "rojo": 34,
+   "amarillo": 3,
+   "verde": 80,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA3_BA320260916095746_T000_BA320260916095746_T000_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/BA3/B": {
+   "rojo": 46,
+   "amarillo": 3,
+   "verde": 30,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA3_BA320260915164547_T015_BA320260915164547_T015_00B.jpg/foto1_21.jpg"
+  },
+  "florencio_varela/BA4/A": {
+   "rojo": 37,
+   "amarillo": 3,
+   "verde": 62,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA4_BA420260913100854_T000_BA420260913100854_T000_00A.jpg/foto1_16.jpg"
+  },
+  "florencio_varela/BA4/B": {
+   "rojo": 37,
+   "amarillo": 3,
+   "verde": 62,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA4_BA420260914145442_T024_BA420260914145442_T024_00B.jpg/foto1_18.jpg"
+  },
+  "florencio_varela/BA5/A": {
+   "rojo": 45,
+   "amarillo": 3,
+   "verde": 70,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA5_BA520260914171144_T022_BA520260914171144_T022_00A.jpg/foto1_16.jpg"
+  },
+  "florencio_varela/BA5/B": {
+   "rojo": 45,
+   "amarillo": 3,
+   "verde": 70,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_BA5_BA520260914175144_T029_BA520260914175144_T029_00B.jpg/foto1_17.jpg"
+  },
+  "florencio_varela/FV1/A": {
+   "rojo": 72,
+   "amarillo": 3,
+   "verde": 45,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV1_FV120260915094659_T003_FV120260915094659_T003_00A.jpg/foto1_15.jpg"
+  },
+  "florencio_varela/FV1/B": {
+   "rojo": 72,
+   "amarillo": 3,
+   "verde": 45,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV1_FV120260914110059_T001_FV120260914110059_T001_00B.jpg/foto1_09.jpg"
+  },
+  "florencio_varela/FV2/A": {
+   "rojo": 33,
+   "amarillo": 3,
+   "verde": 38,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV2_FV220260913181308_T000_FV220260913181308_T000_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/FV2/B": {
+   "rojo": 33,
+   "amarillo": 3,
+   "verde": 38,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV2_FV220260915085337_T002_FV220260915085337_T002_00B.jpg/foto1_15.jpg"
+  },
+  "florencio_varela/FV3/A": {
+   "rojo": 31,
+   "amarillo": 3,
+   "verde": 48,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV3_FV320260913180703_T002_FV320260913180703_T002_00A.jpg/foto1_13.jpg"
+  },
+  "florencio_varela/FV3/B": {
+   "rojo": 31,
+   "amarillo": 3,
+   "verde": 48,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV3_FV320260913172734_T001_FV320260913172734_T001_00B.jpg/foto1_08.jpg"
+  },
+  "florencio_varela/FV4/A": {
+   "rojo": 26,
+   "amarillo": 3,
+   "verde": 49,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV4_FV420260914174458_T001_FV420260914174458_T001_00A.jpg/foto1_18.jpg"
+  },
+  "florencio_varela/FV5/A": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 27,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV5_FV520260914133349_T000_FV520260914133349_T000_00A.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/FV5/B": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 27,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV5_FV520260913153723_T000_FV520260913153723_T000_00B.jpg/foto1_14.jpg"
+  },
+  "florencio_varela/FV6/B": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 47,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV6_FV620260917171053_T018_FV620260917171053_T018_00B.jpg/foto1_08.jpg"
+  },
+  "florencio_varela/FV7/B": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 47,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV7_FV720260914090254_T012_FV720260914090254_T012_00B.jpg/foto1_25.jpg"
+  },
+  "florencio_varela/FV8/A": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 36,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV8_FV820260913150840_T009_FV820260913150840_T009_00A.jpg/foto1_17.jpg"
+  },
+  "florencio_varela/FV8/B": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 36,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV8_FV820260916170859_T000_FV820260916170859_T000_00B.jpg/foto1_12.jpg"
+  },
+  "florencio_varela/FV9/A": {
+   "rojo": 68,
+   "amarillo": 3,
+   "verde": 26,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV9_FV920260915110014_T009_FV920260915110014_T009_00A.jpg/foto1_15.jpg"
+  },
+  "florencio_varela/FV9/B": {
+   "rojo": 68,
+   "amarillo": 3,
+   "verde": 26,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_florencio_varela_3_FV9_FV920260914092753_T000_FV920260914092753_T000_00B.jpg/foto1_12.jpg"
+  },
+  "pocito/811/A": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 25,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_811_81120260914171528_T001_81120260914171528_T001_00A.jpg/foto1_13.jpg"
+  },
+  "pocito/811/B": {
+   "rojo": 72,
+   "amarillo": 3,
+   "verde": 26,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_811_81120260914180420_T003_81120260914180420_T003_00B.jpg/foto1_15.jpg"
+  },
+  "pocito/812/A": {
+   "rojo": 110,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_812_81220260917130945_T001_81220260917130945_T001_00A.jpg/foto1_07.jpg"
+  },
+  "pocito/812/B": {
+   "rojo": 87,
+   "amarillo": 3,
+   "verde": 32,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_812_81220260914125920_T007_81220260914125920_T007_00B.jpg/foto1_13.jpg"
+  },
+  "pocito/813/B": {
+   "rojo": 82,
+   "amarillo": 3,
+   "verde": 33,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_813_81320260914113421_T002_81320260914113421_T002_00B.jpg/foto1_02.jpg"
+  },
+  "pocito/814/A": {
+   "rojo": 71,
+   "amarillo": 3,
+   "verde": 26,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_814_81420260915091816_T000_81420260915091816_T000_00A.jpg/foto1_12.jpg"
+  },
+  "pocito/814/B": {
+   "rojo": 84,
+   "amarillo": 3,
+   "verde": 31,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_814_81420260915140434_T003_81420260915140434_T003_00B.jpg/foto1_14.jpg"
+  },
+  "pocito/817/A": {
+   "rojo": 63,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_817_81720260915113832_T000_81720260915113832_T000_00A.jpg/foto1_11.jpg"
+  },
+  "pocito/817/B": {
+   "rojo": 62,
+   "amarillo": 3,
+   "verde": 18,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_817_81720260914172320_T001_81720260914172320_T001_00B.jpg/foto1_08.jpg"
+  },
+  "pocito/818/A": {
+   "rojo": 79,
+   "amarillo": 3,
+   "verde": 24,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_818_81820260914180332_T001_81820260914180332_T001_00A.jpg/foto1_07.jpg"
+  },
+  "pocito/818/B": {
+   "rojo": 78,
+   "amarillo": 3,
+   "verde": 26,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_pocito_3_818_81820260914175918_T001_81820260914175918_T001_00B.jpg/foto1_07.jpg"
+  },
+  "rawson/W05/B": {
+   "rojo": 97,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W05_W0520260915152001_T016_W0520260915152001_T016_00B.jpg/foto1_84.jpg"
+  },
+  "rawson/W13/A": {
+   "rojo": 85,
+   "amarillo": 3,
+   "verde": 30,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W13_W1320260915181952_T003_W1320260915181952_T003_00A.jpg/foto1_18.jpg"
+  },
+  "rawson/W13/B": {
+   "rojo": 110,
+   "amarillo": 3,
+   "verde": 29,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W13_W1320260914181116_T075_W1320260914181116_T075_00B.jpg/foto1_10.jpg"
+  },
+  "rawson/W14/B": {
+   "rojo": 90,
+   "amarillo": 3,
+   "verde": 17,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W14_W1420260915182641_T012_W1420260915182641_T012_00B.jpg/foto1_71.jpg"
+  },
+  "rawson/W15/B": {
+   "rojo": 77,
+   "amarillo": 3,
+   "verde": 20,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W15_W1520260914170219_T002_W1520260914170219_T002_00B.jpg/foto1_10.jpg"
+  },
+  "rawson/W16/A": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 20,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W16_W1620260915094156_T001_W1620260915094156_T001_00A.jpg/foto1_10.jpg"
+  },
+  "rawson/W18/B": {
+   "rojo": 67,
+   "amarillo": 3,
+   "verde": 30,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W18_W1820260915103051_T032_W1820260915103051_T032_00B.jpg/foto1_05.jpg"
+  },
+  "rawson/W19/A": {
+   "rojo": 60,
+   "amarillo": 3,
+   "verde": 25,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W19_W1920260915173930_T024_W1920260915173930_T024_00A.jpg/foto1_20.jpg"
+  },
+  "rawson/W19/B": {
+   "rojo": 60,
+   "amarillo": 3,
+   "verde": 25,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W19_W1920260914182417_T001_W1920260914182417_T001_00B.jpg/foto1_09.jpg"
+  },
+  "rawson/W21/A": {
+   "rojo": 45,
+   "amarillo": 3,
+   "verde": 18,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W21_W2120260915163959_T008_W2120260915163959_T008_00A.jpg/foto1_10.jpg"
+  },
+  "rawson/W21/B": {
+   "rojo": 45,
+   "amarillo": 3,
+   "verde": 18,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W21_W2120260915150923_T001_W2120260915150923_T001_00B.jpg/foto1_07.jpg"
+  },
+  "rawson/W22/B": {
+   "rojo": 73,
+   "amarillo": 3,
+   "verde": 22,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W22_W2220260915165023_T007_W2220260915165023_T007_00B.jpg/foto1_78.jpg"
+  },
+  "rawson/W23/B": {
+   "rojo": 80,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W23_W2320260914154952_T072_W2320260914154952_T072_00B.jpg/foto1_12.jpg"
+  },
+  "rawson/W24/A": {
+   "rojo": 73,
+   "amarillo": 3,
+   "verde": 23,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W24_W2420260915104100_T002_W2420260915104100_T002_00A.jpg/foto1_14.jpg"
+  },
+  "rawson/W24/B": {
+   "rojo": 73,
+   "amarillo": 3,
+   "verde": 23,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W24_W2420260915162004_T001_W2420260915162004_T001_00B.jpg/foto1_11.jpg"
+  },
+  "rawson/W25/A": {
+   "rojo": 80,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_rawson_3_W25_W2520260915115308_T000_W2520260915115308_T000_00A.jpg/foto1_13.jpg"
+  },
+  "san_francisco/F03/B": {
+   "rojo": 68,
+   "amarillo": 3,
+   "verde": 20,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F03_F0320260914173335_T000_F0320260914173335_T000_00B.jpg/foto1_12.jpg"
+  },
+  "san_francisco/F05/A": {
+   "rojo": 63,
+   "amarillo": 3,
+   "verde": 25,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F05_F0520260913144514_T025_F0520260913144514_T025_00A.jpg/foto1_11.jpg"
+  },
+  "san_francisco/F05/B": {
+   "rojo": 63,
+   "amarillo": 3,
+   "verde": 25,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F05_F0520260906165435_T001_F0520260906165435_T001_00B.jpg/foto1_08.jpg"
+  },
+  "san_francisco/F06/A": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F06_F0620260917172315_T023_F0620260917172315_T023_00A.jpg/foto1_08.jpg"
+  },
+  "san_francisco/F09/A": {
+   "rojo": 65,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F09_F0920260915180311_T002_F0920260915180311_T002_00A.jpg/foto1_07.jpg"
+  },
+  "san_francisco/F11/A": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 18,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F11_F1120260917142407_T001_F1120260917142407_T001_00A.jpg/foto1_07.jpg"
+  },
+  "san_francisco/F13/A": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 17,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F13_F1320260917155404_T035_F1320260917155404_T035_00A.jpg/foto1_05.jpg"
+  },
+  "san_francisco/F15/A": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 17,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F15_F1520260909142544_T000_F1520260909142544_T000_00A.jpg/foto1_12.jpg"
+  },
+  "san_francisco/F15/B": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F15_F1520260911180806_T001_F1520260911180806_T001_00B.jpg/foto1_16.jpg"
+  },
+  "san_francisco/F16/A": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F16_F1620260915172656_T000_F1620260915172656_T000_00A.jpg/foto1_12.jpg"
+  },
+  "san_francisco/F18/A": {
+   "rojo": 54,
+   "amarillo": 3,
+   "verde": 34,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F18_F1820260904131954_T001_F1820260904131954_T001_00A.jpg/foto1_09.jpg"
+  },
+  "san_francisco/F19/B": {
+   "rojo": 66,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F19_F1920260917073445_T002_F1920260917073445_T002_00B.jpg/foto1_03.jpg"
+  },
+  "san_francisco/F21/B": {
+   "rojo": 65,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F21_F2120260914102944_T051_F2120260914102944_T051_00B.jpg/foto1_08.jpg"
+  },
+  "san_francisco/F23/B": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 18,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F23_F2320260914135202_T002_F2320260914135202_T002_00B.jpg/foto1_06.jpg"
+  },
+  "san_francisco/F24/B": {
+   "rojo": 70,
+   "amarillo": 3,
+   "verde": 15,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F24_F2420260913172054_T001_F2420260913172054_T001_00B.jpg/foto1_11.jpg"
+  },
+  "san_francisco/F25/A": {
+   "rojo": 67,
+   "amarillo": 3,
+   "verde": 19,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F25_F2520260915100517_T001_F2520260915100517_T001_00A.jpg/foto1_07.jpg"
+  },
+  "san_francisco/F25/B": {
+   "rojo": 65,
+   "amarillo": 3,
+   "verde": 21,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F25_F2520260915181533_T000_F2520260915181533_T000_00B.jpg/foto1_12.jpg"
+  },
+  "san_francisco/F26/A": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 16,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F26_F2620260917141755_T002_F2620260917141755_T002_00A.jpg/foto1_09.jpg"
+  },
+  "san_francisco/F26/B": {
+   "rojo": 75,
+   "amarillo": 3,
+   "verde": 11,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F26_F2620260915165722_T000_F2620260915165722_T000_00B.jpg/foto1_12.jpg"
+  },
+  "san_francisco/F28/B": {
+   "rojo": 74,
+   "amarillo": 3,
+   "verde": 14,
+   "frame": "datos/casos/gvialblobcontainer_FOTOS_san_francisco_3_F28_F2820260913145729_T000_F2820260913145729_T000_00B.jpg/foto1_12.jpg"
+  }
+ }
+}

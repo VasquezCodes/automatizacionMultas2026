@@ -72,6 +72,16 @@ MARGEN_LAMPARA_SIN_ROI = 0.2
 # poco porque la mediana del TIR de cruce esta entre 3 y 5 segundos, o sea que los
 # frames del acta caen al PRINCIPIO del rojo en casi todos los casos; los unicos
 # que toca son los cruces tardios, que son justo los riesgosos.
+#
+# Y EL DESFASE NO TIENE EL MISMO SIGNO EN TODAS LAS CAMARAS. Mirado a ojo el 20/09
+# en dos rafagas locales de Florencio Varela: en `BA4/A`, con rojo de 37 s, la
+# lampara sigue en rojo con TIR 37.0, muestra rojo y amarillo juntos con 38.0 y
+# 39.0, y recien esta en verde con 40.0; en `BA3/A`, rojo de 34 s, sigue en rojo
+# con 35.0. O sea que el contador sigue contando hasta 3 s DESPUES del rojo
+# nominal, mientras que en FV5 la luz ya habia cambiado antes de llegar. Por eso
+# ni este margen ni la guarda del cruce (`_tir_del_cruce_imposible`) pueden tener
+# una tolerancia unica: un cruce con TIR entre el rojo y el rojo + 3 va a revision
+# y lo decide una persona mirando la lampara.
 MARGEN_FIN_ROJO = 2.0
 
 
