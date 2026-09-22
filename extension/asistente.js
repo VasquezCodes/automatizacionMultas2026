@@ -661,12 +661,13 @@ const SE_SALTEAN_SOLAS = new Set(["REVISION", "NO_INFRACCION"])
  * registro mide cuántas veces el criterio de una persona coincide con el veredicto.
  * `Siguiente` y `Anular` siguen solos: no cambian con esta llave.
  *
- * Estuvo APAGADA del 20/09 al 21/09 por decisión del dueño, para probar lo nuevo
- * —foto1 antes de la línea, el lector de fases, el motivo de la salida— contra su
- * propio criterio. Aprobó a mano las 11 actas que el bot le preparó, sin rechazar
- * ninguna, y la volvió a encender. Se cambia acá y se recarga la extensión.
+ * APAGADA desde el 22/09 por decisión del dueño. Estuvo apagada del 20 al 21/09
+ * para probar lo nuevo, se encendió, y ese mismo día la auditoría de lo aprobado
+ * encontró una foto1 en amarillo, dos oficiales y cuatro multas duplicadas: los
+ * arreglos entraron, pero el dueño prefiere que la multa la emita su clic. Se
+ * cambia acá y se recarga la extensión.
  */
-const APRUEBA_SOLO = true
+const APRUEBA_SOLO = false
 
 /**
  * Qué hace el asistente con un veredicto ya analizado.
