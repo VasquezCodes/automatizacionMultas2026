@@ -18,9 +18,10 @@ y recorta la patente. Después decide:
   Tu clic se anota como `APROBADO` a secas, y con eso el registro mide cuántas
   veces coincidís con el veredicto. Si el caso tiene más de un acta, después de
   cada "Aprobar y Generar otra" el asistente carga la siguiente y vuelve a
-  esperar. Cuando el acta queda lista **suena un aviso fuerte**, para que lo
-  oigas desde otra ventana. Si el navegador tiene el audio bloqueado, el panel
-  lo dice y el aviso suena con tu próximo clic en la página.
+  esperar. Cuando el acta queda lista **suena un aviso**, para que lo oigas
+  desde otra ventana; el volumen se ajusta en `VOLUMEN_DEL_AVISO` de
+  `asistente.js`. Si el navegador tiene el audio bloqueado, el panel lo dice y
+  el aviso suena con tu próximo clic en la página.
 - **ANULAR** → aprieta **Anular** con el motivo del portal. Cierra el expediente y
   no se deshace; sigue siendo automático con la llave apagada.
 - **REVISIÓN** o **NO INFRACCIÓN** → aprieta **Siguiente**, que no rechaza:

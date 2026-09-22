@@ -1089,13 +1089,16 @@ test("avisaConSonido: suena solo cuando el acta queda PREPARADA esperando el cli
   }
 })
 
-test("partituraDeAviso: fuerte, larga y aguda, para oirse desde otra ventana", () => {
+test("partituraDeAviso: se oye desde otra ventana sin reventar las orejas", () => {
+  // La primera version iba a todo volumen con onda cuadrada, y el dueno la
+  // describio asi: "me revento las orejas". Un cuarto del volumen y onda suave.
   const notas = partituraDeAviso()
   assert.ok(notas.length >= 6, "varios pitidos, no uno solo")
   for (const n of notas) {
     assert.ok(n.hz >= 700 && n.hz <= 1500, `frecuencia audible en parlantes chicos: ${n.hz}`)
     assert.ok(n.dura > 0 && n.desde >= 0)
-    assert.strictEqual(n.volumen, 1, "a todo volumen")
+    assert.ok(n.volumen >= 0.15 && n.volumen <= 0.35, `volumen moderado: ${n.volumen}`)
+    assert.strictEqual(n.onda, "sine", "onda suave, sin los armonicos de la cuadrada")
   }
   const fin = Math.max(...notas.map((n) => n.desde + n.dura))
   assert.ok(fin >= 1.5 && fin <= 4, `dura entre 1.5 y 4 s, dura ${fin}`)

@@ -783,17 +783,21 @@ function avisaConSonido(que) {
 /**
  * La partitura del aviso: qué suena y cuándo, en segundos desde el arranque.
  *
- * Dos tonos alternados, agudos y a todo volumen, dos veces. Agudos porque los
- * parlantes de una notebook casi no reproducen graves; a todo volumen porque el
- * pedido fue "un sonido fuerte", para oírlo desde otra ventana. Pura, para que el
- * test pueda afirmar que es fuerte y larga sin reproducir nada.
+ * Dos tonos alternados, agudos, dos veces. Agudos porque los parlantes de una
+ * notebook casi no reproducen graves. La primera versión iba a todo volumen con
+ * onda cuadrada —"un sonido fuerte", decía el pedido— y el dueño la describió
+ * así: "me reventó las orejas". Quedó a un cuarto del volumen y con onda
+ * senoidal, que no tiene los armónicos que hacen chirriar a la cuadrada. Para
+ * subirlo o bajarlo, `VOLUMEN_DEL_AVISO`. Pura, para poder probarla.
  */
+const VOLUMEN_DEL_AVISO = 0.25
+
 function partituraDeAviso() {
   const notas = []
   let t = 0
   for (let vuelta = 0; vuelta < 2; vuelta++) {
     for (const hz of [880, 1175, 880, 1175]) {
-      notas.push({ hz, desde: t, dura: 0.22, volumen: 1 })
+      notas.push({ hz, desde: t, dura: 0.22, volumen: VOLUMEN_DEL_AVISO, onda: "sine" })
       t += 0.26
     }
     t += 0.35
@@ -824,10 +828,16 @@ function sonarAviso(partitura = partituraDeAviso()) {
       for (const n of partitura) {
         const osc = audio.createOscillator()
         const gain = audio.createGain()
-        osc.type = "square"
+        osc.type = n.onda || "sine"
         osc.frequency.value = n.hz
-        gain.gain.setValueAtTime(n.volumen, ahora + n.desde)
-        gain.gain.setValueAtTime(0, ahora + n.desde + n.dura)
+        // Sube y baja en 15 ms en vez de arrancar de golpe: el corte seco es el
+        // "clic" que suena a golpe en el parlante.
+        const desde = ahora + n.desde
+        const hasta = desde + n.dura
+        gain.gain.setValueAtTime(0, desde)
+        gain.gain.linearRampToValueAtTime(n.volumen, desde + 0.015)
+        gain.gain.setValueAtTime(n.volumen, hasta - 0.015)
+        gain.gain.linearRampToValueAtTime(0, hasta)
         osc.connect(gain).connect(audio.destination)
         osc.start(ahora + n.desde)
         osc.stop(ahora + n.desde + n.dura + 0.01)
