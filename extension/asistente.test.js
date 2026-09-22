@@ -21,6 +21,8 @@ const {
   desenlaceDelBot,
   actaTrasElClic,
   APRUEBA_SOLO,
+  avisaConSonido,
+  partituraDeAviso,
   actasDelCaso,
   actaCargable,
   secuenciaDeBotones,
@@ -1070,4 +1072,36 @@ test("opcionDeMotivo: elige el 236 del combo real del portal", () => {
   assert.strictEqual(
     opcionDeMotivo(comboDeMotivos(), "VEHICULO_OFICIAL").textContent,
     "Vehículos Oficiales")
+})
+
+
+// --- el aviso sonoro cuando un acta queda esperando el clic --------------------
+//
+// Con la aprobacion manual el bot se frena y espera. Si el operador esta en otra
+// ventana no se entera, y el caso queda abierto. Pidio un sonido fuerte.
+
+
+test("avisaConSonido: suena solo cuando el acta queda PREPARADA esperando el clic", () => {
+  assert.strictEqual(avisaConSonido("PREPARAR"), true)
+  // Lo que el bot resuelve solo no necesita a nadie: no molesta.
+  for (const que of ["APROBAR", "SALTEAR", "ANULAR", null]) {
+    assert.strictEqual(avisaConSonido(que), false, que)
+  }
+})
+
+test("partituraDeAviso: fuerte, larga y aguda, para oirse desde otra ventana", () => {
+  const notas = partituraDeAviso()
+  assert.ok(notas.length >= 6, "varios pitidos, no uno solo")
+  for (const n of notas) {
+    assert.ok(n.hz >= 700 && n.hz <= 1500, `frecuencia audible en parlantes chicos: ${n.hz}`)
+    assert.ok(n.dura > 0 && n.desde >= 0)
+    assert.strictEqual(n.volumen, 1, "a todo volumen")
+  }
+  const fin = Math.max(...notas.map((n) => n.desde + n.dura))
+  assert.ok(fin >= 1.5 && fin <= 4, `dura entre 1.5 y 4 s, dura ${fin}`)
+  // Sin solapes: cada nota arranca cuando termino la anterior o despues.
+  const orden = [...notas].sort((a, b) => a.desde - b.desde)
+  for (let i = 1; i < orden.length; i++) {
+    assert.ok(orden[i].desde >= orden[i - 1].desde + orden[i - 1].dura - 1e-9)
+  }
 })

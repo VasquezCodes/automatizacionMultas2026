@@ -759,12 +759,94 @@ async function decidirSolo(mio = generacion) {
     else if (que === "PREPARAR") prepararParaAprobar()
     else if (que === "SALTEAR") await saltearSolo()
     else if (que === "ANULAR") await anularSolo()
+    // Despues de dejar el acta lista, y no antes: el sonido es un adorno del
+    // flujo, y si algo de arriba revienta el panel tiene que decirlo primero.
+    if (avisaConSonido(que)) sonarAviso()
   } catch (e) {
     // Nada puede dejar un caso abierto sin que se note. Si algo revienta acá el
     // bot se detiene en ese caso —no aprieta nada, porque no sabe en qué estado
     // quedó el formulario— pero lo dice en el panel en vez de quedarse mudo.
     sumarAlResultado(`Me quedé a mitad de camino (${e.message}). Terminá a mano.`)
     pintar()
+  }
+}
+
+/**
+ * Si un desenlace del bot tiene que avisarse con sonido: solo cuando el acta
+ * queda PREPARADA y el bot se frena a esperar el clic. Lo que resuelve solo no
+ * necesita a nadie. Pura, para probarla.
+ */
+function avisaConSonido(que) {
+  return que === "PREPARAR"
+}
+
+/**
+ * La partitura del aviso: qué suena y cuándo, en segundos desde el arranque.
+ *
+ * Dos tonos alternados, agudos y a todo volumen, dos veces. Agudos porque los
+ * parlantes de una notebook casi no reproducen graves; a todo volumen porque el
+ * pedido fue "un sonido fuerte", para oírlo desde otra ventana. Pura, para que el
+ * test pueda afirmar que es fuerte y larga sin reproducir nada.
+ */
+function partituraDeAviso() {
+  const notas = []
+  let t = 0
+  for (let vuelta = 0; vuelta < 2; vuelta++) {
+    for (const hz of [880, 1175, 880, 1175]) {
+      notas.push({ hz, desde: t, dura: 0.22, volumen: 1 })
+      t += 0.26
+    }
+    t += 0.35
+  }
+  return notas
+}
+
+/** Un solo contexto de audio para toda la página: crearlos por aviso los agota. */
+let audio = null
+
+/**
+ * Hace sonar el aviso. Nunca tira: el sonido es un adorno del flujo y un error
+ * acá no puede dejar un caso a medio preparar.
+ *
+ * El navegador puede tener el audio SUSPENDIDO hasta que la persona toque la
+ * página (política de autoplay). En este portal casi nunca pasa —el operador
+ * aprieta botones todo el tiempo y Chrome recuerda que interactuó con el
+ * dominio—, pero si pasa, se avisa en el panel y el aviso suena con el primer
+ * clic que haga en la página.
+ */
+function sonarAviso(partitura = partituraDeAviso()) {
+  try {
+    const Contexto = window.AudioContext || window.webkitAudioContext
+    if (!Contexto) return
+    if (!audio) audio = new Contexto()
+    const tocar = () => {
+      const ahora = audio.currentTime + 0.05
+      for (const n of partitura) {
+        const osc = audio.createOscillator()
+        const gain = audio.createGain()
+        osc.type = "square"
+        osc.frequency.value = n.hz
+        gain.gain.setValueAtTime(n.volumen, ahora + n.desde)
+        gain.gain.setValueAtTime(0, ahora + n.desde + n.dura)
+        osc.connect(gain).connect(audio.destination)
+        osc.start(ahora + n.desde)
+        osc.stop(ahora + n.desde + n.dura + 0.01)
+      }
+    }
+    if (audio.state === "suspended") {
+      audio.resume().then(() => {
+        if (audio.state === "running") tocar()
+        else {
+          sumarAlResultado("(El navegador bloqueó el sonido: suena con tu próximo clic en la página.)")
+          pintar()
+          document.addEventListener("click", () => audio.resume().then(tocar), { once: true })
+        }
+      })
+      return
+    }
+    tocar()
+  } catch (e) {
+    console.warn("triage: no pude hacer sonar el aviso", e)
   }
 }
 
@@ -1507,6 +1589,8 @@ if (typeof module !== "undefined" && module.exports) {
     desenlaceDelBot,
     actaTrasElClic,
     APRUEBA_SOLO,
+    avisaConSonido,
+    partituraDeAviso,
     actasDelCaso,
     actaCargable,
     secuenciaDeBotones,
