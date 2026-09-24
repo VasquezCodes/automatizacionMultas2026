@@ -15,7 +15,13 @@ const {
   esperarOpciones,
   encuadreDelPreview,
   ANCHO_ESTANDAR,
-  HOLGURA_SOBRE_LA_CHAPA
+  HOLGURA_SOBRE_LA_CHAPA,
+  leerFormulario,
+  framesDisponibles,
+  escribirFrame,
+  escribirDominio,
+  regionDelPreview,
+  hayAvisoDelPortal
 } = require("./portal.js")
 
 test("saca el indice de frame del nombre del archivo", () => {
@@ -297,4 +303,151 @@ test("recortadorDe: si aparece uno nuevo despues del click, ese si", () => {
   )
   assert.ok(r, "el nuevo es el nuestro")
   assert.strictEqual(r.img.src, "x/copia_de_la_2.jpg")
+})
+
+
+// --- lo que la mesa de revision lee y escribe -------------------------------
+
+const RUTA = "FOTOS/florencio_varela/3/186/18620260924143835_T002"
+
+/** Un desplegable del portal: el valor de cada opcion es la ruta del archivo. */
+function desplegable(indices, elegido = null) {
+  const valorDe = (i) => `${RUTA}_${String(i).padStart(2, "0")}B.jpg`
+  return {
+    options: [{ value: "", textContent: "Seleccione..." },
+      ...indices.map((i) => ({ value: valorDe(i), textContent: String(i) }))],
+    value: elegido === null ? "" : valorDe(elegido),
+    style: {},
+    dispatchEvent: () => true
+  }
+}
+
+function documentoDelFormulario(campos) {
+  const porSelector = {
+    "#camara": campos.camara, "#dominio": campos.dominio,
+    "#foto1": campos.foto1, "#foto2": campos.foto2,
+    "#fotoVideoDesde": campos.fotoVideoDesde, "#fotoVideoHasta": campos.fotoVideoHasta
+  }
+  return { querySelector: (sel) => porSelector[sel] || null, querySelectorAll: () => [] }
+}
+
+/** Como `conDocumento`, pero espera: `finally` corre antes de que termine lo async. */
+async function conDocumentoAsync(doc, fn) {
+  const antes = global.document
+  global.document = doc
+  try {
+    return await fn()
+  } finally {
+    global.document = antes
+  }
+}
+
+test("leerFormulario: los frames salen como indice, no como ruta", async () => {
+  const f = [17, 18, 22, 23]
+  const doc = documentoDelFormulario({
+    camara: { value: "B" }, dominio: { value: "MTJ110" },
+    foto1: desplegable(f, 18), foto2: desplegable(f, 22),
+    fotoVideoDesde: desplegable(f, 17), fotoVideoHasta: desplegable(f, 23)
+  })
+  assert.deepStrictEqual(await conDocumentoAsync(doc, () => leerFormulario()), {
+    camara: "B", dominio: "MTJ110", foto1: 18, foto2: 22, fotoVideoDesde: 17, fotoVideoHasta: 23
+  })
+})
+
+test("leerFormulario: un campo vacio o que no existe es null, no un frame", async () => {
+  const doc = documentoDelFormulario({ camara: { value: "" }, foto1: desplegable([1, 2]) })
+  const f = await conDocumentoAsync(doc, () => leerFormulario())
+  assert.strictEqual(f.foto1, null)
+  assert.strictEqual(f.dominio, null)
+  assert.strictEqual(f.camara, null)
+})
+
+test("framesDisponibles: solo los frames, sin repetir y en orden", async () => {
+  const doc = documentoDelFormulario({ foto1: desplegable([22, 17, 18, 17]) })
+  assert.deepStrictEqual(await conDocumentoAsync(doc, () => framesDisponibles()), [17, 18, 22])
+})
+
+test("escribirFrame: elige la opcion por el indice y la deja escrita", async () => {
+  const select = desplegable([17, 18, 22], 18)
+  const r = await conDocumentoAsync(documentoDelFormulario({ foto1: select }),
+    () => escribirFrame("foto1", 17, { espera: 0 }))
+  assert.deepStrictEqual(r, { ok: true, motivo: null })
+  assert.strictEqual(indiceDeOpcion(select.value), 17)
+})
+
+test("escribirFrame: un frame que no esta entre las opciones no se escribe", async () => {
+  const select = desplegable([17, 18, 22], 18)
+  const r = await conDocumentoAsync(documentoDelFormulario({ foto1: select }),
+    () => escribirFrame("foto1", 40, { espera: 0 }))
+  assert.strictEqual(r.ok, false)
+  assert.match(r.motivo, /40/)
+  assert.strictEqual(indiceDeOpcion(select.value), 18, "no toco lo que habia")
+})
+
+test("escribirFrame: si el portal lo borra despues de escribirlo, lo dice", async () => {
+  // La recarga asincrona de los desplegables vacia lo recien escrito. La mesa
+  // tiene que mostrar lo que de verdad quedo, no lo que pidio.
+  const select = desplegable([17, 18, 22], 18)
+  select.dispatchEvent = () => {
+    setTimeout(() => { select.value = "" }, 0)
+    return true
+  }
+  const r = await conDocumentoAsync(documentoDelFormulario({ foto1: select }),
+    () => escribirFrame("foto1", 17, { espera: 20 }))
+  assert.strictEqual(r.ok, false)
+  assert.match(r.motivo, /borró/)
+})
+
+test("escribirDominio: escribe el texto tal cual se lo pasan", async () => {
+  const campo = { value: "MTJ110", style: {}, dispatchEvent: () => true }
+  const r = await conDocumentoAsync(documentoDelFormulario({ dominio: campo }),
+    () => escribirDominio("MTJ118"))
+  assert.deepStrictEqual(r, { ok: true, motivo: null })
+  assert.strictEqual(campo.value, "MTJ118")
+})
+
+test("escribirDominio: sin el campo en la pagina, lo dice", async () => {
+  const r = await conDocumentoAsync(documentoDelFormulario({}), () => escribirDominio("MTJ118"))
+  assert.strictEqual(r.ok, false)
+})
+
+test("regionDelPreview: es la cuenta de encuadreDelPreview al reves", () => {
+  // La mesa muestra el recorte que el portal TIENE, leido de su preview, no el
+  // que calculo el bot. Si esta cuenta se desvia, la mesa mostraria un recorte
+  // distinto del que va al acta.
+  const natural = { ancho: 2560, alto: 1440 }
+  const ventana = { ancho: 376, alto: 350 }
+  const enc = encuadreDelPreview([882, 895, 1150, 1012], ventana, natural)
+  const region = regionDelPreview(enc, natural, ventana)
+  enc.region.forEach((v, i) =>
+    assert.ok(Math.abs(region[i] - v) <= 2, `${region} contra ${enc.region}`))
+})
+
+test("regionDelPreview: un preview sin medidas no es un recorte", () => {
+  assert.strictEqual(regionDelPreview({ width: 0, height: 0, marginLeft: 0, marginTop: 0 },
+    { ancho: 2560, alto: 1440 }, { ancho: 376, alto: 350 }), null)
+})
+
+test("hayAvisoDelPortal: un aviso de bootbox abierto cuenta", async () => {
+  // Bootbox saca el modal del DOM al cerrarlo: si esta, esta abierto.
+  const doc = { querySelector: (sel) => (sel === ".bootbox" ? {} : null), querySelectorAll: () => [] }
+  assert.strictEqual(await conDocumentoAsync(doc, () => hayAvisoDelPortal()), true)
+})
+
+test("hayAvisoDelPortal: el dialogo de anulacion escondido no cuenta", async () => {
+  // jQuery UI deja el dialogo en el DOM con display:none. Contarlo escondería la
+  // mesa en cada caso, porque el dialogo de anulacion esta siempre.
+  const doc = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === ".ui-dialog" ? [{ style: { display: "none" } }] : [])
+  }
+  assert.strictEqual(await conDocumentoAsync(doc, () => hayAvisoDelPortal()), false)
+})
+
+test("hayAvisoDelPortal: un dialogo a la vista cuenta", async () => {
+  const doc = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === ".ui-dialog" ? [{ style: { display: "block" } }] : [])
+  }
+  assert.strictEqual(await conDocumentoAsync(doc, () => hayAvisoDelPortal()), true)
 })

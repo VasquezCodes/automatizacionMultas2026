@@ -546,6 +546,12 @@ function medidas(lienzo, rect, area, region, desde, hasta) {
   )
 }
 
+/** Alto sobre ancho de la ventana del preview del portal: la forma del recorte. */
+function proporcionDelPreview() {
+  const caja = document.getElementById("previewContainer")
+  return caja && caja.clientWidth ? caja.clientHeight / caja.clientWidth : 350 / 376
+}
+
 async function recortarPatente(indice, recuadro) {
   const img = miniaturaDelFrame(indice)
   if (!img) {
@@ -575,10 +581,7 @@ async function recortarPatente(indice, recuadro) {
   }
   const natural = { ancho: lienzo.naturalWidth, alto: lienzo.naturalHeight }
 
-  const caja = document.getElementById("previewContainer")
-  const proporcion =
-    caja && caja.clientWidth ? caja.clientHeight / caja.clientWidth : 350 / 376
-  const region = regionDeRecorte(recuadro, proporcion, natural)
+  const region = regionDeRecorte(recuadro, proporcionDelPreview(), natural)
 
   const rect = lienzo.getBoundingClientRect()
   const area = recortador.tracker.getBoundingClientRect()
@@ -697,10 +700,125 @@ async function sobrevivieron(puestos, { espera = 600, demorar = setTimeout } = {
   })
 }
 
+/* ---------------------------------------------------------------------------
+ * Lo que la mesa de revisión lee y escribe del formulario.
+ *
+ * La mesa muestra LO QUE EL PORTAL TIENE, no lo que propuso el bot: por eso lee
+ * de acá en cada pintada y escribe por el mismo `asignar` que usa el llenado.
+ * ------------------------------------------------------------------------- */
+
+/** Lo que el formulario tiene escrito AHORA, con los frames como índice. */
+function leerFormulario() {
+  const valor = (campo) => {
+    const e = document.querySelector(CAMPOS[campo])
+    return e && e.value ? e.value : null
+  }
+  const frame = (campo) => {
+    const i = indiceDeOpcion(valor(campo))
+    return i >= 0 ? i : null
+  }
+  return {
+    camara: valor("camara"),
+    dominio: valor("dominio"),
+    foto1: frame("foto1"),
+    foto2: frame("foto2"),
+    fotoVideoDesde: frame("fotoVideoDesde"),
+    fotoVideoHasta: frame("fotoVideoHasta")
+  }
+}
+
+/** Los frames que ofrece el desplegable, en orden: los únicos que se pueden elegir. */
+function framesDisponibles() {
+  const select = document.querySelector(CAMPOS.foto1)
+  if (!select) return []
+  const indices = [...select.options].map((o) => indiceDeOpcion(o.value)).filter((i) => i >= 0)
+  return [...new Set(indices)].sort((a, b) => a - b)
+}
+
+/**
+ * Escribe un frame en su desplegable y comprueba que quedó.
+ *
+ * Mismo cuidado que el llenado: la opción se elige por índice —el `value` es una
+ * ruta—, y se relee después, porque una recarga del portal puede vaciar lo recién
+ * escrito sin ninguna señal.
+ */
+async function escribirFrame(campo, indice, { espera = 300, demorar = setTimeout } = {}) {
+  const select = document.querySelector(CAMPOS[campo])
+  if (!select) return { ok: false, motivo: `no encontré el campo ${campo}` }
+  const opcion = [...select.options].find((o) => indiceDeOpcion(o.value) === indice)
+  if (!opcion) {
+    return { ok: false, motivo: `el frame ${indice} no está entre las opciones de ${campo}` }
+  }
+  asignar(select, opcion.value)
+  const [quedo] = await sobrevivieron([{ campo, indice, valor: opcion.value }], { espera, demorar })
+  return quedo.valor === null
+    ? { ok: false, motivo: `el portal borró ${campo} después de escribirlo` }
+    : { ok: true, motivo: null }
+}
+
+/** Escribe el dominio tal cual. La mesa ya lo pasa en mayúsculas y sin espacios. */
+function escribirDominio(texto) {
+  const campo = document.querySelector(CAMPOS.dominio)
+  if (!campo) return { ok: false, motivo: "no encontré el campo dominio" }
+  asignar(campo, texto)
+  return campo.value === texto
+    ? { ok: true, motivo: null }
+    : { ok: false, motivo: "el portal no tomó el dominio" }
+}
+
+/**
+ * La región del cuadro que muestra el preview: la cuenta de `encuadreDelPreview`
+ * al revés. `estilo` son las medidas del `#preview` en píxeles.
+ */
+function regionDelPreview(estilo, natural, ventana) {
+  const { width, height, marginLeft, marginTop } = estilo
+  const valido = width > 0 && height > 0 && natural.ancho > 0 && natural.alto > 0 &&
+    ventana.ancho > 0 && ventana.alto > 0
+  if (!valido) return null
+  const ex = width / natural.ancho
+  const ey = height / natural.alto
+  const x1 = -marginLeft / ex
+  const y1 = -marginTop / ey
+  return [Math.round(x1), Math.round(y1),
+          Math.round(x1 + ventana.ancho / ex), Math.round(y1 + ventana.alto / ey)]
+}
+
+/** El recorte que el portal va a mandar con el acta, o `null` si no hay. */
+function leerRecorte() {
+  const preview = document.getElementById("preview")
+  const caja = document.getElementById("previewContainer")
+  if (!preview || !caja || !preview.getAttribute("src")) return null
+  const px = (v) => parseFloat(v) || 0
+  const region = regionDelPreview(
+    { width: px(preview.style.width), height: px(preview.style.height),
+      marginLeft: px(preview.style.marginLeft), marginTop: px(preview.style.marginTop) },
+    { ancho: preview.naturalWidth, alto: preview.naturalHeight },
+    { ancho: caja.clientWidth, alto: caja.clientHeight }
+  )
+  return region ? { url: preview.src, region } : null
+}
+
+/**
+ * Si el portal tiene abierto un aviso propio (bootbox) o un diálogo de jQuery UI.
+ * La mesa se corre cuando pasa: tapa la página entera y el aviso quedaría abajo.
+ */
+function hayAvisoDelPortal() {
+  if (document.querySelector(".bootbox")) return true
+  return [...document.querySelectorAll(".ui-dialog")].some((d) => d.style.display !== "none")
+}
+
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
 // rama no existe y el archivo se comporta como un content script normal.
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    leerFormulario,
+    framesDisponibles,
+    escribirFrame,
+    escribirDominio,
+    regionDelPreview,
+    leerRecorte,
+    hayAvisoDelPortal,
+    proporcionDelPreview,
     indiceDeOpcion,
     decidirCamara,
     decidirDominio,
