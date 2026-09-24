@@ -263,6 +263,12 @@ Recalibrar la línea de una cámara conserva su `zoom_semaforo`, igual que conse
      mensaje del portal**, y **no** se aprieta Siguiente. Si una aprobación de una
      persona no prosperó, tiene que verla. El bot, en cambio, saltea: esa
      diferencia es a propósito.
+   - Con **"Aprobar y seguir"**, el caso no avanza porque sigue la misma ráfaga. Si
+     el aviso es de éxito o no hay aviso, se carga la acta siguiente y la mesa
+     vuelve a aparecer con ella. Si el portal contesta otra cosa, incluida
+     "repetida", la mesa vuelve a aparecer con ese mensaje y decide la persona.
+   - La mesa **nunca se reabre sobre otro caso**. Antes de abrirse comprueba que la
+     ráfaga en pantalla sea la misma para la que se preparó el acta.
 
 La cola del proceso (cerrar el aviso, detectar la repetida, comprobar que el caso
 avanzó) sale de `aprobarSolo` a una función compartida, para que el camino del bot
@@ -298,6 +304,9 @@ foto, y el dominio que entra es el que esa persona vio y confirmó.
   - `vehiculo`, en `Acta` y en `Veredicto`: lista de `{"frame", "caja"}` con la caja
     del infractor en cada frame donde lo vio el seguimiento (`traza.detecciones`),
     en píxeles enteros del cuadro original.
+  - En `Acta`, además, `frame_cruce`, `tir` y `pasado_foto1` de ESE vehículo. Hoy
+    solo los tiene el veredicto, que es la copia de la primera acta, y el encabezado
+    y los avisos de la segunda acta en adelante los necesitan.
   - `tir_por_frame`, en `Veredicto`: lista de `{"frame", "tir"}` con el TIR
     determinado de cada frame, recuperados por aritmética incluidos. Un frame que
     no está es un frame sin determinar.
@@ -318,19 +327,29 @@ foto, y el dominio que entra es el que esa persona vio y confirmó.
 
 ## Cambios en la extensión
 
-- **`mesa.js`** (nuevo): la mesa entera. Se dibuja dentro de un **Shadow DOM**, para
-  que el CSS del portal (Bootstrap, jQuery UI) y el de la mesa no se pisen. Las
-  funciones puras se exportan para probarlas con `node --test`, igual que en los
-  otros archivos. Por ejemplo:
-  - la región del vehículo;
-  - la región del zoom del semáforo;
-  - el frame anterior o siguiente entre los disponibles;
-  - la lista de cambios contra el bot;
-  - los avisos de "Para mirar" y de frames dudosos;
-  - el texto del botón Aprobar.
-- **`mesa.css`** (nuevo): los estilos de la mesa, cargados dentro del Shadow DOM.
-  Por eso van en `web_accessible_resources` del manifiesto.
-- **`mesa.test.js`** (nuevo).
+- **Tres archivos nuevos, separados por responsabilidad:**
+  - **`mesa_modelo.js`:** todo lo que se calcula sin tocar el DOM. Se exporta para
+    probarlo con `node --test`, igual que los otros archivos. Por ejemplo:
+    - la región del vehículo;
+    - la región del zoom del semáforo;
+    - el frame anterior o siguiente entre los disponibles;
+    - la lista de cambios contra el bot;
+    - los avisos de "Para mirar" y de frames dudosos;
+    - el texto del botón Aprobar.
+  - **`mesa_vista.js`:** las piezas de DOM (crear elementos sin `innerHTML`,
+    mostrar una parte de un frame, dibujar el recuadro y las líneas) y el **visor**
+    donde se arrastra el rectángulo de la chapa o del semáforo.
+  - **`mesa.js`:** la pantalla, su estado y sus botones.
+- **`mesa.css`** (nuevo): los estilos, **inyectados por el manifiesto como
+  `estilos.css`** y acotados a los contenedores `#triage-mesa` y `#triage-visor`.
+  **No se usa Shadow DOM**: el CSS que inyecta el manifiesto no llega adentro de un
+  Shadow DOM, y cargarlo de otra forma quedaría sujeto a la política de seguridad
+  (CSP) del portal, que no está medida. El panel actual ya convive así con el
+  portal.
+- **`mesa.test.js`** (nuevo): las pruebas de `mesa_modelo.js`.
+- **Un banco de pruebas** (`extension/banco/` y `scripts/banco_mesa.py`): monta la
+  mesa sobre un caso real archivado, con un portal de mentira, fuera del manifiesto.
+  Los datos que genera tienen fotos y patentes reales, así que quedan fuera de git.
 - **`asistente.js`:**
   - abre la mesa en `prepararParaAprobar` y cuando termina de cargar la acta
     siguiente, y la cierra en `alAparecer`;
@@ -371,6 +390,10 @@ Todos terminan en que la persona sigue pudiendo trabajar. En el peor caso es con
   se vea.
 - **El servicio no responde al guardar una corrección, el semáforo o el padrón:** se
   avisa y **no se frena la aprobación**. Son datos para medir, no parte del acta.
+- **La mesa revienta al abrirse:** el acta queda preparada en el portal como hoy,
+  el panel chico dice "Acta lista" y lo que falló. Nada se aprueba por eso.
+- **Hay una llave para apagarla**, `MESA_ENCENDIDA` en `asistente.js`, como
+  `APRUEBA_SOLO`. Apagada, todo vuelve a funcionar como antes de la mesa.
 
 ## Pruebas
 
