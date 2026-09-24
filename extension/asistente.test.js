@@ -46,7 +46,15 @@ const {
   ID_APROBAR,
   ID_APROBAR_Y_GENERAR_OTRA,
   SELECTOR_DESENLACES,
-  DESENLACES
+  DESENLACES,
+  motivosDelMenu,
+  motivoConocido,
+  destinoTrasAprobar,
+  esAvisoDeExito,
+  planDeAprobacion,
+  mesaCorrespondeAlCaso,
+  aprobarDesdeLaMesa,
+  siguienteDesdeLaMesa
 } = require("./asistente.js")
 
 test("escaparHtml deja intacto el texto sin caracteres especiales", () => {
@@ -1107,4 +1115,137 @@ test("partituraDeAviso: se oye desde otra ventana sin reventar las orejas", () =
   for (let i = 1; i < orden.length; i++) {
     assert.ok(orden[i].desde >= orden[i - 1].desde + orden[i - 1].dura - 1e-9)
   }
+})
+
+// --- la mesa de revision -------------------------------------------------------
+
+async function conGlobales(globales, fn) {
+  const antes = {}
+  for (const [nombre, valor] of Object.entries(globales)) {
+    antes[nombre] = global[nombre]
+    global[nombre] = valor
+  }
+  try {
+    return await fn()
+  } finally {
+    for (const [nombre, valor] of Object.entries(antes)) global[nombre] = valor
+  }
+}
+
+test("MOTIVOS_DE_ANULACION: los 14 del portal, cada uno por codigo y confirmado por texto", () => {
+  for (const [codigo, texto] of MOTIVOS) {
+    const clave = Object.keys(MOTIVOS_DE_ANULACION).find((c) => MOTIVOS_DE_ANULACION[c].codigo === codigo)
+    assert.ok(clave, `falta el motivo ${codigo} ${texto}`)
+    assert.strictEqual(opcionDeMotivo(comboDeMotivos(), clave).value, codigo, texto)
+  }
+})
+
+test("MOTIVOS_DE_ANULACION: cada raiz reconoce un solo motivo del combo", () => {
+  // Una raiz que reconoce dos textos confirma el codigo equivocado cuando el
+  // portal renumera: "Vehículos Oficiales" y "Vehículos adelantados" empiezan igual.
+  for (const [clave, motivo] of Object.entries(MOTIVOS_DE_ANULACION)) {
+    const reconoce = MOTIVOS.filter(([, texto]) => motivo.raiz.test(texto))
+    assert.strictEqual(reconoce.length, 1, `${clave} reconoce ${reconoce.map(([, t]) => t)}`)
+  }
+})
+
+test("motivosDelMenu: los 14, con Vehículos Oficiales primero", () => {
+  const menu = motivosDelMenu()
+  assert.strictEqual(menu.length, 14)
+  assert.deepStrictEqual(menu[0], { clave: "VEHICULO_OFICIAL", texto: "Vehículos Oficiales" })
+  assert.ok(menu.every((m) => motivoConocido(m.clave) && m.texto))
+})
+
+test("destinoTrasAprobar: la ultima acta se comprueba, o se anula si el portal dice repetida", () => {
+  assert.strictEqual(destinoTrasAprobar({ aviso: "Se generó correctamente la infracción", quedanActas: false }), "COMPROBAR")
+  assert.strictEqual(destinoTrasAprobar({ aviso: "", quedanActas: false }), "COMPROBAR")
+  assert.strictEqual(destinoTrasAprobar({ aviso: "Infracción repetida", quedanActas: false }), "ANULAR_REPETIDA")
+  assert.strictEqual(destinoTrasAprobar({ aviso: "Error inesperado", quedanActas: false }), "COMPROBAR")
+})
+
+test("destinoTrasAprobar: con actas por delante, solo sigue si el portal no se quejo", () => {
+  assert.strictEqual(destinoTrasAprobar({ aviso: "Se generó correctamente la infracción", quedanActas: true }), "SIGUIENTE_ACTA")
+  assert.strictEqual(destinoTrasAprobar({ aviso: "", quedanActas: true }), "SIGUIENTE_ACTA")
+  assert.strictEqual(destinoTrasAprobar({ aviso: "Infracción repetida", quedanActas: true }), "MOSTRAR")
+  assert.strictEqual(destinoTrasAprobar({ aviso: "Debe completar el dominio", quedanActas: true }), "MOSTRAR")
+})
+
+test("esAvisoDeExito: reconoce el aviso de acta generada", () => {
+  assert.ok(esAvisoDeExito("Se generó correctamente la infracción"))
+  assert.ok(!esAvisoDeExito("Infracción repetida"))
+  assert.ok(!esAvisoDeExito(undefined))
+})
+
+test("actasDelCaso: el acta unica lleva tambien la caja, el cruce y la chapa del vehiculo", () => {
+  const v = {
+    formulario: { foto1: 3 }, recuadro_patente: { frame: 3, caja: [1, 2, 3, 4] },
+    vehiculo: [{ frame: 3, caja: [5, 6, 7, 8] }], frame_cruce: 4, tir: 1.2, pasado_foto1: 0.1,
+    patente: "AB123CD", patente_score: 0.95, lecturas_patente: [{ frame: 3 }]
+  }
+  const [acta] = actasDelCaso(v)
+  assert.deepStrictEqual(acta.vehiculo, v.vehiculo)
+  assert.strictEqual(acta.frame_cruce, 4)
+  assert.strictEqual(acta.tir, 1.2)
+  assert.strictEqual(acta.pasado_foto1, 0.1)
+  assert.strictEqual(acta.patente_score, 0.95)
+  assert.deepStrictEqual(acta.lecturas_patente, [{ frame: 3 }])
+})
+
+test("planDeAprobacion: un acta sola se cierra con Aprobar", () => {
+  const plan = planDeAprobacion({ veredicto: { formulario: { foto1: 3 }, recuadro_patente: {} }, filaDeLaMesa: 7 })
+  assert.strictEqual(plan.idBoton, ID_APROBAR)
+  assert.strictEqual(plan.quedanActas, false)
+  assert.strictEqual(plan.fila, 7)
+  assert.strictEqual(plan.acta, 0)
+})
+
+test("planDeAprobacion: con actas por delante, Aprobar y Generar otra, y cual sigue", () => {
+  const v = { actas: [actaLlena(3), actaLlena(9)], formulario: actaLlena(3).formulario }
+  const plan = planDeAprobacion({ veredicto: v, actasCargadas: 1, filaDeLaMesa: 7 })
+  assert.strictEqual(plan.idBoton, ID_APROBAR_Y_GENERAR_OTRA)
+  assert.strictEqual(plan.siguiente.formulario.foto1, 9)
+})
+
+test("planDeAprobacion: la segunda acta se anota contra la fila del caso aunque fila_id ya no este", () => {
+  // El escuchador borra `fila_id` al anotar el primer clic. Sin la fila guardada
+  // al preparar el acta, las correcciones de la segunda se perdian.
+  const v = { actas: [actaLlena(3), actaLlena(9)], formulario: actaLlena(3).formulario }
+  const plan = planDeAprobacion({ veredicto: v, actasCargadas: 2, fila_id: null, filaDeLaMesa: 7 })
+  assert.strictEqual(plan.idBoton, ID_APROBAR)
+  assert.strictEqual(plan.fila, 7)
+  assert.strictEqual(plan.acta, 1)
+})
+
+test("mesaCorrespondeAlCaso: nunca sobre otra rafaga", () => {
+  // Una aprobacion lenta puede terminar cuando el portal ya paso al caso
+  // siguiente: reabrir la mesa ahi mostraria un acta sobre las fotos de otro.
+  assert.strictEqual(mesaCorrespondeAlCaso({ eventoDeLaMesa: "caso-1" }, "caso-1"), true)
+  assert.strictEqual(mesaCorrespondeAlCaso({ eventoDeLaMesa: "caso-1" }, "caso-2"), false)
+  assert.strictEqual(mesaCorrespondeAlCaso(null, "caso-1"), false)
+  assert.strictEqual(mesaCorrespondeAlCaso({}, "caso-1"), false)
+})
+
+test("aprobarDesdeLaMesa: dos clics seguidos aprietan el boton del portal una sola vez", async () => {
+  // Dos clics son dos actas contra la misma persona por un solo cruce.
+  let clics = 0
+  const doc = { querySelector: (sel) => (sel === "#aprobarBtn" ? { click: () => { clics++ } } : null) }
+  const estadoActual = { veredicto: { formulario: { foto1: 3 }, recuadro_patente: {} }, filaDeLaMesa: 7 }
+  const lento = () => new Promise((listo) => setTimeout(() => listo(""), 30))
+  const cerrar = async () => ({ avanzo: true })
+  await conGlobales({
+    document: doc, cerrarMesa: () => {}, miniaturas: () => [], idEvento: () => "caso-1"
+  }, () => Promise.all([
+    aprobarDesdeLaMesa([], { estadoActual, esperarAviso: lento, cerrar }),
+    aprobarDesdeLaMesa([], { estadoActual, esperarAviso: lento, cerrar })
+  ]))
+  assert.strictEqual(clics, 1)
+})
+
+test("siguienteDesdeLaMesa: aprieta Siguiente una vez y cierra la mesa", async () => {
+  let clics = 0
+  let cerrada = false
+  const doc = { querySelector: (sel) => (sel === "#siguienteBtn" ? { click: () => { clics++ } } : null) }
+  await conGlobales({ document: doc, cerrarMesa: () => { cerrada = true } }, () => siguienteDesdeLaMesa())
+  assert.strictEqual(clics, 1)
+  assert.ok(cerrada)
 })

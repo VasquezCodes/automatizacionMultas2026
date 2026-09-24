@@ -12,10 +12,14 @@
       "js": [
         "portal.js",
         "contenido.js",
+        "mesa_modelo.js",
+        "mesa_vista.js",
+        "mesa.js",
         "asistente.js"
       ],
       "css": [
-        "estilos.css"
+        "estilos.css",
+        "mesa.css"
       ],
       "run_at": "document_idle"
     }
