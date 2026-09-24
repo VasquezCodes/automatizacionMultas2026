@@ -92,12 +92,18 @@ test("rectanguloEntre: da igual para que lado se arrastro", () => {
   assert.deepStrictEqual(rectanguloEntre({ x: 50, y: 80 }, { x: 10, y: 20 }), [10, 20, 50, 80])
 })
 
-test("estiloDeRecorte: la imagen se agranda y se corre para que se vea solo la region", () => {
+test("estiloDeRecorte: la imagen se recorta a la region, en porcentajes de su tamano", () => {
+  // Porcentajes y no pixeles: asi sirve aunque la imagen venga a otra resolucion,
+  // como las miniaturas del banco de pruebas.
   const e = estiloDeRecorte([640, 360, 1920, 1080], NATURAL)
-  assert.strictEqual(e.width, "200%")
-  assert.strictEqual(e.left, "-50%")
-  assert.strictEqual(e.top, "-50%")
+  assert.strictEqual(e.objectViewBox, "inset(25% 25% 25% 25%)")
   assert.strictEqual(e.aspectRatio, "1280 / 720")
+})
+
+test("estiloDeRecorte: cada lado sale de su borde del cuadro", () => {
+  // arriba 144/1440, derecha (2560-2048)/2560, abajo (1440-1008)/1440, izquierda 256/2560
+  assert.strictEqual(estiloDeRecorte([256, 144, 2048, 1008], NATURAL).objectViewBox,
+    "inset(10% 20% 30% 10%)")
 })
 
 test("cajaEnPorcentajes: el rectangulo dibujado encima, relativo a la region", () => {

@@ -12,6 +12,7 @@
  *   ?capa=frame:20 | anular | oficial
  *   ?editando=1               el dominio en edición
  *   ?sinCamara=1              cámara sin líneas ni semáforo marcado
+ *   ?zoom=x1,y1,x2,y2         cámara con el semáforo ya marcado ahí
  *   ?visor=recorte|semaforo   solo el visor; con &simular=1 arrastra solo
  *   ?semaforo=x1,y1,x2,y2     dónde está el semáforo, para simular su marca
  */
@@ -53,6 +54,8 @@ function actaDelBanco(v) {
 const camara = parametros.get("sinCamara")
   ? { clave: caso.camara.clave, linea: null, salida: [], zoom_semaforo: null }
   : { ...caso.camara }
+// ?zoom=x1,y1,x2,y2 simula una cámara con el semáforo ya marcado.
+if (parametros.get("zoom")) camara.zoom_semaforo = parametros.get("zoom").split(",").map(Number)
 
 const MOTIVOS_DEL_BANCO = [
   ["VEHICULO_OFICIAL", "Vehículos Oficiales"], ["SIN_DOMINIO", "Sin dominio u obstruido"],

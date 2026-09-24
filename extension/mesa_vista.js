@@ -57,8 +57,8 @@ function elSvg(tag, atributos = {}) {
 
 /**
  * Una parte de un frame, en grande. El contenedor tiene la forma de la región y la
- * imagen entera va agrandada y corrida adentro, en porcentajes: sirve a cualquier
- * tamaño y no hay que esperar a que la imagen cargue.
+ * imagen se recorta a ella con `object-view-box` (ver `estiloDeRecorte`): se
+ * dibuja del tamaño de su lugar, sin agrandar la imagen entera.
  *
  * `--tm-aspecto` le dice al CSS la forma de la región, para limitar el ancho por
  * el alto disponible sin deformarla.
@@ -66,7 +66,7 @@ function elSvg(tag, atributos = {}) {
 function imagenRecortada(url, region, natural, clase = "") {
   const e = estiloDeRecorte(region, natural)
   const img = imagenQueAvisa(url)
-  Object.assign(img.style, { width: e.width, left: e.left, top: e.top })
+  img.style.setProperty("object-view-box", e.objectViewBox)
   const caja = el("div", { clase: `tm-recorte ${clase}`.trim() }, img)
   caja.style.aspectRatio = e.aspectRatio
   caja.style.setProperty("--tm-aspecto", String((region[2] - region[0]) / (region[3] - region[1])))

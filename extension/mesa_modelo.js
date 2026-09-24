@@ -145,19 +145,23 @@ function rectanguloEntre(a, b) {
 }
 
 /**
- * Cómo poner la imagen entera para que se vea solo `region`: agrandada y corrida,
- * en porcentajes del contenedor, que lleva la forma de la región. Sirve a
- * cualquier tamaño y no hace falta esperar a que la imagen cargue.
+ * Cómo mostrar solo `region` de la imagen: `object-view-box` la recorta a esa
+ * región y la dibuja del tamaño de su lugar, que lleva la forma de la región. En
+ * porcentajes del tamaño natural, así sirve aunque la imagen venga a otra
+ * resolución, y no hace falta esperar a que cargue.
+ *
+ * Se probó primero agrandando la imagen entera y corriéndola dentro del
+ * contenedor. La chapa ampliada pedía un elemento de más de 4.000 píxeles de
+ * ancho, y con varios así Chrome se quedaba sin memoria de dibujo y mostraba las
+ * fotos en negro.
  */
 function estiloDeRecorte(region, natural) {
   const [x1, y1, x2, y2] = region
-  const w = x2 - x1
-  const h = y2 - y1
+  const pct = (v, total) => `${(v * 100) / total}%`
   return {
-    width: `${(natural.ancho / w) * 100}%`,
-    left: `${(-x1 / w) * 100}%`,
-    top: `${(-y1 / h) * 100}%`,
-    aspectRatio: `${w} / ${h}`
+    objectViewBox: `inset(${pct(y1, natural.alto)} ${pct(natural.ancho - x2, natural.ancho)} ` +
+      `${pct(natural.alto - y2, natural.alto)} ${pct(x1, natural.ancho)})`,
+    aspectRatio: `${x2 - x1} / ${y2 - y1}`
   }
 }
 

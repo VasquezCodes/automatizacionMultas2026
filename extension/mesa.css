@@ -168,15 +168,18 @@
   background: #000;
 }
 
-/* `max-width: none` con !important: si el portal limita las imágenes al ancho
-   de su contenedor, la imagen agrandada del recorte queda chica y se ve otra
-   parte del cuadro. */
+/* La imagen ocupa el contenedor entero y `object-view-box` —puesto desde
+   mesa_vista.js— la recorta a la región. Los `max-*` con !important: si el portal
+   limita las imágenes, la región saldría deformada. */
 :is(#triage-mesa, #triage-visor) .tm-recorte > img {
   position: absolute;
+  inset: 0;
   display: block;
-  height: auto;
+  width: 100%;
+  height: 100%;
   max-width: none !important;
   max-height: none !important;
+  object-fit: fill;
   border: 0;
   user-select: none;
   -webkit-user-drag: none;
