@@ -1,0 +1,732 @@
+/* Mesa de revisión: pantalla completa sobre el portal para aprobar el acta que
+   el bot dejó preparada. Ver extension/mesa.js.
+
+   TODO LLEVA EL ID ADELANTE: #triage-mesa, #triage-visor o #triage-volver-mesa.
+   El portal es Bootstrap + jQuery UI. Sin el id, sus reglas de h3, p, label o img
+   le ganarían a las de acá, y las de acá podrían alcanzar al portal. Por la misma
+   razón las clases tienen prefijo tm-. */
+
+#triage-mesa,
+#triage-visor {
+  --tm-fondo: #0b0f17;
+  --tm-panel: #111827;
+  --tm-borde: #1f2937;
+  --tm-linea: #374151;
+  --tm-texto: #e5e7eb;
+  --tm-tenue: #9ca3af;
+  --tm-rojo: #f87171;
+  --tm-amarillo: #fbbf24;
+  --tm-celeste: #22d3ee;
+  --tm-naranja: #fb923c;
+  --tm-verde: #15803d;
+  --tm-azul: #2563eb;
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
+  background: var(--tm-fondo);
+  color: var(--tm-texto);
+  font: 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+  text-align: left;
+}
+
+/* El visor va arriba de la mesa; el modal de calibración, arriba de los dos. */
+#triage-visor {
+  z-index: 2147483647;
+  gap: 12px;
+  padding: 16px 20px;
+  background: rgb(3 7 18 / 96%);
+}
+
+#triage-mesa[hidden] {
+  display: none;
+}
+
+:is(#triage-mesa, #triage-visor) * {
+  box-sizing: border-box;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+  color: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+:is(#triage-mesa, #triage-visor) :is(b, strong) {
+  font-weight: 700;
+}
+
+/* --- botones y textos comunes --------------------------------------------- */
+
+:is(#triage-mesa, #triage-visor) button {
+  appearance: none;
+  border: 1px solid var(--tm-linea);
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: #1f2937;
+  color: var(--tm-texto);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+:is(#triage-mesa, #triage-visor) button:hover:not(:disabled) {
+  background: #273449;
+}
+
+:is(#triage-mesa, #triage-visor) button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-verde,
+#triage-mesa .tm-aprobar {
+  border-color: #16a34a;
+  background: var(--tm-verde);
+  color: #fff;
+  font-weight: 700;
+}
+
+#triage-mesa .tm-aprobar {
+  padding: 9px 26px;
+  font-size: 16px;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-azul {
+  border-color: var(--tm-azul);
+  background: var(--tm-azul);
+  color: #fff;
+}
+
+#triage-mesa .tm-anular {
+  border-color: #9a3412;
+  color: #fdba74;
+}
+
+#triage-mesa .tm-anular-fuerte {
+  border-color: #c2410c;
+  background: #9a3412;
+  color: #fff;
+  font-weight: 700;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-flecha {
+  min-width: 28px;
+  padding: 2px 8px;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-enlace,
+:is(#triage-mesa, #triage-visor) .tm-enlace:hover:not(:disabled) {
+  border: 0;
+  padding: 0 2px;
+  background: none;
+  color: #93c5fd;
+  font-size: 12.5px;
+  text-decoration: underline;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-tenue {
+  color: var(--tm-tenue);
+}
+
+:is(#triage-mesa, #triage-visor) .tm-chico {
+  font-size: 12px;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-espacio {
+  flex: 1;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-botones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#triage-mesa .tm-alerta {
+  color: var(--tm-amarillo);
+}
+
+#triage-mesa .tm-error {
+  color: #fca5a5;
+  font-weight: 600;
+}
+
+#triage-mesa .tm-ok {
+  color: #4ade80;
+}
+
+/* --- partes de un frame ---------------------------------------------------- */
+
+:is(#triage-mesa, #triage-visor) .tm-recorte {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #000;
+}
+
+/* `max-width: none` con !important: si el portal limita las imágenes al ancho
+   de su contenedor, la imagen agrandada del recorte queda chica y se ve otra
+   parte del cuadro. */
+:is(#triage-mesa, #triage-visor) .tm-recorte > img {
+  position: absolute;
+  display: block;
+  height: auto;
+  max-width: none !important;
+  max-height: none !important;
+  border: 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-foto {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #000;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-foto > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none !important;
+  border: 0;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-foto > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-linea {
+  stroke: var(--tm-celeste);
+  stroke-width: 2;
+  stroke-dasharray: 8 5;
+  vector-effect: non-scaling-stroke;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-salida {
+  fill: none;
+  stroke: var(--tm-naranja);
+  stroke-width: 2;
+  stroke-dasharray: 8 5;
+  opacity: 0.8;
+  vector-effect: non-scaling-stroke;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-caja {
+  fill: none;
+  stroke: var(--tm-celeste);
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+
+#triage-mesa .tm-foto-nota {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 70%);
+  color: #fcd34d;
+  font-size: 12px;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-tir {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-tir-rojo {
+  color: var(--tm-rojo);
+}
+
+:is(#triage-mesa, #triage-visor) .tm-tir-amarillo {
+  color: var(--tm-amarillo);
+}
+
+:is(#triage-mesa, #triage-visor) .tm-tir-sin {
+  color: var(--tm-tenue);
+  font-weight: 400;
+}
+
+:is(#triage-mesa, #triage-visor) .tm-sin-imagen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--tm-tenue);
+  font-size: 12px;
+}
+
+#triage-mesa .tm-hueco {
+  display: grid;
+  place-items: center;
+  min-height: 40px;
+  padding: 6px;
+  border-radius: 6px;
+  background: #1f2937;
+  color: var(--tm-tenue);
+  font-size: 12px;
+}
+
+/* --- cabecera y franjas ---------------------------------------------------- */
+
+#triage-mesa .tm-cabecera {
+  flex: none;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--tm-borde);
+  background: var(--tm-panel);
+  font-size: 15px;
+}
+
+#triage-mesa .tm-insignia {
+  padding: 3px 10px;
+  border-radius: 5px;
+  background: #b91c1c;
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+#triage-mesa .tm-rojo {
+  color: var(--tm-rojo);
+  font-weight: 700;
+}
+
+#triage-mesa .tm-mensaje {
+  flex: none;
+  padding: 7px 16px;
+  background: #7f1d1d;
+  color: #fee2e2;
+  font-weight: 600;
+}
+
+#triage-mesa .tm-para-mirar {
+  flex: none;
+  padding: 6px 16px;
+  background: #422006;
+  color: #fcd34d;
+}
+
+/* --- cuerpo: vehículo, fotos, dominio -------------------------------------- */
+
+/* El alto que le toca a cada foto: lo que queda de la pantalla menos cabecera,
+   franjas, tira, barra y rótulos, dividido en dos. */
+#triage-mesa .tm-cuerpo {
+  --tm-alto-foto: max(150px, calc((100cqh - 400px) / 2));
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+#triage-mesa .tm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--tm-panel);
+}
+
+#triage-mesa .tm-titulo {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: #93c5fd;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+#triage-mesa .tm-titulo b {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 12px;
+}
+
+#triage-mesa .tm-vehiculo {
+  align-self: center;
+  width: min(100%, calc((100cqh - 330px) * var(--tm-aspecto, 1)));
+}
+
+#triage-mesa .tm-vehiculo-entero {
+  width: 100%;
+  border-radius: 6px;
+}
+
+#triage-mesa .tm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+#triage-mesa .tm-chip {
+  padding: 2px 10px;
+  border: 1px solid var(--tm-linea);
+  border-radius: 999px;
+  background: none;
+  color: #d1d5db;
+  font-size: 12.5px;
+}
+
+#triage-mesa .tm-chip.tm-elegido {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+#triage-mesa .tm-fila-foto {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+#triage-mesa .tm-columna {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#triage-mesa .tm-rotulo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+}
+
+#triage-mesa .tm-cuerpo .tm-foto {
+  width: min(31cqw, calc(var(--tm-alto-foto) * 16 / 9));
+}
+
+#triage-mesa .tm-fila-video {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#triage-mesa .tm-cambio {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+#triage-mesa .tm-etiqueta {
+  padding: 1px 8px;
+  border-radius: 5px;
+  background: #1e3a8a;
+  color: #bfdbfe;
+  font-size: 12.5px;
+}
+
+#triage-mesa .tm-lampara {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+}
+
+#triage-mesa .tm-lampara-grande {
+  width: min(8cqw, 130px);
+  margin-top: 32px;
+}
+
+#triage-mesa .tm-lampara-chica {
+  width: 42px;
+}
+
+#triage-mesa .tm-lampara-hueco {
+  aspect-ratio: 1;
+  justify-content: center;
+  padding: 8px;
+  border: 2px dashed var(--tm-linea);
+  border-radius: 8px;
+  color: var(--tm-tenue);
+  font-size: 12px;
+  text-align: center;
+}
+
+#triage-mesa .tm-dominio {
+  padding: 6px 0 6px 0.22em;
+  border-radius: 6px;
+  background: #f3f4f6;
+  color: #111827;
+  font: 700 min(3.4cqw, 44px)/1.1 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.22em;
+  text-align: center;
+}
+
+#triage-mesa .tm-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#triage-mesa .tm-entrada {
+  width: 100%;
+  padding: 4px 10px;
+  border: 3px solid #3b82f6;
+  border-radius: 6px;
+  background: #fff;
+  color: #111827;
+  font: 700 min(3cqw, 38px)/1.1 ui-monospace, Consolas, monospace;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+#triage-mesa .tm-recorte-actual {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+#triage-mesa .tm-recorte-mini {
+  flex: none;
+  width: 150px;
+}
+
+/* --- tira de la ráfaga ------------------------------------------------------ */
+
+#triage-mesa .tm-tira {
+  flex: none;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(58px, 1fr);
+  gap: 4px;
+  padding: 6px 16px 8px;
+  overflow-x: auto;
+  border-top: 1px solid var(--tm-borde);
+  background: #0f172a;
+}
+
+#triage-mesa .tm-cuadro,
+#triage-mesa .tm-cuadro:hover:not(:disabled) {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tm-tenue);
+  font-size: 11px;
+}
+
+#triage-mesa .tm-cuadro > img {
+  width: 100%;
+  max-width: none !important;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-top: 4px solid var(--tm-linea);
+  border-radius: 3px;
+}
+
+#triage-mesa .tm-cuadro-rojo > img {
+  border-top-color: #dc2626;
+}
+
+#triage-mesa .tm-cuadro-amarillo > img {
+  border-top-color: #ca8a04;
+  opacity: 0.8;
+}
+
+#triage-mesa .tm-cuadro:hover > img {
+  outline: 2px solid #fff;
+}
+
+#triage-mesa .tm-marcas {
+  position: absolute;
+  top: 6px;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: 2px;
+  justify-content: center;
+}
+
+#triage-mesa .tm-marcas b {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #1d4ed8;
+  color: #fff;
+  font-size: 10.5px;
+}
+
+/* --- barra de acciones ------------------------------------------------------ */
+
+#triage-mesa .tm-barra {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 16px;
+  border-top: 1px solid var(--tm-borde);
+  background: var(--tm-panel);
+}
+
+/* --- ventanas sobre la mesa: un frame, anular, confirmar ------------------- */
+
+#triage-mesa .tm-capa {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 60%);
+}
+
+#triage-mesa .tm-ventana {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  max-width: 92cqw;
+  max-height: 92cqh;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--tm-linea);
+  border-radius: 10px;
+  background: var(--tm-panel);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 60%);
+}
+
+#triage-mesa .tm-ventana .tm-foto {
+  width: min(60cqw, calc((100cqh - 220px) * 16 / 9));
+}
+
+#triage-mesa .tm-ventana-lado {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 180px;
+}
+
+#triage-mesa .tm-menu,
+#triage-mesa .tm-confirmar {
+  flex-direction: column;
+  gap: 12px;
+}
+
+#triage-mesa .tm-confirmar {
+  max-width: 520px;
+}
+
+#triage-mesa .tm-motivos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+#triage-mesa .tm-motivo {
+  text-align: left;
+}
+
+#triage-mesa .tm-padron {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border: 1px solid #166534;
+  border-radius: 8px;
+  background: #052e16;
+  cursor: pointer;
+}
+
+#triage-mesa .tm-padron input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+/* --- volver de "Ver el portal" ---------------------------------------------- */
+
+#triage-volver-mesa {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 2147483647;
+  transform: translateX(-50%);
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #fff;
+  font: 700 15px/1.2 system-ui, sans-serif;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 40%);
+  cursor: pointer;
+}
+
+/* --- el visor --------------------------------------------------------------- */
+
+#triage-visor .tm-visor-cabecera {
+  display: flex;
+  gap: 14px;
+  align-items: baseline;
+  font-size: 16px;
+}
+
+#triage-visor .tm-visor-cuerpo {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 16px;
+}
+
+#triage-visor .tm-visor-centro {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  min-height: 0;
+}
+
+#triage-visor .tm-visor-lienzo {
+  width: min(100%, calc((100cqh - 130px) * var(--tm-aspecto, 1.78)));
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+#triage-visor .tm-visor-marca {
+  position: absolute;
+  border: 2px dashed var(--tm-celeste);
+  background: rgb(34 211 238 / 12%);
+  pointer-events: none;
+}
+
+#triage-visor .tm-visor-lado {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#triage-visor .tm-visor-previa {
+  width: 100%;
+}

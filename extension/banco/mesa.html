@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <title>Banco de la mesa de revisión</title>
+  <link rel="stylesheet" href="../mesa.css">
+  <style>
+    body { margin: 0; background: #e5e7eb; font: 14px system-ui, sans-serif; }
+    .portal-falso { padding: 16px; }
+    pre { background: #fff; padding: 8px; }
+  </style>
+</head>
+<body>
+  <div class="portal-falso">
+    <p>Portal de mentira. La mesa se monta sola con el caso de <code>datos/caso.js</code>.</p>
+    <button id="reabrir">Reabrir la mesa</button>
+    <pre id="bitacora"></pre>
+  </div>
+  <script src="datos/caso.js"></script>
+  <script src="../portal.js"></script>
+  <script src="../mesa_modelo.js"></script>
+  <script src="../mesa_vista.js"></script>
+  <script src="../mesa.js"></script>
+  <script src="banco.js"></script>
+</body>
+</html>

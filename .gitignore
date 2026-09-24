@@ -12,3 +12,7 @@ datos/
 
 # Andamiaje de ejecucion de planes: es scratch, no historia.
 .superpowers/
+
+# El banco de la mesa: fotos y patentes reales, igual que datos/.
+extension/banco/datos/
+extension/banco/capturas/
