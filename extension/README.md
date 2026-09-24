@@ -61,6 +61,47 @@ alguien la mira.
 
 Se vuelve a encender con `TRIAGE_CIEGO_CADA=10` antes de levantar el servicio.
 
+## La mesa de revisión
+
+Cuando el bot deja un acta preparada, suena el aviso y aparece **la mesa**: una
+pantalla sobre el portal con todo lo que hay que mirar, en el orden en que se
+revisa.
+
+1. **Vehículo**, ampliado: ¿oficial?, ¿remolcado?, ¿es el que cruzó?
+2. **Fotos del acta**: foto1 y foto2 con el infractor recuadrado en celeste, la
+   línea de detención y la salida, el TIR de cada una y el semáforo de cerca.
+3. **Dominio**: la chapa ampliada al lado de lo que está tipeado, y el recorte que
+   va al acta.
+4. **Ráfaga**: todos los frames, con F1, F2, el video (▶ ■) y el cruce marcados.
+
+**Todo con el mouse.** ◀ ▶ corre una foto un frame. Un clic en la tira abre ese
+frame y deja usarlo como foto1, foto2, inicio o fin del video. ✎ Corregir edita
+el dominio. ✂ Recortar de nuevo marca la chapa en otra parte. Cada cambio se
+escribe en el portal al instante, muestra lo que había puesto el bot y se deshace
+con ↺.
+
+**✓ Aprobar** aprieta el Aprobar del portal y cierra solo el aviso de "se generó
+correctamente". La multa la emite ese clic, anotado como `APROBADO`. **Anular ▾**
+ofrece los motivos del portal y pide confirmar. Con *Vehículos Oficiales* ofrece
+además sumar la patente al padrón, para que la próxima vez el bot la anule solo.
+**Ver el portal** esconde la mesa para trabajar a mano; **Volver a la revisión** la
+trae de nuevo.
+
+**El semáforo se marca una vez por cámara.** La primera vez que aparece un acta de
+una cámara, donde iría el zoom hay un botón **Marcar**: un clic cerca del semáforo
+para acercar, un rectángulo alrededor de las tres luces y listo. No es
+obligatorio, y nadie lee la lámpara: la mesa solo la amplía para que la mires vos.
+
+Lo que cambiás queda anotado (`/metricas` → `revision_humana`). Es la primera
+medición de cuántas actas del bot necesitaban arreglo, y en qué.
+
+**Se apaga** con `MESA_ENCENDIDA = false` en `asistente.js` y recargando la
+extensión. Todo vuelve a funcionar como antes.
+
+**Banco de pruebas:** `uv run python scripts/banco_mesa.py datos/casos/<caso>
+--clave <cámara>` arma `extension/banco/datos/`, y `extension/banco/mesa.html`
+muestra la mesa con ese caso sin tocar el portal.
+
 ## Todo queda archivado
 
 Cada caso analizado deja en `datos/casos/<evento>/`:
