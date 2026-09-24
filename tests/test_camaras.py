@@ -191,3 +191,17 @@ def test_distancia_al_tramo_usa_el_extremo_fuera_del_segmento():
     l = LineaDetencion(x1=0, y1=650, x2=1000, y2=650)
     assert l.distancia_al_tramo((500, 690)) == 40, "frente al tramo: la perpendicular"
     assert l.distancia_al_tramo((1300, 1050)) == 500, "pasado el extremo: hasta (1000, 650)"
+
+
+def test_el_zoom_del_semaforo_se_guarda_y_se_lee(tmp_path):
+    repo = RepositorioCamaras(tmp_path / "camaras.json")
+    repo.guardar(ConfigCamara(clave="rawson/11/B", linea=LineaDetencion(0, 100, 200, 100),
+                              zoom_semaforo=(1540, 10, 1620, 95)))
+    config = RepositorioCamaras(tmp_path / "camaras.json").obtener("rawson/11/B")
+    assert config.zoom_semaforo == (1540, 10, 1620, 95)
+
+
+def test_una_camara_sin_semaforo_marcado_no_tiene_zoom(tmp_path):
+    repo = RepositorioCamaras(tmp_path / "camaras.json")
+    repo.guardar(ConfigCamara(clave="rawson/11/B", linea=LineaDetencion(0, 100, 200, 100)))
+    assert repo.obtener("rawson/11/B").zoom_semaforo is None

@@ -261,6 +261,13 @@ class ConfigCamara:
     #
     # Esta puesto en las 158 camaras calibradas al 20/09.
     foto1_estricta: bool = False
+    # Donde esta el semaforo en el cuadro, para AMPLIARLO en la mesa de revision:
+    # `(x1, y1, x2, y2)` en pixeles del cuadro original, o `None` si todavia nadie
+    # lo marco. NO ES UNA ROI DE LECTURA: ningun codigo mira esos pixeles. La
+    # lectura de la lampara se descarto (ver CLAUDE.md); esto solo le dice a la
+    # mesa que parte de la foto mostrarle grande a una persona, que es la que mira.
+    zoom_semaforo: tuple[int, int, int, int] | None = None
+
     @property
     def tramos_salida(self) -> list[LineaDetencion]:
         return [
@@ -283,6 +290,12 @@ def _salida_de(datos: dict) -> tuple[tuple[int, int], ...]:
             return ()
         puntos = [[hasta["x1"], hasta["y1"]], [hasta["x2"], hasta["y2"]]]
     return tuple((int(x), int(y)) for x, y in puntos)
+
+
+def _zoom_de(datos: dict) -> tuple[int, int, int, int] | None:
+    """El rectangulo del semaforo, o `None` si la camara no lo tiene marcado."""
+    zoom = datos.get("zoom_semaforo")
+    return tuple(int(v) for v in zoom) if zoom else None
 
 
 class RepositorioCamaras:
@@ -310,6 +323,7 @@ class RepositorioCamaras:
             correr_al_margen=bool(datos.get("correr_al_margen", True)),
             foto1_estricta=bool(datos.get("foto1_estricta", False)),
             margen_fin_rojo=datos.get("margen_fin_rojo", MARGEN_FIN_ROJO),
+            zoom_semaforo=_zoom_de(datos),
         )
 
     def guardar(self, config: ConfigCamara) -> None:

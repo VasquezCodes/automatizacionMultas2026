@@ -3,7 +3,7 @@
 import logging
 import os
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -55,6 +55,22 @@ class PedidoCalibracion(BaseModel):
     salida: list[tuple[int, int]] = []
     margen_acta: int = 0
     margen_video: int = 5
+
+
+class PedidoZoomSemaforo(BaseModel):
+    """El rectangulo del semaforo de una camara, para ampliarlo en la mesa.
+
+    Por `url` de cualquier frame, como `/calibrar`: la identidad de la camara se
+    deriva en un solo lugar.
+    """
+
+    url: str
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+
+
 log = logging.getLogger("triage")
 
 # Cada cuantos casos se saltea uno "ciego" -analizado y registrado, pero sin
@@ -176,17 +192,45 @@ def crear_app(directorio_datos: Path, api_key: str, archivar: bool = True) -> Fa
 
     @app.get("/camara")
     def camara(url: str) -> dict:
-        """Identidad de la cámara de esa URL y si ya tiene línea de detención.
+        """Identidad de la camara de esa URL, si ya tiene linea, y su geometria.
 
-        Es lo que habilita la calibración perezosa: la extensión pregunta antes de
-        analizar y, si falta, pide los dos clics en el momento.
+        Es lo que habilita la calibracion perezosa: la extension pregunta antes de
+        analizar y, si falta, pide los clics en el momento. La geometria -linea,
+        salida y semaforo- es para la mesa de revision, que la dibuja sobre las
+        fotos.
         """
         clave = clave_camara(url)
         try:
-            repo.obtener(clave)
-            return {"clave": clave, "calibrada": True}
+            config = repo.obtener(clave)
         except CamaraNoCalibrada:
             return {"clave": clave, "calibrada": False}
+        return {
+            "clave": clave,
+            "calibrada": True,
+            "linea": asdict(config.linea),
+            "salida": [list(p) for p in config.salida],
+            "zoom_semaforo": list(config.zoom_semaforo) if config.zoom_semaforo else None,
+        }
+
+    @app.post("/camara/semaforo")
+    def zoom_semaforo(pedido: PedidoZoomSemaforo) -> dict:
+        """Guarda donde esta el semaforo de la camara, sin tocar nada mas.
+
+        Mismo cuidado que `/calibrar`: se reemplaza UN campo sobre la config que ya
+        estaba, porque `guardar` escribe la entrada entera y un default pisaria los
+        margenes medidos.
+        """
+        clave = clave_camara(pedido.url)
+        try:
+            previa = repo.obtener(clave)
+        except CamaraNoCalibrada:
+            raise HTTPException(404, f"la camara '{clave}' no esta calibrada")
+        x1, x2 = sorted((pedido.x1, pedido.x2))
+        y1, y2 = sorted((pedido.y1, pedido.y2))
+        if x2 - x1 < 4 or y2 - y1 < 4:
+            raise HTTPException(422, "el rectangulo del semaforo esta vacio")
+        repo.guardar(replace(previa, zoom_semaforo=(x1, y1, x2, y2)))
+        return {"estado": "ok", "clave": clave}
 
     @app.post("/calibrar")
     def calibrar(pedido: PedidoCalibracion) -> dict:

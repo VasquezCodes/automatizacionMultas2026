@@ -146,9 +146,8 @@ def test_calibrar_por_url_deriva_la_clave(tmp_path):
                                         "x2": 30, "y2": 40})
     assert r.status_code == 200
     clave = r.json()["clave"]
-    assert c.get("/camara", params={"url": URL_FRAME}).json() == {
-        "clave": clave, "calibrada": True
-    }
+    r = c.get("/camara", params={"url": URL_FRAME}).json()
+    assert (r["clave"], r["calibrada"]) == (clave, True)
 
 
 def test_calibrar_sin_clave_ni_url_es_error(tmp_path):
@@ -252,3 +251,69 @@ def test_recalibrar_no_borra_los_margenes_medidos_de_la_camara(tmp_path):
     assert config.margen_lampara == 0.7, "el retardo medido de la lampara se conserva"
     assert config.correr_al_margen is False
     assert config.foto1_estricta is True
+
+
+def test_camara_calibrada_devuelve_sus_lineas_y_el_zoom_del_semaforo(tmp_path):
+    """La mesa de revision dibuja la linea y la salida sobre cada foto."""
+    c = cliente(tmp_path)
+    c.post("/calibrar", json={"url": URL_FRAME, "x1": 10, "y1": 20, "x2": 30, "y2": 40,
+                              "salida": [[1, 2], [3, 4]]})
+    r = c.get("/camara", params={"url": URL_FRAME}).json()
+    assert r["calibrada"] is True
+    assert r["linea"] == {"x1": 10, "y1": 20, "x2": 30, "y2": 40}
+    assert r["salida"] == [[1, 2], [3, 4]]
+    assert r["zoom_semaforo"] is None
+
+
+def test_marcar_el_semaforo_lo_guarda_sin_tocar_lo_demas(tmp_path):
+    """Como recalibrar: remarcar una cosa no reinicia la camara.
+
+    `margen_lampara` es una MEDICION del retardo de la lampara de esa esquina, y
+    perderla al marcar el semaforo haria volver las actas en amarillo.
+    """
+    from dataclasses import replace
+
+    from triage.camaras import RepositorioCamaras
+
+    c = cliente(tmp_path)
+    clave = c.post("/calibrar", json={"url": URL_FRAME, "x1": 10, "y1": 20,
+                                      "x2": 30, "y2": 40}).json()["clave"]
+    repo = RepositorioCamaras(tmp_path / "camaras.json")
+    repo.guardar(replace(repo.obtener(clave), margen_lampara=0.7))
+
+    r = c.post("/camara/semaforo", json={"url": URL_FRAME, "x1": 1620, "y1": 95,
+                                         "x2": 1540, "y2": 10})
+    assert r.status_code == 200
+
+    config = RepositorioCamaras(tmp_path / "camaras.json").obtener(clave)
+    assert config.zoom_semaforo == (1540, 10, 1620, 95), "se guarda ordenado"
+    assert config.margen_lampara == 0.7
+    assert config.linea.x1 == 10
+    assert c.get("/camara", params={"url": URL_FRAME}).json()["zoom_semaforo"] == [
+        1540, 10, 1620, 95]
+
+
+def test_marcar_el_semaforo_de_una_camara_sin_calibrar_es_404(tmp_path):
+    r = cliente(tmp_path).post("/camara/semaforo", json={"url": URL_FRAME, "x1": 1,
+                                                         "y1": 2, "x2": 30, "y2": 40})
+    assert r.status_code == 404
+    # El 404 tiene que ser por la camara, no porque la ruta no exista.
+    assert "calibrada" in r.json()["detail"]
+
+
+def test_un_rectangulo_de_semaforo_vacio_no_se_guarda(tmp_path):
+    c = cliente(tmp_path)
+    c.post("/calibrar", json={"url": URL_FRAME, "x1": 10, "y1": 20, "x2": 30, "y2": 40})
+    r = c.post("/camara/semaforo", json={"url": URL_FRAME, "x1": 5, "y1": 5,
+                                         "x2": 6, "y2": 90})
+    assert r.status_code == 422
+
+
+def test_recalibrar_conserva_el_zoom_del_semaforo(tmp_path):
+    c = cliente(tmp_path)
+    c.post("/calibrar", json={"url": URL_FRAME, "x1": 10, "y1": 20, "x2": 30, "y2": 40})
+    c.post("/camara/semaforo", json={"url": URL_FRAME, "x1": 1540, "y1": 10,
+                                     "x2": 1620, "y2": 95})
+    c.post("/calibrar", json={"url": URL_FRAME, "x1": 11, "y1": 21, "x2": 31, "y2": 41})
+    assert c.get("/camara", params={"url": URL_FRAME}).json()["zoom_semaforo"] == [
+        1540, 10, 1620, 95]
