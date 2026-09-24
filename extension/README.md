@@ -85,7 +85,19 @@ correctamente". La multa la emite ese clic, anotado como `APROBADO`. **Anular �
 ofrece los motivos del portal y pide confirmar. Con *Vehículos Oficiales* ofrece
 además sumar la patente al padrón, para que la próxima vez el bot la anule solo.
 **Ver el portal** esconde la mesa para trabajar a mano; **Volver a la revisión** la
-trae de nuevo.
+trae de nuevo. Si decidís en el portal (aprobar, saltear o anular con sus botones),
+la mesa de esa acta se cierra.
+
+**Nunca dos actas por el mismo cruce.** Si el portal dijo que generó el acta, o no
+dijo nada, pero no pasó al caso siguiente, la mesa vuelve **sin Aprobar ni
+Anular**: el acta puede haber salido, y se sigue desde el portal. Solo un error del
+portal deja reintentar. Tampoco se aprueba una acta cuyo recorte no salió: el
+portal puede estar mostrando la chapa del vehículo anterior, y Aprobar espera a que
+la recortes de nuevo.
+
+Anular en un caso con varias actas anula **el caso entero**, y la confirmación lo
+dice. Si el servicio no guarda una corrección o una patente del padrón, la próxima
+mesa lo avisa arriba.
 
 **El semáforo se marca una vez por cámara.** La primera vez que aparece un acta de
 una cámara, donde iría el zoom hay un botón **Marcar**: un clic cerca del semáforo

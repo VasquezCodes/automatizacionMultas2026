@@ -325,8 +325,15 @@ function textoDelBotonAprobar(k, total) {
  * Si se puede apretar Aprobar, y si no, por qué. No es una salvaguarda de
  * criterio sino de correctitud: aprobar con un campo vacío emite un acta rota, y
  * el portal revienta al enviar sin recorte.
+ *
+ * `enviada`: la aprobación ya se mandó y el portal pudo haberla tomado aunque no
+ * haya pasado al caso siguiente. Otra vez sería otra acta al mismo vehículo.
+ *
+ * `recorteDeOtraActa`: el recorte de esta acta no salió y nadie lo rehízo. Lo que
+ * muestre el preview puede ser la chapa del vehículo de la acta anterior.
  */
-function puedeAprobar({ portal, hayRecorte, escribiendo }) {
+function puedeAprobar({ portal, hayRecorte, escribiendo, enviada = false, recorteDeOtraActa = false }) {
+  if (enviada) return { ok: false, motivo: "Esta acta ya se mandó al portal: seguí desde el portal" }
   if (escribiendo) return { ok: false, motivo: "Esperá: estoy escribiendo en el portal" }
   for (const campo of ["dominio", "camara", ...CAMPOS_DE_FRAME]) {
     const v = portal[campo]
@@ -335,6 +342,9 @@ function puedeAprobar({ portal, hayRecorte, escribiendo }) {
     }
   }
   if (!hayRecorte) return { ok: false, motivo: "Falta el recorte de la patente" }
+  if (recorteDeOtraActa) {
+    return { ok: false, motivo: "El recorte de esta acta no salió: hacelo con ✂ Recortar de nuevo" }
+  }
   return { ok: true, motivo: null }
 }
 
@@ -387,6 +397,18 @@ function lugarDeLaCamara(clave) {
   return [localidad, esquina, carril ? `cámara ${carril}` : null].filter(Boolean).join(" · ")
 }
 
+/**
+ * Lo que se pierde al anular un caso con varias actas: el caso entero, con las
+ * actas de los otros vehículos. Anular solo se ofrece en la primera, así que las
+ * demás todavía no salieron.
+ */
+function avisoDeAnulacion(total) {
+  if (!(total > 1)) return null
+  return total === 2
+    ? "Anula el caso entero: la otra acta tampoco se emite."
+    : `Anula el caso entero: las otras ${total - 1} actas tampoco se emiten.`
+}
+
 /** La nota con la que un dominio entra al padrón desde la mesa. */
 function notaDelPadron(tipo, clave, fecha) {
   return `${tipo}; anulado desde la revisión, ${clave}, ${fecha}`
@@ -423,6 +445,7 @@ if (typeof module !== "undefined" && module.exports) {
     lecturasAlternativas,
     marcasDeLaTira,
     lugarDeLaCamara,
+    avisoDeAnulacion,
     notaDelPadron
   }
 }

@@ -13,7 +13,7 @@ const {
   frameVecino, tirPorFrame, colorDelFrame, formatoTir, normalizarDominio,
   cambiosDelActa, textoDeCambios, avisosParaMirar, avisosDeFrames,
   textoDelBotonAprobar, puedeAprobar, lecturasAlternativas, marcasDeLaTira,
-  lugarDeLaCamara, notaDelPadron
+  lugarDeLaCamara, notaDelPadron, avisoDeAnulacion
 } = require("./mesa_modelo.js")
 
 const NATURAL = { ancho: 2560, alto: 1440 }
@@ -279,6 +279,22 @@ test("puedeAprobar: mientras escribe en el portal, no", () => {
   assert.strictEqual(puedeAprobar({ portal: PORTAL, hayRecorte: true, escribiendo: true }).ok, false)
 })
 
+test("puedeAprobar: un acta que ya se mando al portal no se aprueba dos veces", () => {
+  // El portal dijo "se genero" pero tardo en pasar al caso siguiente: la mesa
+  // vuelve con el formulario todavia lleno, y apretar de nuevo emitia otra acta.
+  const r = puedeAprobar({ portal: PORTAL, hayRecorte: true, escribiendo: false, enviada: true })
+  assert.strictEqual(r.ok, false)
+  assert.match(r.motivo, /ya se mandó/)
+})
+
+test("puedeAprobar: el recorte que quedo de la acta anterior no cuenta como el de esta", () => {
+  // Segunda acta de un caso: si su recorte no salio, el preview del portal puede
+  // seguir mostrando la chapa del vehiculo anterior, y el acta saldria con ella.
+  const r = puedeAprobar({ portal: PORTAL, hayRecorte: true, escribiendo: false, recorteDeOtraActa: true })
+  assert.strictEqual(r.ok, false)
+  assert.match(r.motivo, /Recortar de nuevo/)
+})
+
 test("lecturasAlternativas: las otras lecturas validas, de mas a menos confianza", () => {
   const lecturas = [
     { detecciones: [{ candidatos: [
@@ -306,6 +322,14 @@ test("lugarDeLaCamara: la clave dicha como se lee", () => {
     "Florencio Varela · 186 · cámara B")
   assert.strictEqual(lugarDeLaCamara("FOTOS/pocito/3/814"), "Pocito · 814")
   assert.strictEqual(lugarDeLaCamara(undefined), "")
+})
+
+test("avisoDeAnulacion: con varias actas, anular se lleva el caso entero y lo dice", () => {
+  // Quien anula al patrullero de la acta 1 espera que el auto de la acta 2 se
+  // multe igual. No: anular cierra el caso, y las otras actas no salen.
+  assert.strictEqual(avisoDeAnulacion(1), null)
+  assert.match(avisoDeAnulacion(2), /la otra acta/)
+  assert.match(avisoDeAnulacion(3), /las otras 2 actas/)
 })
 
 test("notaDelPadron: de donde salio el dato, para poder revisarlo despues", () => {

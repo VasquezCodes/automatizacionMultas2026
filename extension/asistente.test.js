@@ -54,7 +54,17 @@ const {
   planDeAprobacion,
   mesaCorrespondeAlCaso,
   aprobarDesdeLaMesa,
-  siguienteDesdeLaMesa
+  siguienteDesdeLaMesa,
+  alClicEnDesenlace,
+  reaperturaSinAvance,
+  mesaTrasCargar,
+  enviarCorrecciones,
+  enviarAlPadron,
+  tomarAvisosPendientes,
+  abrirMesaDelActa,
+  anularDesdeLaMesa,
+  cerrarTrasAprobar,
+  alAparecer
 } = require("./asistente.js")
 
 test("escaparHtml deja intacto el texto sin caracteres especiales", () => {
@@ -1248,4 +1258,246 @@ test("siguienteDesdeLaMesa: aprieta Siguiente una vez y cierra la mesa", async (
   await conGlobales({ document: doc, cerrarMesa: () => { cerrada = true } }, () => siguienteDesdeLaMesa())
   assert.strictEqual(clics, 1)
   assert.ok(cerrada)
+})
+
+test("alClicEnDesenlace: si la persona decide en el portal, la mesa de esa acta se cierra", async () => {
+  // Con la mesa escondida por "Ver el portal", un "Aprobar y Generar otra"
+  // apretado en el portal carga la acta siguiente, y "Volver a la revision"
+  // mostraba la mesa de la acta anterior sobre el formulario de la nueva: su
+  // Aprobar emitia otra acta al mismo vehiculo.
+  for (const id of [ID_APROBAR, ID_APROBAR_Y_GENERAR_OTRA, ID_SIGUIENTE, "anularFotoBtn"]) {
+    let cerrada = 0
+    await conGlobales({ cerrarMesa: () => { cerrada++ } }, () => alClicEnDesenlace({ id }))
+    assert.strictEqual(cerrada, 1, id)
+  }
+  let cerrada = 0
+  await conGlobales({ cerrarMesa: () => { cerrada++ } }, () => alClicEnDesenlace(null))
+  assert.strictEqual(cerrada, 0, "un clic que no es de desenlace no toca la mesa")
+})
+
+test("reaperturaSinAvance: si el portal dijo que la genero, o no dijo nada, no se ofrece aprobar de nuevo", () => {
+  // El acta puede haber salido y el portal estar lento: otra aprobacion seria
+  // otra acta al mismo vehiculo.
+  for (const aviso of ["Se generó correctamente la infracción", ""]) {
+    const r = reaperturaSinAvance(aviso)
+    assert.strictEqual(r.enviada, true, aviso)
+    assert.ok(r.mensaje, aviso)
+  }
+})
+
+test("reaperturaSinAvance: un error del portal deja reintentar, y lo muestra", () => {
+  const r = reaperturaSinAvance("Debe completar el dominio")
+  assert.strictEqual(r.enviada, false)
+  assert.match(r.mensaje, /Debe completar el dominio/)
+})
+
+test("aprobarDesdeLaMesa: si el portal dijo que la genero y no avanzo, la mesa vuelve sin Aprobar", async () => {
+  // El portal tardo mas de lo que espera `elCasoAvanzo` en pasar al caso
+  // siguiente. La mesa volvia con el formulario lleno y Aprobar habilitado.
+  const doc = { querySelector: (sel) => (sel === "#aprobarBtn" ? { click: () => {} } : null) }
+  const estadoActual = { veredicto: { formulario: { foto1: 3 }, recuadro_patente: {} }, filaDeLaMesa: 7 }
+  const reaperturas = []
+  await conGlobales({
+    document: doc, cerrarMesa: () => {}, miniaturas: () => [], idEvento: () => "caso-1"
+  }, () => aprobarDesdeLaMesa([], {
+    estadoActual,
+    esperarAviso: async () => "Se generó correctamente la infracción",
+    cerrar: async () => ({ avanzo: false }),
+    reabrir: (mensaje, opciones = {}) => { reaperturas.push({ mensaje, ...opciones }) }
+  }))
+  assert.strictEqual(reaperturas.length, 1)
+  assert.strictEqual(reaperturas[0].enviada, true)
+})
+
+test("mesaTrasCargar: si el recorte de la acta no salio, la mesa lo sabe y dice por que", () => {
+  // El preview puede seguir mostrando la chapa de la acta anterior: sin esto la
+  // mesa la tomaba por buena y habilitaba Aprobar.
+  const r = mesaTrasCargar({ ok: false, faltantes: [], recorte: { ok: false, motivo: "el arrastre no cambió el recorte" } })
+  assert.strictEqual(r.recorteFallido, true)
+  assert.match(r.mensaje, /el arrastre no cambió el recorte/)
+  assert.match(r.mensaje, /Recortar de nuevo/)
+})
+
+test("mesaTrasCargar: un campo que no se pudo escribir se nombra, y un recorte que salio no se sospecha", () => {
+  const r = mesaTrasCargar({ ok: false, faltantes: ["foto2"], recorte: { ok: true } })
+  assert.strictEqual(r.recorteFallido, false)
+  assert.match(r.mensaje, /foto2/)
+})
+
+// El `console.warn` que deja rastro en el navegador, callado en las pruebas.
+const CONSOLA_MUDA = { ...console, warn: () => {} }
+
+test("enviarAlPadron: si el servicio no lo guarda, la proxima mesa lo dice", async () => {
+  // Un servicio sin reiniciar no tiene /oficiales y contesta 404. La mesa ya le
+  // habia dicho a la persona "la proxima vez el bot lo anula solo".
+  const r = await conGlobales({
+    console: CONSOLA_MUDA, SERVICIO: "http://servicio", fetch: async () => ({ ok: false, status: 404 })
+  }, () => enviarAlPadron("AB123CD", "Policía"))
+  assert.strictEqual(r.ok, false)
+  const avisos = tomarAvisosPendientes()
+  assert.strictEqual(avisos.length, 1)
+  assert.match(avisos[0], /AB123CD/)
+  assert.match(avisos[0], /404/)
+  assert.deepStrictEqual(tomarAvisosPendientes(), [], "se dice una sola vez")
+})
+
+test("enviarCorrecciones: sin servicio se avisa igual", async () => {
+  await conGlobales({
+    console: CONSOLA_MUDA, SERVICIO: "http://servicio", fetch: async () => { throw new Error("Failed to fetch") }
+  }, () => enviarCorrecciones(7, 0, [{ campo: "foto1", bot: 3, final: 4 }]))
+  const avisos = tomarAvisosPendientes()
+  assert.strictEqual(avisos.length, 1)
+  assert.match(avisos[0], /correcciones/)
+  assert.match(avisos[0], /Failed to fetch/)
+})
+
+test("enviarAlPadron: si el servicio lo guarda, no hay nada que avisar", async () => {
+  const r = await conGlobales({
+    SERVICIO: "http://servicio", fetch: async () => ({ ok: true, status: 200 })
+  }, () => enviarAlPadron("AB123CD", "Policía"))
+  assert.strictEqual(r.ok, true)
+  assert.deepStrictEqual(tomarAvisosPendientes(), [])
+})
+
+// Un documento con lo justo para que `pintar()` dibuje el panel chico, y los
+// botones del portal que se le pasen, por selector.
+function docConPanel(botones = {}) {
+  const caja = {
+    classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
+    innerHTML: "",
+    querySelector: (sel) => (sel === "#triage-titulo" ? { addEventListener() {} } : null)
+  }
+  return {
+    getElementById: (id) => (id === "triage-asistente" ? caja : null),
+    createElement: () => caja,
+    body: { appendChild() {} },
+    querySelector: (sel) => botones[sel] || null
+  }
+}
+
+// Lo que `abrirMesaDelActa` necesita del contenido para armar la mesa del caso-1.
+const ESTADO_DE_LA_MESA = {
+  eventoDeLaMesa: "caso-1",
+  veredicto: { formulario: { foto1: 3 }, recuadro_patente: {} }
+}
+const PAGINA_DEL_CASO = {
+  miniaturas: () => [], idEvento: () => "caso-1", elementosMiniatura: () => [],
+  // Lo de portal.js que `accionesDeLaMesa` toma por nombre.
+  leerFormulario: () => ({}), framesDisponibles: () => [], leerRecorte: () => null, hayAvisoDelPortal: () => false
+}
+
+test("abrirMesaDelActa: la mesa que se abre dice lo que no se pudo guardar antes", async () => {
+  await conGlobales({
+    console: CONSOLA_MUDA, SERVICIO: "http://servicio", fetch: async () => ({ ok: false, status: 404 })
+  }, () => enviarAlPadron("AB123CD", "Policía"))
+  const abiertas = []
+  await conGlobales({ ...PAGINA_DEL_CASO, abrirMesa: (datos) => { abiertas.push(datos) } },
+    () => abrirMesaDelActa(null, { estadoActual: ESTADO_DE_LA_MESA }))
+  assert.strictEqual(abiertas.length, 1)
+  assert.match(abiertas[0].mensaje, /AB123CD NO entró al padrón/)
+  assert.deepStrictEqual(tomarAvisosPendientes(), [], "ya se dijo")
+})
+
+test("abrirMesaDelActa: si la mesa revienta al abrirse, no deja nada tapando el portal", async () => {
+  // `abrirMesa` pone la capa en la pagina antes de pintarla. Si pintar revienta,
+  // la capa vacia quedaba encima del portal y no se podia trabajar ni a mano.
+  let cerradas = 0
+  await conGlobales({
+    ...PAGINA_DEL_CASO,
+    console: CONSOLA_MUDA,
+    document: docConPanel(),
+    abrirMesa: () => { throw new Error("se rompió") },
+    cerrarMesa: () => { cerradas++ }
+  }, () => abrirMesaDelActa(null, { estadoActual: ESTADO_DE_LA_MESA }))
+  assert.strictEqual(cerradas, 1)
+})
+
+// Un servicio que contesta que si a todo y anota que le pidieron, por ruta.
+function servicioQueAnota() {
+  const pedidos = []
+  const fetch = async (url, opciones) => {
+    pedidos.push({ ruta: url.replace("http://servicio", ""), cuerpo: JSON.parse(opciones.body) })
+    return { ok: true, status: 200 }
+  }
+  return { pedidos, fetch }
+}
+
+test("anularDesdeLaMesa: anota RECHAZADO de una persona, el motivo y el padron, cuando el caso avanzo", async () => {
+  // Anular es lo unico que no se deshace. Anotado como del bot, desapareceria de
+  // la comparacion contra el criterio humano, que es lo que mide el registro.
+  const { pedidos, fetch } = servicioQueAnota()
+  const r = await conGlobales({ ...PAGINA_DEL_CASO, SERVICIO: "http://servicio", fetch, cerrarMesa: () => {} },
+    () => anularDesdeLaMesa("VEHICULO_OFICIAL", { dominio: "AB123CD", nota: "Policía" }, {
+      estadoActual: { filaDeLaMesa: 7, actasCargadas: 1 }, anular: async () => true, avanzo: async () => true
+    }))
+  assert.strictEqual(r, true)
+  const de = (ruta) => pedidos.filter((p) => p.ruta === ruta).map((p) => p.cuerpo)
+  assert.deepStrictEqual(de("/decision"), [{ fila_id: 7, decision_humana: "RECHAZADO" }])
+  assert.deepStrictEqual(de("/correccion"),
+    [{ fila_id: 7, acta: 0, cambios: [{ campo: "anulacion", bot: null, final: "VEHICULO_OFICIAL" }] }])
+  assert.deepStrictEqual(de("/oficiales"), [{ dominio: "AB123CD", nota: "Policía" }])
+})
+
+test("anularDesdeLaMesa: si el portal no anulo, o no paso al caso siguiente, no se anota nada ni entra nada al padron", async () => {
+  for (const [anulo, avanzo] of [[false, true], [true, false]]) {
+    const { pedidos, fetch } = servicioQueAnota()
+    const r = await conGlobales({ ...PAGINA_DEL_CASO, SERVICIO: "http://servicio", fetch, cerrarMesa: () => {} },
+      () => anularDesdeLaMesa("VEHICULO_OFICIAL", { dominio: "AB123CD", nota: "Policía" }, {
+        estadoActual: { filaDeLaMesa: 7 }, anular: async () => anulo, avanzo: async () => avanzo
+      }))
+    assert.strictEqual(r, false)
+    assert.deepStrictEqual(pedidos, [], `anulo=${anulo} avanzo=${avanzo}`)
+  }
+})
+
+test("anularDesdeLaMesa: si la persona no lo pidio, el dominio no entra al padron", async () => {
+  const { pedidos, fetch } = servicioQueAnota()
+  await conGlobales({ ...PAGINA_DEL_CASO, SERVICIO: "http://servicio", fetch, cerrarMesa: () => {} },
+    () => anularDesdeLaMesa("SIN_DOMINIO", null, {
+      estadoActual: { filaDeLaMesa: 7 }, anular: async () => true, avanzo: async () => true
+    }))
+  assert.ok(pedidos.some((p) => p.ruta === "/decision"), "la anulacion se anoto")
+  assert.ok(!pedidos.some((p) => p.ruta === "/oficiales"))
+})
+
+test("cerrarTrasAprobar: si el portal no avanzo, el bot saltea y una persona ve el caso", async () => {
+  // La unica diferencia a proposito entre los dos caminos: una aprobacion de una
+  // persona que no prospero tiene que verla, no perderse en la cola.
+  for (const [porPersona, siguientes] of [[true, 0], [false, 1]]) {
+    let clics = 0
+    const doc = docConPanel({ "#siguienteBtn": { click: () => { clics++ } } })
+    const r = await conGlobales({ document: doc }, () =>
+      cerrarTrasAprobar({ idDelCaso: "caso-1", repetida: false, porPersona, avanzo: async () => false }))
+    assert.deepStrictEqual(r, { avanzo: false })
+    assert.strictEqual(clics, siguientes, porPersona ? "persona" : "bot")
+  }
+})
+
+test("alAparecer: un caso nuevo cierra la mesa del anterior", async () => {
+  // Mostrarla sobre las fotos nuevas seria mostrar un acta sobre otra rafaga.
+  let cerradas = 0
+  await conGlobales({ ...PAGINA_DEL_CASO, document: docConPanel(), cerrarMesa: () => { cerradas++ } },
+    () => alAparecer())
+  assert.strictEqual(cerradas, 1)
+})
+
+test("aprobarDesdeLaMesa: con actas por delante, si el portal se queja la mesa vuelve con el aviso y deja decidir", async () => {
+  const doc = { querySelector: (sel) => (sel === `#${ID_APROBAR_Y_GENERAR_OTRA}` ? { click: () => {} } : null) }
+  const v = { actas: [actaLlena(3), actaLlena(9)], formulario: actaLlena(3).formulario }
+  const reaperturas = []
+  await conGlobales({ document: doc, cerrarMesa: () => {}, miniaturas: () => [], idEvento: () => "caso-1" }, () =>
+    aprobarDesdeLaMesa([], {
+      estadoActual: { veredicto: v, actasCargadas: 1, filaDeLaMesa: 7 },
+      esperarAviso: async () => "Infracción repetida",
+      reabrir: (mensaje, opciones = {}) => { reaperturas.push({ mensaje, ...opciones }) }
+    }))
+  assert.strictEqual(reaperturas.length, 1)
+  assert.match(reaperturas[0].mensaje, /Infracción repetida/)
+  assert.ok(!reaperturas[0].enviada, "un aviso que no es de exito deja reintentar")
+})
+
+test("mesaTrasCargar: con todo cargado no hay nada que decir", () => {
+  assert.deepStrictEqual(
+    mesaTrasCargar({ ok: true, faltantes: [], recorte: { ok: true } }),
+    { mensaje: null, recorteFallido: false })
 })

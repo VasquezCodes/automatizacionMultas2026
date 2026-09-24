@@ -944,12 +944,42 @@ function actaTrasElClic(estadoActual, idBoton, apruebaSolo = APRUEBA_SOLO) {
   return k < actas.length ? actas[k] : null
 }
 
+/**
+ * Lo que la mesa tiene que saber de una acta recién cargada: qué no salió y si
+ * su recorte está en duda. Pura.
+ *
+ * Si el recorte no salió, el preview del portal puede seguir mostrando la chapa
+ * de la acta anterior —el recortador queda abierto después de "Generar otra"—, y
+ * la mesa no tiene cómo distinguirla: `recorteFallido` le dice que no la acepte
+ * hasta que la persona recorte de nuevo.
+ */
+function mesaTrasCargar(r) {
+  const faltantes = (r && r.faltantes) || []
+  const recorte = (r && r.recorte) || {}
+  if (!recorte.ok) {
+    return {
+      recorteFallido: true,
+      mensaje: `No pude recortar la chapa de esta acta (${recorte.motivo || "sin motivo"}). ` +
+        "El recorte que muestra el portal puede ser del vehículo anterior: hacelo con ✂ Recortar de nuevo." +
+        (faltantes.length ? ` Tampoco pude completar ${faltantes.join(", ")}.` : "")
+    }
+  }
+  if (faltantes.length) {
+    return {
+      recorteFallido: false,
+      mensaje: `No pude completar ${faltantes.join(", ")}: completalo a mano en el portal o apretá Siguiente.`
+    }
+  }
+  return { mensaje: null, recorteFallido: false }
+}
+
 /** Carga la acta que toca tras el clic de la persona, y avisa cómo quedó. */
 async function cargarLaSiguiente(acta) {
   const total = actasDelCaso(estado && estado.veredicto).length
   const r = await cargarActa(acta)
   const k = (estado && estado.actasCargadas) || 0
-  estado = { ...estado, actasCargadas: k + 1 }
+  const { mensaje, recorteFallido } = mesaTrasCargar(r)
+  estado = { ...estado, actasCargadas: k + 1, recorteFallido }
   sumarAlResultado(
     r.ok
       ? `Acta ${k + 1} de ${total} lista. Revisala y apretá ` +
@@ -959,8 +989,7 @@ async function cargarLaSiguiente(acta) {
           `Cargala a mano o apretá Siguiente.`
   )
   pintar()
-  abrirMesaDelActa(r.ok ? null :
-    "No pude cargar esta acta sola: completala a mano en el portal o apretá Siguiente.")
+  abrirMesaDelActa(mensaje)
 }
 
 /** El que aprueba y nada más. */
@@ -1159,8 +1188,9 @@ async function aprobarSolo() {
  * portal no avanzó, el bot aprieta Siguiente —el caso vuelve a la cola y la cola
  * sigue andando— y la persona NO: una aprobación suya que no prosperó tiene que
  * verla, y la mesa vuelve a abrirse con lo que dijo el portal.
+ * `avanzo` se inyecta para las pruebas.
  */
-async function cerrarTrasAprobar({ idDelCaso, repetida, porPersona }) {
+async function cerrarTrasAprobar({ idDelCaso, repetida, porPersona, avanzo = elCasoAvanzo }) {
   if (repetida) {
     sumarAlResultado("El portal dice que la secuencia ya está cargada. La anulo por repetida.")
     pintar()
@@ -1171,7 +1201,7 @@ async function cerrarTrasAprobar({ idDelCaso, repetida, porPersona }) {
   }
   // La comprobación corre TAMBIÉN después de anular, a propósito: que el botón
   // Aceptar se haya apretado no prueba que el portal haya avanzado.
-  if (await elCasoAvanzo(idDelCaso)) return { avanzo: true }
+  if (await avanzo(idDelCaso)) return { avanzo: true }
   if (porPersona) return { avanzo: false }
   sumarAlResultado("El portal no pasó al caso siguiente. Le doy Siguiente.")
   pintar()
@@ -1703,27 +1733,39 @@ function naturalDeLaRafaga() {
  * NUNCA sobre otro caso: si el portal ya pasó a otra ráfaga, no se abre. Y si
  * revienta, el acta sigue preparada en el portal como antes de la mesa: el panel
  * lo dice y nada se aprueba por eso.
+ *
+ * `enviada`: la aprobación de esta acta ya se mandó al portal, y la mesa vuelve
+ * sin Aprobar ni Anular (ver `reaperturaSinAvance`). `estadoActual` se inyecta
+ * para las pruebas.
  */
-function abrirMesaDelActa(mensaje = null) {
+function abrirMesaDelActa(mensaje = null, { enviada = false, estadoActual = estado } = {}) {
   if (!MESA_ENCENDIDA || typeof abrirMesa !== "function") return
   const idActual = idEvento(miniaturas().map((m) => m.url))
-  if (!mesaCorrespondeAlCaso(estado, idActual)) return
-  const actas = actasDelCaso(estado.veredicto)
-  const k = estado.actasCargadas || 1
+  if (!mesaCorrespondeAlCaso(estadoActual, idActual)) return
+  const actas = actasDelCaso(estadoActual.veredicto)
+  const k = estadoActual.actasCargadas || 1
   if (!actas[k - 1]) return
+  const avisos = tomarAvisosPendientes()
   try {
     abrirMesa({
       clave: `${idActual}#${k}`,
-      veredicto: estado.veredicto,
+      veredicto: estadoActual.veredicto,
       acta: actas[k - 1],
       k,
       total: actas.length,
       camara: camaraDelCaso || {},
       natural: naturalDeLaRafaga(),
       motivos: motivosDelMenu(),
-      mensaje
+      mensaje: [...avisos, mensaje].filter(Boolean).join(" · ") || null,
+      enviada,
+      recorteFallido: Boolean(estadoActual.recorteFallido)
     }, accionesDeLaMesa())
   } catch (e) {
+    // `abrirMesa` pone la capa en la página antes de pintarla: si lo que revienta
+    // es la pintada, la capa vacía quedaría tapando el portal. Y lo que había
+    // para avisar espera a la próxima mesa.
+    if (typeof cerrarMesa === "function") cerrarMesa()
+    avisosPendientes.unshift(...avisos)
     console.warn("triage: no pude abrir la mesa de revisión", e)
     sumarAlResultado(`(No pude abrir la mesa de revisión: ${e.message}. Revisá en el portal.)`)
     pintar()
@@ -1770,24 +1812,54 @@ async function guardarZoomSemaforo(caja) {
   }
 }
 
-/** Lo que la persona cambió, contra su caso. Con `keepalive`: el portal navega. */
-function enviarCorrecciones(fila_id, acta, cambios) {
-  fetch(`${SERVICIO}/correccion`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ fila_id, acta, cambios }),
-    keepalive: true
-  }).catch((e) => console.warn("triage: no pude anotar las correcciones", e))
+/**
+ * Lo que no se pudo guardar en el servicio y la persona tiene que saber. Lo dice
+ * la próxima mesa que se abra: cuando llega la respuesta, la de esa acta ya se
+ * cerró y el portal pasó a otra cosa.
+ */
+let avisosPendientes = []
+
+/** Los avisos que todavía no se mostraron. Al tomarlos se olvidan. */
+function tomarAvisosPendientes() {
+  return avisosPendientes.splice(0)
 }
 
-/** Un dominio al padrón de oficiales, decidido por una persona mirando la foto. */
-function enviarAlPadron(dominio, nota) {
-  fetch(`${SERVICIO}/oficiales`, {
+/** Un POST al servicio con `keepalive`, porque el portal navega. Nunca tira. */
+function enviarAlServicio(ruta, cuerpo) {
+  return fetch(`${SERVICIO}${ruta}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ dominio, nota }),
+    body: JSON.stringify(cuerpo),
     keepalive: true
-  }).catch((e) => console.warn("triage: no pude sumar el dominio al padrón", e))
+  }).then(
+    (r) => (r.ok ? { ok: true, motivo: null } : { ok: false, motivo: `el servicio respondió ${r.status}` }),
+    (e) => ({ ok: false, motivo: `no pude hablar con el servicio: ${e.message}` }))
+}
+
+/** Lo que la persona cambió, contra su caso. Si no se guarda, se avisa. */
+function enviarCorrecciones(fila_id, acta, cambios) {
+  return enviarAlServicio("/correccion", { fila_id, acta, cambios }).then((r) => {
+    if (!r.ok) {
+      console.warn("triage: no pude anotar las correcciones", r.motivo)
+      avisosPendientes.push(`No se anotaron las correcciones de la acta anterior (${r.motivo}).`)
+    }
+    return r
+  })
+}
+
+/**
+ * Un dominio al padrón de oficiales, decidido por una persona mirando la foto.
+ * Si no entra hay que decirlo: la mesa prometió que la próxima vez el bot lo
+ * anula solo.
+ */
+function enviarAlPadron(dominio, nota) {
+  return enviarAlServicio("/oficiales", { dominio, nota }).then((r) => {
+    if (!r.ok) {
+      console.warn("triage: no pude sumar el dominio al padrón", r.motivo)
+      avisosPendientes.push(`${dominio} NO entró al padrón de oficiales (${r.motivo}): el bot no lo va a anular solo.`)
+    }
+    return r
+  })
 }
 
 /** Si el aviso del portal es el de acta generada. */
@@ -1815,6 +1887,33 @@ function destinoTrasAprobar({ aviso, quedanActas }) {
   return esSecuenciaRepetida(texto) ? "ANULAR_REPETIDA" : "COMPROBAR"
 }
 
+/**
+ * Con qué vuelve la mesa si una persona aprobó y el portal no pasó al caso
+ * siguiente. `enviada` bloquea Aprobar y Anular en esa acta.
+ *
+ * Si el portal dijo que la generó, o no dijo nada, el acta PUEDE haber salido y
+ * el portal estar lento: aprobar otra vez emitiría otra acta al mismo vehículo, y
+ * anular cerraría un caso con un acta ya emitida. Solo un aviso que no es de
+ * éxito —un error del portal— deja reintentar desde la mesa.
+ */
+function reaperturaSinAvance(aviso) {
+  if (esAvisoDeExito(aviso)) {
+    return {
+      enviada: true,
+      mensaje: `El portal contestó "${aviso}" pero no pasó al caso siguiente. ` +
+        "El acta ya salió: no la apruebes de nuevo, seguí desde el portal."
+    }
+  }
+  if (!aviso) {
+    return {
+      enviada: true,
+      mensaje: "El portal no contestó ni pasó al caso siguiente, y el acta puede haber salido. " +
+        "Para no emitirla dos veces, seguí desde el portal."
+    }
+  }
+  return { enviada: false, mensaje: `El portal contestó "${aviso}" y no pasó al caso siguiente.` }
+}
+
 /** Qué botón apretar, contra qué fila anotar, y qué acta sigue. Puro. */
 function planDeAprobacion(estadoActual) {
   const actas = actasDelCaso(estadoActual && estadoActual.veredicto)
@@ -1838,17 +1937,20 @@ function planDeAprobacion(estadoActual) {
  * portal, que antes cerraba la persona a mano, y sigue según `destinoTrasAprobar`.
  *
  * Una sola a la vez: `aprobandoDesdeLaMesa` es lo que impide que un doble clic
- * emita dos actas. `esperarAviso` y `cerrar` se inyectan para las pruebas.
+ * emita dos actas. Y si el portal pudo haberla tomado sin pasar al caso
+ * siguiente, la mesa vuelve sin Aprobar: ver `reaperturaSinAvance`.
+ * `esperarAviso`, `cerrar` y `reabrir` se inyectan para las pruebas.
  */
 async function aprobarDesdeLaMesa(cambios = [], {
-  estadoActual = estado, esperarAviso = aceptarAviso, cerrar = cerrarTrasAprobar
+  estadoActual = estado, esperarAviso = aceptarAviso, cerrar = cerrarTrasAprobar,
+  reabrir = abrirMesaDelActa
 } = {}) {
   if (aprobandoDesdeLaMesa) return false
   const plan = planDeAprobacion(estadoActual)
   if (!plan) return false
   const boton = document.querySelector(`#${plan.idBoton}`)
   if (!boton) {
-    abrirMesaDelActa("No encontré el botón de aprobar del portal. Aprobá desde el portal.")
+    reabrir("No encontré el botón de aprobar del portal. Aprobá desde el portal.")
     return false
   }
   aprobandoDesdeLaMesa = true
@@ -1862,13 +1964,12 @@ async function aprobarDesdeLaMesa(cambios = [], {
     if (destino === "SIGUIENTE_ACTA") {
       await cargarLaSiguiente(plan.siguiente)
     } else if (destino === "MOSTRAR") {
-      abrirMesaDelActa(`El portal contestó "${aviso}". Revisá si el acta se emitió antes de seguir.`)
+      reabrir(`El portal contestó "${aviso}". Revisá si el acta se emitió antes de seguir.`)
     } else {
       const { avanzo } = await cerrar({ idDelCaso, repetida: destino === "ANULAR_REPETIDA", porPersona: true })
       if (!avanzo) {
-        abrirMesaDelActa(aviso
-          ? `El portal contestó "${aviso}" y no pasó al caso siguiente.`
-          : "El portal no pasó al caso siguiente. Revisalo antes de seguir.")
+        const { mensaje, enviada } = reaperturaSinAvance(aviso)
+        reabrir(mensaje, { enviada })
       }
     }
     return true
@@ -1884,8 +1985,11 @@ async function aprobarDesdeLaMesa(cambios = [], {
  * confirma por texto y no improvisa. Lo que cambia es cómo se anota: `RECHAZADO`
  * a secas, recién cuando el portal pasó al caso siguiente, como `anularSolo`. Y
  * si la persona lo pidió, el dominio entra al padrón, también recién ahí.
+ * `anular` y `avanzo` se inyectan para las pruebas.
  */
-async function anularDesdeLaMesa(clave, padron, { estadoActual = estado } = {}) {
+async function anularDesdeLaMesa(clave, padron, {
+  estadoActual = estado, anular = anularPorMotivo, avanzo = elCasoAvanzo
+} = {}) {
   if (!motivoConocido(clave)) {
     abrirMesaDelActa(`No conozco el motivo ${clave}. Anulá desde el portal.`)
     return false
@@ -1894,11 +1998,11 @@ async function anularDesdeLaMesa(clave, padron, { estadoActual = estado } = {}) 
   const acta = ((estadoActual && estadoActual.actasCargadas) || 1) - 1
   const idDelCaso = idEvento(miniaturas().map((m) => m.url))
   cerrarMesa()
-  if (!(await anularPorMotivo(clave))) {
+  if (!(await anular(clave))) {
     abrirMesaDelActa("No pude anular: el portal no mostró ese motivo en su lista. Anulá desde el portal.")
     return false
   }
-  if (!(await elCasoAvanzo(idDelCaso))) {
+  if (!(await avanzo(idDelCaso))) {
     abrirMesaDelActa("Apreté Aceptar pero el portal no pasó al caso siguiente. Revisalo en el portal.")
     return false
   }
@@ -1923,6 +2027,24 @@ function siguienteDesdeLaMesa() {
   cerrarMesa()
   boton.click()
   return true
+}
+
+/** Lo que pasa con cada clic en un botón de desenlace del portal: se anota. */
+function alClicEnDesenlace(boton) {
+  const desenlace = boton && DESENLACES[boton.id]
+  if (!desenlace) return
+  // Se mira ANTES de registrar: registrar borra el `fila_id` del estado pero
+  // no las actas, y lo que decide qué cargar son las actas.
+  // Si el clic vino de la mesa, la acta siguiente la carga ella, DESPUÉS de
+  // cerrar el aviso del portal. Cargarla acá la escribiría con el aviso encima.
+  const siguiente = aprobandoDesdeLaMesa ? null : actaTrasElClic(estado, boton.id)
+  // Si la persona decidió en el portal, la mesa de esa acta ya no corresponde:
+  // "Volver a la revisión" la mostraría sobre la acta siguiente mientras se carga,
+  // o sobre el caso que el portal está por dejar, y su Aprobar emitiría otra acta.
+  // Si hay acta siguiente, `cargarLaSiguiente` abre la suya cuando queda lista.
+  if (!aprobandoDesdeLaMesa && typeof cerrarMesa === "function") cerrarMesa()
+  registrarDesenlace(desenlace)
+  if (siguiente) cargarLaSiguiente(siguiente)
 }
 
 // Para poder testear las funciones puras con `node --test`. En el navegador esta
@@ -1974,27 +2096,27 @@ if (typeof module !== "undefined" && module.exports) {
     motivosDelMenu,
     destinoTrasAprobar,
     esAvisoDeExito,
+    reaperturaSinAvance,
+    mesaTrasCargar,
+    enviarCorrecciones,
+    enviarAlPadron,
+    tomarAvisosPendientes,
+    abrirMesaDelActa,
     planDeAprobacion,
     mesaCorrespondeAlCaso,
     aprobarDesdeLaMesa,
     anularDesdeLaMesa,
-    siguienteDesdeLaMesa
+    siguienteDesdeLaMesa,
+    alClicEnDesenlace,
+    cerrarTrasAprobar,
+    alAparecer
   }
 } else {
   document.addEventListener(
     "click",
     (ev) => {
       if (!registrarEsteClick) return
-      const boton = ev.target.closest(SELECTOR_DESENLACES)
-      const desenlace = boton && DESENLACES[boton.id]
-      if (!desenlace) return
-      // Se mira ANTES de registrar: registrar borra el `fila_id` del estado pero
-      // no las actas, y lo que decide qué cargar son las actas.
-      // Si el clic vino de la mesa, la acta siguiente la carga ella, DESPUÉS de
-      // cerrar el aviso del portal. Cargarla acá la escribiría con el aviso encima.
-      const siguiente = aprobandoDesdeLaMesa ? null : actaTrasElClic(estado, boton.id)
-      registrarDesenlace(desenlace)
-      if (siguiente) cargarLaSiguiente(siguiente)
+      alClicEnDesenlace(ev.target.closest(SELECTOR_DESENLACES))
     },
     true
   )

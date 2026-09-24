@@ -23,7 +23,9 @@ let mesa = null
 // fuera de `mesa` para sobrevivir a cerrarla y reabrirla sobre la misma acta —con
 // "Ver el portal", o cuando el portal no tomó una aprobación— y se olvida al
 // pasar a otra acta. Sin esto el recorte rehecho no llegaba a las correcciones.
-let memoriaDeLaMesa = { clave: null, recorteNuevo: null }
+// `recortada`: alguna vez salió un recorte desde la mesa en esta acta, así que el
+// preview es de ella aunque el del bot haya fallado (`datos.recorteFallido`).
+let memoriaDeLaMesa = { clave: null, recorteNuevo: null, recortada: false }
 
 // Cada cuánto se mira si el portal abrió un aviso propio: la mesa lo taparía.
 const MESA_MS_VIGILAR_AVISOS = 400
@@ -35,7 +37,7 @@ const TIPOS_DE_OFICIAL = ["Policía", "Bomberos", "Ambulancia", "Municipal", "Ot
 function abrirMesa(datos, acciones) {
   cerrarMesa()
   if (memoriaDeLaMesa.clave !== datos.clave) {
-    memoriaDeLaMesa = { clave: datos.clave, recorteNuevo: null }
+    memoriaDeLaMesa = { clave: datos.clave, recorteNuevo: null, recortada: false }
   }
   const raiz = el("div", { id: "triage-mesa", role: "dialog", "aria-label": "Mesa de revisión" })
   document.body.append(raiz)
@@ -124,7 +126,7 @@ function pintarMesa() {
     vehiculo: datos.acta.vehiculo || []
   }
   const cambios = cambiosDelActa(datos.acta, portal, memoriaDeLaMesa.recorteNuevo)
-  const aprobable = puedeAprobar({ portal, hayRecorte: Boolean(recorte), escribiendo: mesa.escribiendo })
+  const aprobable = aprobableAhora(portal, recorte, mesa.escribiendo)
   const avisos = avisosParaMirar({ veredicto: datos.veredicto, acta: datos.acta, portal })
   mesa.raiz.replaceChildren(...[
     cabeceraDeLaMesa(ctx),
@@ -306,8 +308,10 @@ function panelDelDominio({ datos, acciones, portal, recorte }) {
       recorte
         ? imagenRecortada(recorte.url, recorte.region, natural, "tm-recorte-mini")
         : el("div", { clase: "tm-hueco tm-recorte-mini", texto: "sin recorte" }),
-      el("span", { clase: "tm-tenue",
-                   texto: memoriaDeLaMesa.recorteNuevo ? "el recorte que va al acta (lo rehiciste vos)" : "el recorte que va al acta" }),
+      recorte && recorteEnDuda()
+        ? el("span", { clase: "tm-alerta", texto: "⚠ puede ser de la acta anterior: recortá de nuevo" })
+        : el("span", { clase: "tm-tenue",
+                       texto: memoriaDeLaMesa.recorteNuevo ? "el recorte que va al acta (lo rehiciste vos)" : "el recorte que va al acta" }),
       memoriaDeLaMesa.recorteNuevo && donde.caja
         ? el("button", { clase: "tm-enlace", texto: "↺ volver al del bot", disabled: mesa.escribiendo,
                          alClick: volverAlRecorteDelBot })
@@ -371,13 +375,15 @@ function tiraDeLaRafaga({ datos, acciones, portal, tir, disponibles }) {
 
 function barraDeAcciones({ datos }, cambios, aprobable) {
   const primera = datos.k === 1
+  let porQueNoAnular = null
+  if (datos.enviada) porQueNoAnular = "Esta acta ya se mandó al portal: seguí desde el portal"
+  else if (!primera) porQueNoAnular = "El caso ya emitió actas: para no multar a este vehículo, Siguiente"
   return el("footer", { clase: "tm-barra" },
     el("button", {
       clase: "tm-boton tm-anular",
       texto: "Anular ▾",
-      disabled: !primera || mesa.escribiendo,
-      title: primera ? "Anular el caso con un motivo del portal"
-        : "El caso ya emitió actas: para no multar a este vehículo, Siguiente",
+      disabled: Boolean(porQueNoAnular) || mesa.escribiendo,
+      title: porQueNoAnular || "Anular el caso con un motivo del portal",
       alClick: () => {
         mesa.capa = { tipo: "anular" }
         pintarMesa()
@@ -448,6 +454,8 @@ function confirmacionDeAnulacion({ datos, portal }, capa, cerrar) {
   const oficial = capa.clave === "VEHICULO_OFICIAL"
   const dominio = normalizarDominio(portal.dominio)
   const partes = [el("b", { texto: `Anular por ${capa.texto}` })]
+  const todoElCaso = avisoDeAnulacion(datos.total)
+  if (todoElCaso) partes.push(el("p", { clase: "tm-alerta", texto: `⚠ ${todoElCaso}` }))
   if (oficial && dominio) {
     partes.push(
       el("label", { clase: "tm-padron" },
@@ -558,6 +566,7 @@ async function recortarDeNuevo() {
     if (!mesa) return
     if (r.ok) {
       memoriaDeLaMesa.recorteNuevo = { frame: elegido.frame, caja: elegido.caja }
+      memoriaDeLaMesa.recortada = true
       mesa.error = null
     } else {
       mesa.error = `No pude recortar: ${r.motivo}`
@@ -584,6 +593,7 @@ async function volverAlRecorteDelBot() {
     if (!mesa) return
     if (r.ok) {
       memoriaDeLaMesa.recorteNuevo = null
+      memoriaDeLaMesa.recortada = true
       mesa.error = null
     } else {
       mesa.error = `No pude volver al recorte del bot: ${r.motivo}`
@@ -637,6 +647,22 @@ async function marcarSemaforo() {
   }
 }
 
+/** Si el recorte del preview puede no ser de esta acta: el del bot falló y nadie lo rehízo. */
+function recorteEnDuda() {
+  return Boolean(mesa.datos.recorteFallido) && !memoriaDeLaMesa.recortada
+}
+
+/** `puedeAprobar` con lo que la mesa sabe de esta acta y el portal no dice. */
+function aprobableAhora(portal, recorte, escribiendo) {
+  return puedeAprobar({
+    portal,
+    hayRecorte: Boolean(recorte),
+    escribiendo,
+    enviada: Boolean(mesa.datos.enviada),
+    recorteDeOtraActa: recorteEnDuda()
+  })
+}
+
 /**
  * Aprueba lo que está a la vista. Se vuelve a comprobar que se pueda —el botón
  * pudo quedar de una pintada vieja— y la decisión la ejecuta el asistente.
@@ -644,7 +670,7 @@ async function marcarSemaforo() {
 function alAprobarEnLaMesa() {
   if (!mesa || mesa.escribiendo) return
   const portal = mesa.acciones.leerFormulario()
-  const aprobable = puedeAprobar({ portal, hayRecorte: Boolean(mesa.acciones.leerRecorte()), escribiendo: false })
+  const aprobable = aprobableAhora(portal, mesa.acciones.leerRecorte(), false)
   if (!aprobable.ok) {
     mesa.error = aprobable.motivo
     pintarMesa()

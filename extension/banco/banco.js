@@ -15,6 +15,8 @@
  *   ?zoom=x1,y1,x2,y2         cámara con el semáforo ya marcado ahí
  *   ?visor=recorte|semaforo   solo el visor; con &simular=1 arrastra solo
  *   ?semaforo=x1,y1,x2,y2     dónde está el semáforo, para simular su marca
+ *   ?enviada=1                la aprobación ya se mandó y el portal no avanzó
+ *   ?recorteFallido=1         el recorte de esta acta no salió
  */
 const caso = window.CASO_DEL_BANCO
 const parametros = new URLSearchParams(location.search)
@@ -113,7 +115,9 @@ function abrirLaMesa() {
     camara,
     natural: caso.natural,
     motivos: MOTIVOS_DEL_BANCO,
-    mensaje: parametros.get("mensaje")
+    mensaje: parametros.get("mensaje"),
+    enviada: Boolean(parametros.get("enviada")),
+    recorteFallido: Boolean(parametros.get("recorteFallido"))
   }, acciones)
   const capa = parametros.get("capa") || ""
   if (capa.startsWith("frame:")) mesa.capa = { tipo: "frame", frame: Number(capa.slice(6)) }
