@@ -488,3 +488,24 @@ def test_si_falla_la_consulta_de_la_fase_el_analisis_sigue(monkeypatch):
     assert _multadas_de(revienta) == frozenset()
     assert _multadas_de(None) == frozenset()
     assert _multadas_de(lambda: {"AB123CD"}) == frozenset({"AB123CD"})
+
+
+def test_cada_acta_lleva_la_caja_y_el_cruce_de_SU_vehiculo(monkeypatch):
+    """La mesa recuadra y encabeza cada acta con lo de su vehiculo.
+
+    Los campos de arriba del veredicto son los de la primera acta: sin llevarlos
+    en cada una, la segunda se mostraria con el recuadro y el TIR de la primera.
+    """
+    v, _ = _con_actas(monkeypatch, [
+        _acta_lista("AB123CD", 3, 8, 2, 10).model_copy(update={
+            "vehiculo": [{"frame": 3, "caja": [1, 2, 3, 4]}],
+            "frame_cruce": 4, "tir": 1.5, "pasado_foto1": 0.2}),
+        _acta_lista("EF456GH", 7, 14, 6, 16).model_copy(update={
+            "vehiculo": [{"frame": 7, "caja": [5, 6, 7, 8]}],
+            "frame_cruce": 9, "tir": 3.0}),
+    ])
+    assert [a.vehiculo[0]["frame"] for a in v.actas] == [3, 7]
+    assert [a.frame_cruce for a in v.actas] == [4, 9]
+    assert [a.tir for a in v.actas] == [1.5, 3.0]
+    assert v.actas[0].pasado_foto1 == 0.2
+    assert v.actas[1].pasado_foto1 is None

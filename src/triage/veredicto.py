@@ -102,6 +102,14 @@ class Acta(BaseModel):
     recuadro_patente: dict = {}
     # Lo que contesto la API sobre la chapa de ESTE vehiculo. Ver `Veredicto`.
     lecturas_patente: list[dict] = []
+    # La caja de ESTE vehiculo en cada frame, su cruce y cuanto estaba pasado en
+    # `foto1`. Los campos de arriba del veredicto son los de la primera acta, y la
+    # mesa de revision necesita los de cada una para recuadrar al infractor y
+    # encabezar la segunda en adelante. Ver `Veredicto.vehiculo`.
+    vehiculo: list[dict] = []
+    frame_cruce: int | None = None
+    tir: float | None = None
+    pasado_foto1: float | None = None
 
 
 class Veredicto(BaseModel):
@@ -186,6 +194,18 @@ class Veredicto(BaseModel):
     # dos eran de mano contraria -una camioneta de policia y un Gol, las dos
     # leidas de la chapa DELANTERA-.
     mano_contraria: int = 0
+    # La caja del infractor en cada frame donde lo vio el seguimiento:
+    # `[{"frame": 17, "caja": [x1, y1, x2, y2]}, ...]`, en pixeles enteros del
+    # cuadro original. NO DECIDE NADA: es para la mesa de revision, que recuadra
+    # al vehiculo en cada foto. Hace falta porque la foto2 puede mostrar en primer
+    # plano a otro vehiculo -una moto, un colectivo- y sin el recuadro no se sabe
+    # de quien es el acta.
+    vehiculo: list[dict] = []
+    # El TIR de cada frame de la rafaga, los recuperados por aritmetica incluidos:
+    # `[{"frame": 3, "tir": 0.0}, ...]`. Un frame que no esta es un frame sin TIR
+    # determinado. Tampoco decide nada: la mesa pinta con esto la tira de la
+    # rafaga y el TIR de cada foto.
+    tir_por_frame: list[dict] = []
 
 
 def _log_seguimiento(imagenes, cajas, infractores) -> None:
@@ -251,6 +271,25 @@ def _recuadro_de_chapa(dominio, traza, evidencia, tamano) -> dict:
         return {}
     caja = recuadro_en(traza, dominio.ventana, indice, tamano)
     return {} if caja is None else {"frame": indice, "caja": list(caja)}
+
+
+def _cajas_del_vehiculo(traza) -> list[dict]:
+    """La caja del vehiculo en cada frame donde lo vio el seguimiento.
+
+    Para la mesa de revision, que recuadra al infractor en cada foto. En enteros,
+    porque son pixeles y es lo que se dibuja.
+    """
+    if traza is None:
+        return []
+    return [
+        {"frame": d.frame, "caja": [round(d.x1), round(d.y1), round(d.x2), round(d.y2)]}
+        for d in traza.detecciones
+    ]
+
+
+def _tir_por_frame(tir_por_indice: dict[int, float]) -> list[dict]:
+    """El TIR de cada frame, en orden, a la decima que muestra el overlay."""
+    return [{"frame": i, "tir": round(t, 1)} for i, t in sorted(tir_por_indice.items())]
 
 
 # Cuanto tiene que solaparse la caja del vehiculo de la chapa con una caja
@@ -1235,7 +1274,8 @@ def _analizar(
     if len(culpables) > 1 or (culpables and sin_juzgar):
         return _varias_actas(
             culpables, comunes, sin_juzgar=len(sin_juzgar), ya_multadas=ya_multadas
-        ).model_copy(update={"mano_contraria": contramano})
+        ).model_copy(update={"mano_contraria": contramano,
+                             "tir_por_frame": _tir_por_frame(tir_por_indice)})
 
     # Sin ningun candidato en rojo el caso igual necesita un cruce del que hablar:
     # se toma el primero para que la evidencia concluya NO_INFRACCION con el frame
@@ -1244,7 +1284,8 @@ def _analizar(
     # TIR, el veredicto tiene que hablar de ÉSE y no de otro que cruzó en amarillo.
     elegido = (culpables or sin_juzgar or infractores or [None])[0]
     return _sin_la_ya_multada(_acta_de(elegido, **comunes), ya_multadas).model_copy(
-        update={"mano_contraria": contramano}
+        update={"mano_contraria": contramano,
+                "tir_por_frame": _tir_por_frame(tir_por_indice)}
     )
 
 
@@ -1433,6 +1474,10 @@ def _varias_actas(
                     patente_score=a.patente_score,
                     recuadro_patente=a.recuadro_patente,
                     lecturas_patente=a.lecturas_patente,
+                    vehiculo=a.vehiculo,
+                    frame_cruce=a.frame_cruce,
+                    tir=a.tir,
+                    pasado_foto1=a.pasado_foto1,
                 )
                 for a in actas
             ],
@@ -1630,6 +1675,7 @@ def _acta_de(
             "recuadro_patente": _recuadro_de_chapa(
                 dominio, traza_del_caso, ev, tamano
             ),
+            "vehiculo": _cajas_del_vehiculo(traza_del_caso),
             "formulario": Formulario(
                 dominio=dominio.texto,
                 camara=camara,

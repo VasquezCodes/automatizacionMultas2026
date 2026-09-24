@@ -1191,7 +1191,7 @@ def test_el_techo_de_respaldo_sale_del_otro_carril_de_la_esquina(monkeypatch):
 # --- el padron de dominios oficiales ------------------------------------------
 
 
-def _acta_con_dominio(monkeypatch, tmp_path, patente):
+def _acta_con_dominio(monkeypatch, tmp_path, patente, traza=None):
     """Corre `_acta_de` de verdad con una infraccion limpia y esa patente leida."""
     import triage.veredicto as V
     from types import SimpleNamespace
@@ -1214,7 +1214,7 @@ def _acta_con_dominio(monkeypatch, tmp_path, patente):
         camara = "rawson/3/W13/B"
 
     elegido = SimpleNamespace(
-        traza=None, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4),
+        traza=traza, cruce=Cruce(c_inicio=5, c_fin=6, c_previo=4, c_mitad=4),
         visibilidad=None, salida_confirmada=True, pasada={}, sin_salida=None,
     )
     return V._acta_de(
@@ -1369,3 +1369,65 @@ def test_los_ceros_del_amarillo_de_verdad_no_desmienten_nada():
     ]
     assert _cero_desmentido(lecturas) is None
     assert _cero_desmentido([]) is None
+
+
+# --- lo que necesita la mesa de revision -------------------------------------
+
+
+def test_acta_de_lleva_la_caja_del_vehiculo_en_cada_frame(monkeypatch, tmp_path):
+    """La mesa de revision recuadra al infractor en cada foto con esto.
+
+    Sin el recuadro no se sabe de quien es el acta cuando la foto2 muestra en
+    primer plano a otro vehiculo: paso el 24/09 en `florencio_varela/186/B`, con
+    una moto adelante y el auto multado al fondo.
+    """
+    from triage.asociacion import Deteccion, Traza
+
+    traza = Traza(track_id=7, detecciones=[
+        Deteccion(frame=5, track_id=7, x1=100.4, y1=200.6, x2=300.0, y2=400.0, confianza=0.9),
+        Deteccion(frame=4, track_id=7, x1=90.0, y1=250.0, x2=290.0, y2=460.0, confianza=0.9),
+    ])
+    veredicto = _acta_con_dominio(monkeypatch, tmp_path, "AB123CD", traza=traza)
+    assert veredicto.vehiculo == [
+        {"frame": 4, "caja": [90, 250, 290, 460]},
+        {"frame": 5, "caja": [100, 201, 300, 400]},
+    ]
+
+
+def test_sin_traza_el_vehiculo_viaja_vacio(monkeypatch, tmp_path):
+    veredicto = _acta_con_dominio(monkeypatch, tmp_path, "AB123CD")
+    assert veredicto.vehiculo == []
+
+
+def test_analizar_deja_el_tir_de_cada_frame(monkeypatch):
+    """La tira de la mesa pinta cada frame en rojo o en amarillo con esto."""
+    import numpy as np
+    import triage.veredicto as V
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    lecturas = [
+        _lectura(3, 0.0, None),
+        _lectura(4, 0.46, None),
+        _lectura(5, 1.0, None, recuperado=True),
+    ]
+    monkeypatch.setattr(V, "leer_rafaga", lambda imagenes, clave: lecturas)
+    monkeypatch.setattr(V, "ordenar_temporalmente", lambda l: l)
+    monkeypatch.setattr(V, "fases_consensuadas", lambda *a, **kw: {})
+    monkeypatch.setattr(V, "detectar_cajas", lambda imagenes: {})
+    monkeypatch.setattr(V, "asociar", lambda cajas, instantes=None: [])
+    monkeypatch.setattr(V, "analizar_cruces", lambda **kw: [])
+    monkeypatch.setattr(V, "contar_mano_contraria", lambda *a, **kw: 0)
+    monkeypatch.setattr(V, "_acta_de", lambda elegido, **comunes: V.Veredicto(
+        decision=V.Decision.NO_INFRACCION, motivo="nadie cruzo"))
+
+    v = V._analizar(
+        {3: np.zeros((10, 10, 3), np.uint8)}, [],
+        SimpleNamespace(linea=None, tramos_salida=None),
+        SimpleNamespace(ruta=Path("datos/camaras.json")), "x", clave="FOTOS/sf/3/F14/A",
+    )
+    assert v.tir_por_frame == [
+        {"frame": 3, "tir": 0.0},
+        {"frame": 4, "tir": 0.5},
+        {"frame": 5, "tir": 1.0},
+    ]
