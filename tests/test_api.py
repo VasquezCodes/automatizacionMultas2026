@@ -317,3 +317,38 @@ def test_recalibrar_conserva_el_zoom_del_semaforo(tmp_path):
     c.post("/calibrar", json={"url": URL_FRAME, "x1": 11, "y1": 21, "x2": 31, "y2": 41})
     assert c.get("/camara", params={"url": URL_FRAME}).json()["zoom_semaforo"] == [
         1540, 10, 1620, 95]
+
+
+def test_la_correccion_se_anota_contra_su_caso(tmp_path):
+    from triage.registro import Registro
+
+    c = cliente(tmp_path)
+    base = "https://s.example.net/media/DATA/rawson/11/202606/W15"
+    fila = c.post("/analizar", json={"evento_id": "evt-1",
+                                     "urls": [f"{base}_001A.jpg"]}).json()["fila_id"]
+    r = c.post("/correccion", json={"fila_id": fila, "acta": 0, "cambios": [
+        {"campo": "foto1", "bot": 18, "final": 17}]})
+    assert r.status_code == 200
+    assert Registro(tmp_path / "registro.db").correcciones_de(fila) == [
+        {"acta": 0, "campo": "foto1", "bot": 18, "final": 17}]
+
+
+def test_sumar_al_padron_desde_la_mesa(tmp_path):
+    """Lo decide una persona mirando la foto: por eso si puede entrar solo."""
+    from triage.oficiales import PadronOficiales
+
+    r = cliente(tmp_path).post("/oficiales", json={
+        "dominio": "ag 132-mi", "nota": "Policía; anulado desde la revisión"})
+    assert r.status_code == 200
+    ficha = PadronOficiales(tmp_path / "dominios_oficiales.json").contiene("AG132MI")
+    assert ficha["fuente"] == "revision"
+    assert "Policía" in ficha["nota"]
+
+
+def test_un_dominio_vacio_no_entra_al_padron(tmp_path):
+    r = cliente(tmp_path).post("/oficiales", json={"dominio": " - ", "nota": "x"})
+    assert r.status_code == 422
+
+
+def test_metricas_traen_la_revision_humana(tmp_path):
+    assert "revision_humana" in cliente(tmp_path).get("/metricas").json()

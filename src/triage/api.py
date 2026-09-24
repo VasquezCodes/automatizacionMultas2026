@@ -5,6 +5,7 @@ import os
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,6 +19,7 @@ from triage.camaras import (
     RepositorioCamaras,
     clave_camara,
 )
+from triage.oficiales import NOMBRE_DEL_ARCHIVO, PadronOficiales, normalizar
 from triage.overlay_rafaga import leer_overlay_rafaga
 from triage.registro import Registro, es_ciego
 from triage.veredicto import analizar_rafaga
@@ -69,6 +71,25 @@ class PedidoZoomSemaforo(BaseModel):
     y1: int
     x2: int
     y2: int
+
+
+class Cambio(BaseModel):
+    """Un campo que la persona cambio en la mesa: lo del bot y lo que quedo."""
+
+    campo: str
+    bot: Any = None
+    final: Any = None
+
+
+class PedidoCorreccion(BaseModel):
+    fila_id: int
+    acta: int = 0
+    cambios: list[Cambio]
+
+
+class PedidoOficial(BaseModel):
+    dominio: str
+    nota: str
 
 
 log = logging.getLogger("triage")
@@ -189,6 +210,29 @@ def crear_app(directorio_datos: Path, api_key: str, archivar: bool = True) -> Fa
     def decision(pedido: PedidoDecision) -> dict:
         registro.registrar_decision(pedido.fila_id, pedido.decision_humana)
         return {"estado": "ok"}
+
+    @app.post("/correccion")
+    def correccion(pedido: PedidoCorreccion) -> dict:
+        """Lo que una persona cambio en la mesa de revision antes de decidir."""
+        registro.registrar_correcciones(
+            pedido.fila_id, pedido.acta, [c.model_dump() for c in pedido.cambios]
+        )
+        return {"estado": "ok"}
+
+    @app.post("/oficiales")
+    def oficiales(pedido: PedidoOficial) -> dict:
+        """Suma un dominio al padron de oficiales desde la mesa de revision.
+
+        Respeta la regla del padron: no se alimenta de lecturas automaticas de
+        rotulacion. Lo decide una persona mirando la foto, que ademas confirmo el
+        dominio que entra.
+        """
+        padron = PadronOficiales(Path(directorio_datos) / NOMBRE_DEL_ARCHIVO)
+        try:
+            ficha = padron.agregar(pedido.dominio, nota=pedido.nota, fuente="revision")
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        return {"estado": "ok", "dominio": normalizar(pedido.dominio), **ficha}
 
     @app.get("/camara")
     def camara(url: str) -> dict:

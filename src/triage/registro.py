@@ -87,6 +87,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_eventos_evento_id_unico
     ON eventos(evento_id);
 """
 
+# Lo que una persona cambio en la mesa de revision antes de aprobar o anular. Una
+# fila por campo: `bot` es lo que armo el motor, `final` lo que quedo, los dos en
+# JSON porque un frame es un numero y un recorte es un objeto. Es la primera
+# medicion de cuantas veces el acta del bot necesitaba arreglo.
+ESQUEMA_CORRECCIONES = """
+CREATE TABLE IF NOT EXISTS correcciones (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    fila_id   INTEGER NOT NULL,
+    acta      INTEGER NOT NULL,
+    campo     TEXT NOT NULL,
+    bot       TEXT,
+    final     TEXT,
+    momento   TEXT NOT NULL
+);
+"""
+
 
 def es_ciego(evento_id: str, cada: int = 10) -> bool:
     """Muestreo determinístico: el mismo evento siempre cae igual.
@@ -163,6 +179,8 @@ class Registro:
             columnas = {f["name"] for f in con.execute("PRAGMA table_info(eventos)")}
             if "patentes_json" not in columnas:
                 con.execute("ALTER TABLE eventos ADD COLUMN patentes_json TEXT")
+            # Las bases viejas no la tienen; `IF NOT EXISTS` la crea sin tocar nada.
+            con.executescript(ESQUEMA_CORRECCIONES)
 
     def _conexion(self) -> sqlite3.Connection:
         con = sqlite3.connect(self.ruta)
@@ -334,6 +352,40 @@ class Registro:
                 (decision_humana, fila_id),
             )
 
+    def registrar_correcciones(self, fila_id: int, acta: int, cambios: list[dict]) -> None:
+        """Lo que la persona cambio en la mesa, campo por campo, contra su caso.
+
+        `acta` es el numero de acta dentro del caso, desde 0: una rafaga con varios
+        infractores tiene una por vehiculo y cada una se corrige por separado.
+        """
+        momento = datetime.now(UTC).isoformat()
+        with self._conexion() as con:
+            con.executemany(
+                "INSERT INTO correcciones (fila_id, acta, campo, bot, final, momento) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (fila_id, acta, c["campo"],
+                     json.dumps(c.get("bot"), ensure_ascii=False),
+                     json.dumps(c.get("final"), ensure_ascii=False),
+                     momento)
+                    for c in cambios
+                ],
+            )
+
+    def correcciones_de(self, fila_id: int) -> list[dict]:
+        """Las correcciones de un caso, en el orden en que se anotaron."""
+        with self._conexion() as con:
+            filas = con.execute(
+                "SELECT acta, campo, bot, final FROM correcciones WHERE fila_id = ? "
+                "ORDER BY id",
+                (fila_id,),
+            ).fetchall()
+        return [
+            {"acta": f["acta"], "campo": f["campo"],
+             "bot": json.loads(f["bot"]), "final": json.loads(f["final"])}
+            for f in filas
+        ]
+
     def obtener(self, fila_id: int) -> dict:
         with self._conexion() as con:
             fila = con.execute(
@@ -388,6 +440,34 @@ class Registro:
                 "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
                 (RECHAZADO_BOT,),
             ).fetchone()["n"]
+            # LA REVISION HUMANA. Por caso y no por acta: `decision_humana` es una
+            # por fila, y un caso con tres actas es una fila. Los aprobados antes
+            # de que existiera la mesa cuentan como "sin cambios" porque nadie los
+            # anoto: la cifra sirve desde el dia en que la mesa entra en uso.
+            casos_aprobados = con.execute(
+                "SELECT COUNT(*) AS n FROM eventos WHERE decision_humana = ?",
+                (APROBADO,),
+            ).fetchone()["n"]
+            casos_con_cambios = con.execute(
+                "SELECT COUNT(DISTINCT c.fila_id) AS n FROM correcciones c "
+                "JOIN eventos e ON e.id = c.fila_id "
+                "WHERE c.campo != 'anulacion' AND e.decision_humana = ?",
+                (APROBADO,),
+            ).fetchone()["n"]
+            cambios_por_campo = {
+                f["campo"]: f["n"]
+                for f in con.execute(
+                    "SELECT campo, COUNT(*) AS n FROM correcciones "
+                    "WHERE campo != 'anulacion' GROUP BY campo"
+                )
+            }
+            anulaciones_por_motivo = {
+                json.loads(f["final"]): f["n"]
+                for f in con.execute(
+                    "SELECT final, COUNT(*) AS n FROM correcciones "
+                    "WHERE campo = 'anulacion' GROUP BY final"
+                )
+            }
 
         coincidencias = sum(
             1 for f in filas if equivalente.get(f["decision"]) == f["decision_humana"]
@@ -430,5 +510,14 @@ class Registro:
             # falla global -un detector caido anula la cola entera- antes de que
             # se coma el dia de trabajo.
             "rechazados_bot": rechazados_bot,
+            # Cuantas actas del bot tuvo que arreglar una persona, y en que. Es el
+            # dato que haria falta para discutir con numeros si algun tipo de caso
+            # puede volver a aprobarse solo.
+            "revision_humana": {
+                "casos_aprobados": casos_aprobados,
+                "casos_con_cambios": casos_con_cambios,
+                "cambios_por_campo": cambios_por_campo,
+                "anulaciones_por_motivo": anulaciones_por_motivo,
+            },
             "tasa_abstencion": abstenciones / total if total else 0.0,
         }

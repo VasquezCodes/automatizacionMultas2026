@@ -469,3 +469,57 @@ def test_una_base_vieja_sin_la_columna_de_patentes_sigue_andando(tmp_path):
     r = Registro(ruta)      # la vuelve a crear
     _multa(r, EV_T001, ["AD424EV"], APROBADO_BOT)
     assert r.patentes_multadas_en_la_fase(EV_T003) == {"AD424EV"}
+
+
+# --- las correcciones de la mesa de revision --------------------------------
+
+
+def test_las_correcciones_de_la_mesa_se_anotan_y_se_cuentan(tmp_path):
+    """La primera medicion de cuantas veces el acta del bot necesitaba arreglo."""
+    r = Registro(tmp_path / "registro.db")
+    f1 = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=False)
+    f2 = r.registrar_veredicto("evt-2", veredicto_ok(), ciego=False)
+    f3 = r.registrar_veredicto("evt-3", veredicto_ok(), ciego=False)
+    for f in (f1, f2, f3):
+        r.registrar_decision(f, "APROBADO")
+    r.registrar_correcciones(f1, 0, [
+        {"campo": "foto1", "bot": 18, "final": 17},
+        {"campo": "dominio", "bot": "MTJ110", "final": "MTJ118"},
+    ])
+    r.registrar_correcciones(f2, 0, [{"campo": "foto1", "bot": 5, "final": 4}])
+
+    m = r.metricas()["revision_humana"]
+    assert m["casos_aprobados"] == 3
+    assert m["casos_con_cambios"] == 2
+    assert m["cambios_por_campo"] == {"foto1": 2, "dominio": 1}
+    assert m["anulaciones_por_motivo"] == {}
+
+
+def test_las_anulaciones_de_la_mesa_se_cuentan_por_motivo(tmp_path):
+    r = Registro(tmp_path / "registro.db")
+    f = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=False)
+    r.registrar_decision(f, "RECHAZADO")
+    r.registrar_correcciones(f, 0, [
+        {"campo": "anulacion", "bot": None, "final": "VEHICULO_OFICIAL"}])
+    m = r.metricas()["revision_humana"]
+    assert m["anulaciones_por_motivo"] == {"VEHICULO_OFICIAL": 1}
+    assert m["casos_con_cambios"] == 0, "anular no es aprobar con cambios"
+
+
+def test_el_valor_de_la_correccion_se_guarda_tal_cual(tmp_path):
+    r = Registro(tmp_path / "registro.db")
+    f = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=False)
+    cambio = {"campo": "recorte", "bot": {"frame": 4, "caja": [1, 2, 3, 4]},
+              "final": {"frame": 5, "caja": [5, 6, 7, 8]}}
+    r.registrar_correcciones(f, 1, [cambio])
+    assert r.correcciones_de(f) == [{"acta": 1, **cambio}]
+
+
+def test_una_base_vieja_sin_la_tabla_de_correcciones_sigue_andando(tmp_path):
+    ruta = tmp_path / "registro.db"
+    with sqlite3.connect(ruta) as con:
+        con.executescript(ESQUEMA)
+    r = Registro(ruta)
+    f = r.registrar_veredicto("evt-1", veredicto_ok(), ciego=False)
+    r.registrar_correcciones(f, 0, [{"campo": "foto2", "bot": 9, "final": 10}])
+    assert r.metricas()["revision_humana"]["cambios_por_campo"] == {"foto2": 1}
